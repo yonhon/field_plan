@@ -217,3 +217,19 @@ docker stop fp-empty
 ```
 
 文ごとに 2 回流して失敗した文を出し、そのあと、SQL Editor と同じようにファイル全体を 1 回で流します。どれも失敗が 0 なら通っています。`--dump <ファイル>` を付けると、できた定義（列、制約、索引、方針、関数、許可）を書き出すので、直す前と後を比べられます。流したあとに、`field.copy_plan()` も試します（中身が ID を除いて元と同じになる、途中で失敗したら何も残らない、他人はコピーできない、など）。続けて、操作を戻す `field.undo_op()` も試します。親子の行の追加と削除、外部キーの連鎖（CASCADE、SET NULL）、同じ行の複数回の変更、戻す・やり直すの繰り返し、あとで変わった行や操作に入っていない行まで変わるときに戻さないこと、途中で失敗したら何も変わらないこと、などです。
+
+本番に流したら、下の「Supabase の Advisors」も動かします。
+
+## Supabase の Advisors
+
+Supabase の Advisors（splinter）で、DB の安全と速さの指摘を見ます。`sql/field.sql` か `sql/diary.sql` を本番に流したあとと、半年に 1 度の確かめ（`.github/perf-check.md`）のときに動かします。DB は読むだけです。
+
+```
+bun x supabase db advisors --remote=byhthaiwbutqstrqbwwc --level info --output-format json | node scripts/advisors.mjs
+```
+
+DB はほかのプロジェクトと共有しているので、ほかのスキーマへの指摘も混ざります。`scripts/advisors.mjs` は、`field` の分と、Auth などプロジェクト全体の指摘だけを出し、ほかのスキーマの分は数だけを出します。今あってよい指摘（方針を置かない表、中で持ち主・取り込み係かを確かめる security definer の関数、持ち主と取り込み係の方針が重なる表）も、数だけを出します。「読む指摘」に出たものを読みます。
+
+- **`field.sql` の最後の確かめは、Advisors の代わりにしません。** あちらは流すたびに必ず止まり、Advisors は時々動かすだけです。RLS のない表、`(select …)` で包んでいない `is_owner()`、`search_path` を決めていない関数は、あちらが止めます。
+- **security definer の関数を足したら**、最初に `field.is_owner()` か `field.is_importer()` を確かめていることを見てから、`scripts/advisors.mjs` の `GUARDED_FUNCTIONS` に足します。足すまでは「読む指摘」に出ます。
+- **使われていない索引（`unused_index`）は読みません。** 行が少ないうちは、ほとんど意味がありません。

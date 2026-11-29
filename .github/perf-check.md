@@ -1,4 +1,4 @@
-半年に 1 度の、画面の速さと、計算のテストの効き目の確かめです。
+半年に 1 度の、画面の速さ、計算のテストの効き目、DB の指摘（Advisors）と、使われていないコードの確かめです。
 
 画面の速さの確かめです（`docs/performance.md`）。
 
@@ -16,5 +16,13 @@
 - [ ] `docs/mutation-runs.md` の前の記録より点数が下がったファイルは、`mutation/report/index.html` で Survived と NoCoverage を見て、直した所に当たるものにテストを足す
 - [ ] StrykerJS で検算する: `node scripts/mutation.mjs app/geometry.js app/logs.js` と `node mutation/run.mjs app/geometry.js app/logs.js` を回し、`node mutation/summary.mjs --compare` の表を `docs/mutation-runs.md` の「StrykerJS との検算」に足す。どちらかだけで気づかない行が多ければ、どちらかの不具合を疑う
 - [ ] 前回から増えた計算のファイルで、テストが行の 9 割以上を通るものは、`mutation/mutator.config.json` の `include` に足す
+
+DB の指摘の確かめです（docs/development.md の「Supabase の Advisors」）。
+
+- [ ] `bun x supabase db advisors --remote=byhthaiwbutqstrqbwwc --level info --output-format json | node scripts/advisors.mjs` を動かし、「読む指摘」を見る。直すものは Issue にし、今あってよいものは理由を確かめて `scripts/advisors.mjs` に足す
+
+使われていないコードの確かめです。
+
+- [ ] エージェントに、`app/` の使われていない export と関数を探させる。どこから使われるかは、`app/index.html` の script、`app/sw.js` の `FILES`、field-mcp に写す部品（`scripts/sync-mcp-lib.mjs` の `SHARED`）、`tests/`、`scripts/` の 5 か所を見る。field-mcp だけが使う export を、使われていないとしない
 
 - [ ] 記録をコミットし、この Issue を閉じる
