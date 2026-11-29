@@ -1,4 +1,4 @@
-# field_plan
+# 圃場計画（field_plan）
 
 [![版](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fyonhon.github.io%2Ffield_plan%2Fversion.json&query=%24.label&label=%E7%89%88&color=4c9a2a)](https://yonhon.github.io/field_plan/)
 
