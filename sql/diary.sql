@@ -408,3 +408,21 @@ drop policy if exists diary_photos_owner_all on storage.objects;
 create policy diary_photos_owner_all on storage.objects for all to authenticated
   using (bucket_id = 'diary-photos' and (select field.is_owner()))
   with check (bucket_id = 'diary-photos' and (select field.is_owner()));
+
+-- 確かめ。search_path を決めていない関数があれば、失敗させる（sql/field.sql の最後の確かめと同じ）。
+-- ここの関数はどれも security definer なので、決めていないと、呼んだ側の search_path で名前を探し、
+-- ほかのスキーマに置かれた同じ名前の表や関数を、持ち主の権限で使ってしまう。
+-- このファイルだけを直して流したときにも止まるように、ここにも置く。対象は field の関数全部
+do $$
+declare
+  missing text;
+begin
+  select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text) into missing
+  from pg_proc p
+  where p.pronamespace = 'field'::regnamespace and p.prokind in ('f', 'p')
+    and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%')
+    and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e');
+  if missing is not null then
+    raise exception 'search_path を決めていない関数があります。set search_path = '''' を付けてください: %', missing;
+  end if;
+end $$;
