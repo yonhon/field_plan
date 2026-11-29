@@ -24,11 +24,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       # 計算のテストが通らなければ、公開しない。node --test の "*" は Node 21 からなので、版を決めて入れる
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version: "24"
 
@@ -55,10 +55,10 @@ jobs:
     steps:
       # 公開の確かめに使う版の印を、同じ中身から作り直す（版の印は、一式の中身だけから決まるので、build のジョブと同じになる）
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version: "24"
 
