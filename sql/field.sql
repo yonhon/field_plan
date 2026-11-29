@@ -1339,7 +1339,8 @@ create policy field_plan_owner_all on storage.objects for all to authenticated
   with check (bucket_id = 'field-plan' and (select field.is_owner()));
 
 -- 確かめ。RLS のない表と、方針の一覧に足し忘れた表（RLS はあるが方針がない表）、
--- 操作の記録（audit_log）の対象かを決めていない表、行ごとに持ち主かを確かめる方針があれば、失敗させる。
+-- 操作の記録（audit_log）の対象かを決めていない表、行ごとに持ち主かを確かめる方針、
+-- search_path を決めていない関数があれば、失敗させる。
 -- 方針がなくてよいのは、画面から読み書きしない 4 つの表だけ
 do $$
 declare
@@ -1384,5 +1385,15 @@ begin
     and regexp_replace(coalesce(p.qual, '') || ' ' || coalesce(p.with_check, ''), 'SELECT field\.is_(owner|importer)\(\)', '', 'g') ~ 'field\.is_(owner|importer)\(\)';
   if missing is not null then
     raise exception '方針の条件の field.is_owner() / field.is_importer() は (select …) で囲んでください（囲まないと行ごとに呼ぶ）: %', missing;
+  end if;
+  -- search_path を決めていない関数（トリガーの関数も含む）。決めていないと、呼んだ側の search_path で
+  -- 名前を探すので、ほかのスキーマに同じ名前の表や関数を置かれると、それを使ってしまう（security definer では特に危ない）
+  select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text) into missing
+  from pg_proc p
+  where p.pronamespace = 'field'::regnamespace and p.prokind in ('f', 'p')
+    and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%')
+    and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e');
+  if missing is not null then
+    raise exception 'search_path を決めていない関数があります。set search_path = '''' を付けてください: %', missing;
   end if;
 end $$;
