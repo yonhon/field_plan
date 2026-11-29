@@ -1,0 +1,13 @@
+# GitHub Actions の版（actions/checkout など）が古くなったら、上げる PR を開く（docs/development.md の「GitHub Actions の版を上げる」）。
+# 対象は github-actions だけ。mutation/ の npm（mutator）は対象にしない。mutator には上げ方の手順があり、
+# 上げたら全体を流して docs/mutation-runs.md に足すことになっている（docs/development.md の「Mutation testing」）。Dependabot の PR では、これが抜ける。
+# セキュリティの更新（Dependabot security updates）も、リポジトリの設定で切ったままにする。入れると mutation/ にも PR が来る。
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

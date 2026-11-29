@@ -186,6 +186,26 @@ TypeSafe の API キーを、環境変数 `TYPESAFE_API_KEY` に入れておき�
 
 supabase-js（DB とログインのライブラリー）は、版を決めたファイルを `app/vendor/` に置いています。版を上げるときは、npm のパッケージ `@supabase/supabase-js` のその版から `dist/umd/supabase.js` を取り、`app/vendor/supabase-js-<版>.js` として置き、古いファイルを消して、`app/index.html` と `app/sw.js` の `FILES` のファイル名を直します。`LICENSE` が変わっていれば、`app/vendor/supabase-js.LICENSE.txt` も置き換えます。そのあと、ログインして、読み込みと保存ができることを確かめます。
 
+## GitHub Actions の版を上げる
+
+workflow で使う Actions（`actions/checkout`、`actions/setup-node` など）の版は、Dependabot が週に 1 回確かめ、古くなっていれば、まとめて上げる PR を 1 つ開きます（`.github/dependabot.yml`）。
+
+- 対象は GitHub Actions だけです。`mutation/` の npm（mutator）は対象にしません。mutator は、上の「Mutation testing」の手順で上げます（上げたら全体を流して `docs/mutation-runs.md` に足す）。
+- リポジトリの設定の「Dependabot security updates」は、切ったままにします。入れると、`mutation/` にも PR が来ます。
+
+PR の上では、何も動きません。`deploy_app.yml` と `deploy_mcp.yml` は、自分のファイルが変わった main への push で動き、テストが通らなければ公開しないので、マージしてから確かめます。時刻で動く workflow は push では動かないので、マージのあとに次のことをします。
+
+1. `deploy_app.yml` と `deploy_mcp.yml` が通ったことを、Actions の画面で確かめます。
+2. 気象、ニュース、農薬の登録情報の取り込みを、手で 1 回ずつ動かし、通ることを確かめます。
+
+   ```
+   gh workflow run weather.yml
+   gh workflow run news.yml
+   gh workflow run famic.yml
+   ```
+
+3. `perf-check.yml` は、手で動かすと Issue を開いてしまうので動かしません。使っているのは `actions/checkout` だけなので、ほかの workflow で checkout が動けば足りるとし、それ以外は次に動く 1 月か 7 月の 1 日に確かめます。
+
 ## field.sql を空の DB で確かめる
 
 `sql/field.sql` を直したら、手元の空の DB で、最後まで流れることを確かめます。Docker と psycopg が要ります。Supabase が持っているもの（`auth`、`cron`、`storage`、役割）は、スクリプトが代わりを作ります。
