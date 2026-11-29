@@ -82,8 +82,9 @@ test("1 日分の 9 ファイルを並べて取り、取れたファイルの値
     asked.push(file);
     open += 1;
     most = Math.max(most, open);
-    // 先に頼んだファイルほど遅く返す。返る順が違っても、結果は同じになる
-    await new Promise((resolve) => setTimeout(resolve, 30 - asked.length * 3));
+    // 1 回の取得の中で、先に頼んだファイルほど遅く返す（30 ms から 6 ms）。返る順が違っても、結果は同じになる
+    // 取得は 1 日 9 ファイルで 2 回ある。通しの数で引くと 2 回目に負の待ち時間になる
+    await new Promise((resolve) => setTimeout(resolve, 30 - ((asked.length - 1) % 9) * 3));
     open -= 1;
     return server[file] ? new Response(JSON.stringify(server[file])) : new Response("", { status: 404 });
   };
