@@ -1,7 +1,7 @@
 // Service Worker（app/sw.js）のテスト。実行: node --test "tests/*.test.mjs"
 import { test } from "./test-api.mjs";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
@@ -58,13 +58,22 @@ test("書体の CSS は index.html では読まず、boot.js が表示を止め�
   }
 });
 
-test("一式に、app.js からたどれる部品と、index.html が読むファイルがすべて入っている", () => {
-  const html = readFileSync(join(APP, "index.html"), "utf8");
+test("一式に、app.js からたどれる部品と、app/ の HTML が読むファイルがすべて入っている", () => {
   const parts = JSON.parse(readFileSync(join(APP, "boot.js"), "utf8").match(/const parts = (\[[^\]]*\]);/)[1]);
   const used = modules();
   assert.deepEqual([...parts].sort(), [...used].sort(), "boot.js の parts");
-  const linked = [...html.matchAll(/(?:href|src)="\.\/([^"]+)"/g)].map(([, path]) => path).filter((path) => path !== "sw.js");
-  for (const file of [...used, ...linked]) {
+  // index.html のほかに、Google フォトのログインから戻ってくる google-photos.html もある。
+  // 「./」を付けない書き方も拾い、外のサイト、data:、ページの中の印（#）は外す
+  const pages = readdirSync(APP).filter((name) => name.endsWith(".html"));
+  assert.ok(pages.includes("index.html") && pages.includes("google-photos.html"), "app/ の HTML");
+  const linked = pages.flatMap((page) =>
+    [...readFileSync(join(APP, page), "utf8").matchAll(/(?:href|src)="(?!https?:|data:|#|\/\/)(?:\.\/)?([^"?#]+)"/g)].map(([, path]) => path),
+  );
+  // google-photos.html は、どの HTML からも読まれない（ログインから戻ってくる先）ので、HTML そのものも確かめる。
+  // 画面そのもの（index.html）は、FILES では「./」と書く
+  const own = pages.map((page) => (page === "index.html" ? "./" : page));
+  for (const file of new Set([...used, ...linked, ...own])) {
+    if (file === "sw.js") continue;
     assert.ok(FILES.includes(file), `sw.js の FILES に ${file} がない`);
   }
 });
