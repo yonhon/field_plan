@@ -5,12 +5,13 @@
 //   node scripts/perf/run.mjs --scale now
 // 「スマホ相当」は、CPU を 1/4 に絞り、幅を 390 px にした値。実機の値ではない。
 // 測るたびに 1〜2 割揺れ、PC が忙しいと 2 倍ほど揺れる。ほかの重い処理を止めてから測り、前回と大きく違えば測り直す
-import { appendFileSync, readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openBrowser } from "../../tests/e2e/browser.mjs";
 import { loadFieldBytes, makeSeed } from "./data.mjs";
+import { insertPerfRows } from "./record.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const args = process.argv.slice(2);
@@ -99,7 +100,6 @@ console.log(JSON.stringify(results, null, 2));
 console.log(rows.join("\n"));
 if (record) {
   const file = join(ROOT, "docs", "perf-runs.md");
-  const text = readFileSync(file, "utf8");
-  appendFileSync(file, `${text.endsWith("\n") ? "" : "\n"}${rows.join("\n")}\n`);
+  writeFileSync(file, insertPerfRows(readFileSync(file, "utf8"), rows));
   console.log(`docs/perf-runs.md に ${rows.length} 行を足しました。気づいたことは、最後の欄に書いてください`);
 }
