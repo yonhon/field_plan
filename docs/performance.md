@@ -39,7 +39,7 @@ node scripts/perf/run.mjs --record   # 結果を docs/perf-runs.md の表に足�
 ### 実機での確かめ
 
 定期の確かめでは、iPhone（Safari）でも、起動とタブの切り替え（日程、圃場図、台帳、履歴）を試し、もたつきを感じるかを書き残す。数値は取らない。
-あわせて、今日のタブで計測を始めて止め、押してから画面が変わるまでにもたつきを感じるかも書き残す。押すたびに、隠れている工程表も描き直す（`refreshRecords` の `renderSchedule`）ので、作業と作付が増えると重くなる。もたつくようになったら、今日のタブにいるときの描き直しを減らす（2026-12-01 には、もたつきを感じず見送った）。ただし、隠れている画面の描き直しを省くのは、`AGENTS.md` の「Do not skip drawing a panel because of which screen is showing」に反する。省くなら、その画面を開いたときに描き直す仕組みを足すか、例外として認めて理由を `docs/decisions.md` に残す。
+あわせて、今日のタブで計測を始めて止め、押してから画面が変わるまでにもたつきを感じるかも書き残す。押すたびに、隠れている工程表も描き直す（`refreshRecords` の `renderSchedule`）ので、作業と作付が増えると重くなる。もたつくようになったら、今日のタブにいるときの描き直しを減らす（2026-12-01 には、もたつきを感じず見送った）。ただし、隠れている画面の描き直しを省くのは、`AGENTS.md` の「Drawing screens」にある決まり「Do not skip drawing a panel because of which screen is showing」に反する。省くなら、その画面を開いたときに描き直す仕組みを足すか、例外として認めて理由を `docs/decisions.md` に残す。
 
 ### 実機の起動のログ
 
