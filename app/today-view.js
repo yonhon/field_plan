@@ -6,10 +6,11 @@
 //   測っている種類のボタンは、経過した時間と「止める」に変わる（押すと止まる）。
 //   スマホの幅では、計測中の帯の代わりに、ボタンの上の計測の枠（#todayNow）に、休憩と止めるを出す（docs/design-rules.md）。
 // - 止め忘れて日をまたいだ計測は、開いたときに、止めた時刻を尋ねる。
-// 計測は、ほかの書き込みと同じく state.store を通して保存し、元に戻すの対象にする（history.js の UNDOABLE_WRITES）
+// 計測は、ほかの書き込みと同じく state.store を通して保存し、元に戻すの対象にする（history.js の UNDOABLE_WRITES）。
+// 押したらすぐ描き、保存の返事を待つあいだは計測の操作を止める。保存できなければ、DB から読み直して画面を戻す（write）
 import { draw } from "./draw.js";
 import { escapeHtml } from "./html.js";
-import { notify, notifySaveFailed, confirmDelete } from "./dialog.js";
+import { notify, confirmDelete } from "./dialog.js";
 import { isManagement, localToday, workName } from "./schedule.js";
 import { MOVE_ICON, OBSERVE_ICON, PLAY_ICON, PREP_ICON, SHOVEL_ICON, STOP_ICON } from "./icons.js";
 import {
@@ -43,7 +44,8 @@ const START_BUTTONS = [
 
 let ctx = null; // { state, setStatus, refresh, typeLabel, fieldName }
 let day = null; // 作業時間の一覧で見ている日。null は今日
-let saving = false; // 計測の保存の返事を待っているあいだ true（続けて押しても、二重に始めない）
+let saving = false; // 計測の保存の返事を待っているあいだ true（そのあいだは計測の操作を止める）
+const SAVE_GUARD_TEXT = "作業時間を保存しています。保存が終わってから操作してください。";
 let ticker = null;
 const asked = new Set(); // 止めた時刻をもう尋ねた計測の ID（同じ画面で何度も尋ねない）
 
@@ -91,26 +93,54 @@ function put(row) {
   state().sessions = list.sort((a, b) => a.started_at.localeCompare(b.started_at));
 }
 
-// 計測を保存する。rows は保存する行の並び。失敗したら知らせ、DB の中身に戻すため読み直しを頼む
-async function save(rows, done) {
+// 計測の書き込み。change は画面の計測の一覧を変える関数で、保存の返事を待たずに呼んで描く。send は書き込みを送る関数。
+// paused を渡したら、休憩の中身もいっしょに変える（null は消す）。
+// 返事を待つあいだは、計測の操作を止める（前の保存ができなかったのに、その上で次の操作をしないように）。
+// 成功したら描き直さない（画面はもう変えたあとの内容）。失敗したら知らせて、DB から読み直し、画面を保存されている内容に戻す
+async function write({ change, send, done, failed, paused }) {
   if (saving) {
+    ctx.setStatus(SAVE_GUARD_TEXT);
     return false;
   }
   saving = true;
+  const pausedBefore = loadPaused();
   try {
-    for (const row of rows) {
-      put(await state().store.saveSession(row));
+    change();
+    if (paused !== undefined) {
+      savePaused(paused);
     }
+    refresh();
+    await send();
     ctx.setStatus(done);
     return true;
   } catch (error) {
-    ctx.setStatus(`作業時間を保存できませんでした: ${error.message}`);
-    notifySaveFailed(error);
+    ctx.setStatus(`${failed}: ${error.message}`);
+    notify(`保存できませんでした。画面を、保存されている内容に戻します。\n${error.message}`);
+    savePaused(pausedBefore);
+    await ctx.restoreFromDb();
     return false;
   } finally {
     saving = false;
-    refresh();
   }
+}
+
+// 計測を保存する。rows は保存する行の並び。どの行も押した操作の中で列に入れる（待ったあとに入れると、別の操作の ID になる）。
+// 返事が来た行は、描き直さずに一覧へ当てる（作った時刻など、DB が足した中身）
+function save(rows, done, { paused } = {}) {
+  return write({
+    change: () => rows.forEach(put),
+    send: async () => {
+      const results = await Promise.allSettled(rows.map((row) => state().store.saveSession(row)));
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) {
+        throw failure.reason;
+      }
+      results.forEach((result) => put(result.value));
+    },
+    done,
+    failed: "作業時間を保存できませんでした",
+    paused,
+  });
 }
 
 function refresh() {
@@ -125,10 +155,9 @@ export async function startSession(start) {
   }
   // 通知の許しは、押した操作の続きでしか尋ねられないので、保存を待つ前に尋ねる
   askNoticePermission(renderToday);
-  savePaused(null);
   const row = { field_id: state().field.id, ...start };
   const name = sessionLabel(row);
-  await save(startWrites(sessions(), row), `${name}を始めました`);
+  await save(startWrites(sessions(), row), `${name}を始めました`, { paused: null });
 }
 
 // 今週やることの行の「始める」。works は、その行の計画の作業
@@ -143,12 +172,10 @@ export async function stopRunning({ pause = false } = {}) {
     return;
   }
   const at = new Date().toISOString();
-  const saved = await save([{ ...running, stopped_at: at < running.started_at ? running.started_at : at }], pause ? "休憩にしました" : `${sessionLabel(running)}を止めました`);
-  if (saved && pause) {
-    const { kind, work_type, work_ids, label, field_id } = running;
-    savePaused({ kind, work_type, work_ids, label, field_id, at });
-    renderToday();
-  }
+  const { kind, work_type, work_ids, label, field_id } = running;
+  await save([{ ...running, stopped_at: at < running.started_at ? running.started_at : at }], pause ? "休憩にしました" : `${sessionLabel(running)}を止めました`, {
+    paused: pause ? { kind, work_type, work_ids, label, field_id, at } : undefined,
+  });
 }
 
 // 「完了」を押した作業が計測中なら、止める（完了にしたあとまで測り続けない）
@@ -507,22 +534,15 @@ function editSession(session, message = "") {
   box.showModal();
 }
 
-async function removeSession(session) {
-  if (saving) {
-    return;
-  }
-  saving = true;
-  try {
-    await state().store.deleteSession(session.id);
-    state().sessions = sessions().filter((item) => item.id !== session.id);
-    ctx.setStatus("計測を消しました");
-  } catch (error) {
-    ctx.setStatus(`計測を消せませんでした: ${error.message}`);
-    notifySaveFailed(error);
-  } finally {
-    saving = false;
-    refresh();
-  }
+function removeSession(session) {
+  return write({
+    change: () => {
+      state().sessions = sessions().filter((item) => item.id !== session.id);
+    },
+    send: () => state().store.deleteSession(session.id),
+    done: "計測を消しました",
+    failed: "計測を消せませんでした",
+  });
 }
 
 // 止め忘れて日をまたいだ計測があれば、止めた時刻を尋ねる（1 つの計測につき、この画面で 1 回）

@@ -126,6 +126,47 @@ test("今日: 「休憩」で止め、「再開」で同じ作業を始め直す
   assert.deepEqual(page.errors, []);
 });
 
+const slowSaves = (control) => page.run(`localStorage.setItem("field_plan_local_test", ${JSON.stringify(JSON.stringify(control))})`);
+const status = () => page.run('document.getElementById("saveStatus").textContent');
+
+test("今日: 計測のボタンは、保存の返事を待たずに描き、返事までは次の計測の操作を止める", options, async () => {
+  await page.loadApp(seed());
+  await page.openView("today");
+  await slowSaves({ delay: 1500 });
+  await page.click('#todayStart [data-today="prep"]');
+
+  // 返事の前: 帯と一覧はもう計測中。保存はまだ
+  await page.waitFor(`document.querySelector("#timerBar .timer-name")?.textContent === "準備・片付け"`, "押してすぐ帯が出る");
+  assert.equal(await page.run(`document.querySelectorAll("#todaySessions .session-row").length`), 1);
+  assert.deepEqual(await sessions(), [], "まだ保存していない");
+
+  // 返事の前に別の計測を始めようとしても始まらず、知らせる
+  await page.click('#todayStart [data-today="move"]');
+  assert.match(await status(), /保存が終わってから操作してください/);
+  assert.equal(await page.run(`document.querySelector("#timerBar .timer-name").textContent`), "準備・片付け");
+
+  // 返事のあと: 保存され、画面はそのまま
+  await page.waitFor(`document.getElementById("saveStatus").textContent === "準備・片付けを始めました"`, "保存の返事");
+  assert.deepEqual((await running()).map((session) => session.kind), ["prep"]);
+  await slowSaves({});
+  assert.deepEqual(page.errors, []);
+});
+
+test("今日: 計測の保存に失敗したら知らせ、画面を保存されている内容に戻す", options, async () => {
+  await page.loadApp(seed());
+  await page.openView("today");
+  await slowSaves({ delay: 300, fail: true });
+  await page.click('#todayStart [data-today="observe"]');
+  await page.waitFor(`document.querySelector("#timerBar .timer-name")?.textContent === "観察"`, "失敗の返事の前は、計測中に描く");
+
+  await page.waitFor(`document.querySelector("dialog.notice[open] .notice-text")?.textContent.includes("保存できませんでした。画面を、保存されている内容に戻します。")`, "失敗の知らせ");
+  await page.waitFor(`document.getElementById("timerBar").hidden && document.querySelectorAll("#todaySessions .session-row").length === 0`, "帯と一覧が元に戻る");
+  assert.deepEqual(await sessions(), []);
+  await slowSaves({});
+  await page.click('dialog.notice [data-action="close"]');
+  assert.deepEqual(page.errors, []);
+});
+
 test("今日: 測っている作業を「完了」にすると、計測も止まる", options, async () => {
   await page.loadApp(seed());
   await page.openView("today");

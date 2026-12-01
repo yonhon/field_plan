@@ -4694,6 +4694,11 @@ async function startApp(user = "local") {
     refresh: refreshRecords,
     typeLabel: anyTypeLabel,
     fieldName: (id) => state.fields.find((field) => field.id === id)?.name || "ほかの圃場",
+    // 計測の保存に失敗したとき。DB から読み直して画面を DB にそろえ、元に戻すの履歴を空にする（履歴には保存できなかった計測が入っている）
+    restoreFromDb: async () => {
+      await reloadFromDb();
+      resetHistory();
+    },
   });
   initRevenue({
     state,
