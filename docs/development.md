@@ -233,3 +233,11 @@ DB はほかのプロジェクトと共有しているので、ほかのスキ�
 - **`field.sql` の最後の確かめは、Advisors の代わりにしません。** あちらは流すたびに必ず止まり、Advisors は時々動かすだけです。RLS のない表、`(select …)` で包んでいない `is_owner()`、`search_path` を決めていない関数は、あちらが止めます。
 - **security definer の関数を足したら**、最初に `field.is_owner()` か `field.is_importer()` を確かめていることを見てから、`scripts/advisors.mjs` の `GUARDED_FUNCTIONS` に足します。足すまでは「読む指摘」に出ます。
 - **使われていない索引（`unused_index`）は読みません。** 行が少ないうちは、ほとんど意味がありません。
+
+## CodeQL
+
+GitHub の CodeQL（code scanning の default setup）が、push のたびと週に 1 回、JS／TS（`app/`、`scripts/`、`supabase/functions/`）、Python（`scripts/`）、workflow を調べます。設定はリポジトリの Settings の「Code security」にあり、ファイルはありません。指摘は Security タブの「Code scanning」に出ます。
+
+- **指摘は読んで、直すか、理由を付けて dismiss します。** 当たらないものは「False positive」、`tests/` の中のものは「Used in tests」、当たるが直さないものは「Won't fix」にし、理由を英語で 1 行書きます。dismiss したものは、同じ所にまた出ても開きません。
+- **`tests/` を外す設定はしません。** 外すには default setup をやめて、workflow のファイルを置くことになります。テストの指摘は「Used in tests」で dismiss します。
+- 2026-12-01 に有効にしました。最初の 19 件（`app/draw.js` の XSS、タグを外す正規表現、Edge Function のエラー文、`tests/` の中）は、どれも当たらないか直さないもので、dismiss しました。
