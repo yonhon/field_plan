@@ -812,6 +812,7 @@ test("防除の指摘: 収穫のいちばん早い作付は、並びの途中に
 test("面積あたりの使用量の読み方: 2 桁の上限、空白、小数の面積。まとまりがなければ基準はない", () => {
   assert.deepEqual(parseUsage("4~12kg/10a"), { min: 4, max: 12, unit: "g" });
   assert.deepEqual(parseUsage("6 kg/10a"), { min: 6, max: 6, unit: "g" });
+  assert.deepEqual(parseUsage("4 ~ 6 kg / 10a"), { min: 4, max: 6, unit: "g" }); // 空白が何か所あっても読む
   assert.deepEqual(parseUsage("5g/1.25m2"), { min: 4, max: 4, unit: "g" });
   assert.equal(usageRange([]), null);
 });
