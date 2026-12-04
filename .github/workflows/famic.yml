@@ -13,7 +13,9 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "41 20 * * 0" # 日本時間の月曜 5:41
+    # 保険。ふだんは Supabase の pg_cron が月曜 5:41（日本時間）に起動する（sql/schedule_dispatch.sql）。
+    # GitHub の定時起動は数時間遅れたり、起動されなかったりするため。2 回動いても、ZIP が同じなら取り込まない
+    - cron: "11 21 * * 0" # 日本時間の月曜 6:11
 
 permissions:
   contents: read

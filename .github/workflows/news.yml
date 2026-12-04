@@ -7,7 +7,9 @@ name: Fetch news
 on:
   workflow_dispatch:
   schedule:
-    - cron: "7 22,7 * * *" # 日本時間の 7:07 と 16:07
+    # 保険。ふだんは Supabase の pg_cron が 7:07 と 16:07（日本時間）に起動する（sql/schedule_dispatch.sql）。
+    # GitHub の定時起動は数時間遅れたり、起動されなかったりするため。2 回動いても、同じ記事は足さない
+    - cron: "37 22,7 * * *" # 日本時間の 7:37 と 16:37
 
 permissions:
   contents: read

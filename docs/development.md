@@ -98,6 +98,45 @@ push のたびに、できるようになったことごとに 1 件ずつ足し
    日記の「Google フォト」は、Google Cloud の OAuth クライアント（Photos Picker API を有効にしたプロジェクト）を使います。クライアント ID は `app/config.js` の `googleClientId` に入れます（秘密の値ではありません）。クライアントの「承認済みの JavaScript 生成元」は `https://yonhon.github.io`、「承認済みのリダイレクト URI」は `https://yonhon.github.io/field_plan/google-photos.html` です。同意画面は「外部」「テスト」のままにし、写真を選ぶ Google アカウントをテストユーザーに入れます。クライアントを作るアカウントと、写真を選ぶアカウントは別でかまいません。
 
 6. GitHub Actions が気象の値（毎日、`weather.yml`）、県のページのニュース（1 日 2 回、`news.yml`）と FAMIC の農薬登録情報（週に 1 回、`famic.yml`）を入れるために、取り込み係の利用者を作ります（作成済み）。Supabase Auth に利用者を作って `field.importers` に登録し、そのメールアドレスとパスワードを、GitHub のリポジトリの Settings > Secrets and variables > Actions に `FIELD_IMPORTER_EMAIL`、`FIELD_IMPORTER_PASSWORD` として置きます。取り込み係にできるのは、気象の値と FAMIC の入れ替え、ニュースを読むことと足すことだけです（確認した印は変えられません）。DB の接続文字列は GitHub に置きません。
+7. 6 の取り込みを、Supabase から起動します（次の「取り込みを Supabase から起動する」）。
+
+## 取り込みを Supabase から起動する
+
+GitHub Actions の定時起動（`schedule`）は、数時間遅れたり、起動されなかったりします（2026-11-30 から、ニュースが 1 日 1 回に減りました）。そこで、気象、ニュース、農薬の登録情報の取り込みは、Supabase の `pg_cron` から GitHub の API を呼び、手で動かすのと同じ経路（`workflow_dispatch`）で起動します（`sql/schedule_dispatch.sql`）。時刻は、気象が毎日 3:17、ニュースが 7:07 と 16:07、農薬の登録情報が月曜 5:41 です（日本時間）。
+
+- 各 workflow の定時起動は、30 分後に保険として残します。`pg_cron` からの起動が止まっても、遅れて入ります。
+- どれも 2 回動いても害がありません。ニュースは同じ記事を足さず、気象は同じ日の値を書き直し、農薬の登録情報は ZIP が同じなら取り込みません。
+- `field.sql` とは分けてあります。`field.sql` は空の DB で最後まで流れるようにしてありますが、これは本番の Vault の token と `pg_net` が要るためです。
+
+初めに一度だけ、次をします。
+
+1. GitHub で Fine-grained token を作ります（Settings → Developer settings → Personal access tokens → Fine-grained tokens）。
+   - 名前は `supabase-dispatch-field_plan`、Repository access は `field_plan` だけ、Permissions は Actions: Read and write だけです。
+   - 期限を付け、期限の日をパスワード管理アプリに控えます。
+2. Supabase の SQL Editor で、token を Vault に入れます。`github_pat_xxx` を作った token に置き換えます。この SQL は保存しません。
+
+   ```sql
+   select vault.create_secret('github_pat_xxx', 'github_field_plan_dispatch_token');
+   ```
+
+3. SQL Editor で `sql/schedule_dispatch.sql` を流します。
+
+確かめ方:
+
+```sql
+select jobname, schedule, active from cron.job where jobname like 'field-%-dispatch';
+-- GitHub からの返事（ほかのリポジトリの起動もここに書く。204 なら成功。401 は token の誤りか期限切れ、404 は権限不足）
+select status_code, content, error_msg, created from net._http_response order by created desc limit 10;
+```
+
+token の期限が切れると、`pg_cron` からの起動は止まり、保険の定時起動だけになります。期限の前に新しい token を作り、Vault の値を入れ替えます（1 月と 7 月の定期の確かめの Issue でも確かめます）。
+
+```sql
+select vault.update_secret(
+  (select id from vault.secrets where name = 'github_field_plan_dispatch_token'),
+  'github_pat_新しいtoken'
+);
+```
 
 ## 手元で動かす
 

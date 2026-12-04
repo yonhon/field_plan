@@ -7,7 +7,9 @@ name: Fetch weather observations
 on:
   workflow_dispatch:
   schedule:
-    - cron: "17 18 * * *" # 日本時間の 3:17
+    # 保険。ふだんは Supabase の pg_cron が 3:17（日本時間）に起動する（sql/schedule_dispatch.sql）。
+    # GitHub の定時起動は数時間遅れたり、起動されなかったりするため。2 回動いても、同じ日の値を書き直すだけ
+    - cron: "47 18 * * *" # 日本時間の 3:47
 
 permissions:
   contents: read

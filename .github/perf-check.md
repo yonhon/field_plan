@@ -21,6 +21,11 @@ DB の指摘の確かめです（docs/development.md の「Supabase の Advisors
 
 - [ ] `bun x supabase db advisors --remote=byhthaiwbutqstrqbwwc --level info --output-format json | node scripts/advisors.mjs` を動かし、「読む指摘」を見る。直すものは Issue にし、今あってよいものは理由を確かめて `scripts/advisors.mjs` に足す
 
+Supabase から workflow を起動する token の確かめです（docs/development.md の「取り込みを Supabase から起動する」）。
+
+- [ ] GitHub の Fine-grained tokens で、`supabase-dispatch-` で始まる token（field_plan、agri_db、shared_db_backup、farmers_sales_data_platform の 4 つ）の期限が、次の確かめ（半年後）より先かを見る。近ければ作り直し、それぞれの Vault の値を入れ替える
+- [ ] 各リポジトリの Actions で、取り込みとバックアップの最近の実行が `workflow_dispatch` で始まっているかを見る。`schedule`（保険）ばかりなら、Supabase からの起動が止まっている
+
 CodeQL の指摘の確かめです（docs/development.md の「CodeQL」）。
 
 - [ ] Security タブの「Code scanning」に開いた指摘がないかを見る。あれば、直すか、理由を付けて dismiss する
