@@ -1,6 +1,7 @@
 // 「日記」の画面。農作業日記を 1 日ずつ書き、カレンダーで日か月を選んで読み、語で探す。
 // 日記は圃場ごとではなく共通。画面の状態は view に持ち、描くときは view から HTML を作る（AGENTS.md）。
 // 書いている本文は、打つたびに view と端末の中（書きかけ）に入れるだけで、入れ物は描き直さない（日本語の変換が切れるため）。
+// 書きかけは数秒まとめて DB にも送り、ほかの端末に「保存していない書きかけ」があることを知らせる。
 import { confirmAction, notify, notifySaveFailed } from "./dialog.js";
 import { draw, noteScroll } from "./draw.js";
 import {
@@ -36,7 +37,8 @@ import { specText } from "./logs.js";
 import { inputHtml } from "./pesticide.js";
 import { openLogEditor } from "./log-view.js";
 import { escapeHtml } from "./html.js";
-import { cancelGooglePhotos, googlePhotosBusy, googlePhotosEnabled, pickGooglePhotos } from "./google-photos.js";
+import { cancelGooglePhotos, googlePhotosBusy, googlePhotosEnabled, isAndroid, pickGooglePhotos } from "./google-photos.js";
+import { cancel, later } from "./clock.js";
 
 // 日記を書く欄のボタンは、文字の表示（「見出し」など）と印の表示（「##」など）の両方を持ち、
 // 文字の表示で「編集 ｜ プレビュー」のタブと同じ 1 行に収まらないときだけ、印の表示にする（fitTools）。どの端末でも、その端末で測って決める。
@@ -73,6 +75,8 @@ function fitTools() {
 
 const $ = (id) => document.getElementById(id);
 const DRAFTS_KEY = "field_plan_diary_drafts";
+const DEVICE_KEY = "field_plan_device";
+const DRAFT_SEND_MS = 3000; // 書きかけを DB に送る間隔。打つたびには送らない
 const MODES = [
   ["day", "日"],
   ["month", "月"],
@@ -84,6 +88,7 @@ const view = {
   date: null, // 選んでいる日。月は、この日を含む月
   month: null, // カレンダーに出している月（YYYY-MM）
   calendar: new Map(), // 日付 → { title, photos }
+  drafts: [], // カレンダーの期間の、DB にある書きかけ（すべての端末）。{ device, device_name, date, title, body, expected, updated_at }
   calendarKey: null,
   firstDate: undefined, // いちばん古い日記の日。undefined はまだ読んでいない、null は日記がない
   days: [], // 選んだ期間の日記
@@ -126,17 +131,147 @@ function writeDraft(date, draft) {
   }
 }
 
+// この端末の ID と名前。ID は初めて使うときに作って端末に覚える。名前は、ほかの端末で書きかけを知らせるときに出す
+let device = null;
+function thisDevice() {
+  if (device) {
+    return device;
+  }
+  try {
+    const kept = JSON.parse(localStorage.getItem(DEVICE_KEY) || "null");
+    if (kept?.id) {
+      device = { id: kept.id, name: deviceName() };
+      return device;
+    }
+  } catch {
+    // 読めなければ作り直す
+  }
+  device = { id: crypto.randomUUID(), name: deviceName() };
+  try {
+    localStorage.setItem(DEVICE_KEY, JSON.stringify({ id: device.id }));
+  } catch {
+    // 覚えられなくても、この画面のあいだは同じ ID を使う
+  }
+  return device;
+}
+
+// 端末の種類の名前。iPad は、Safari がパソコンと同じ名乗り（Macintosh）をするので、触れる画面かで見分ける
+function deviceName() {
+  const agent = navigator.userAgent || "";
+  if (isAndroid()) {
+    return "Android";
+  }
+  if (/iPhone/.test(agent)) {
+    return "iPhone";
+  }
+  if (/iPad/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1)) {
+    return "iPad";
+  }
+  if (/Windows/.test(agent)) {
+    return "Windows";
+  }
+  if (/Macintosh/.test(agent)) {
+    return "Mac";
+  }
+  return /Linux/.test(agent) ? "Linux" : "";
+}
+
+let draftTimer = null;
+let draftFailed = false; // 送れなかったことを知らせたか（続けて失敗しても、知らせは 1 回にする）
+
+// 書きかけを DB に送る。打つたびではなく、DRAFT_SEND_MS ごとに、そのときの内容を送る
+function scheduleDraftSend() {
+  if (draftTimer === null) {
+    draftTimer = later(() => {
+      draftTimer = null;
+      return sendDraft();
+    }, DRAFT_SEND_MS);
+  }
+}
+
+function cancelDraftSend() {
+  if (draftTimer !== null) {
+    cancel(draftTimer);
+    draftTimer = null;
+  }
+}
+
+async function sendDraft() {
+  const e = view.editing;
+  if (!e) {
+    return;
+  }
+  const me = thisDevice();
+  try {
+    await ctx.state.store.diaryPutDraft({ device: me.id, deviceName: me.name, date: e.date, title: e.title, body: e.body, expected: e.expected });
+    draftFailed = false;
+  } catch (error) {
+    if (!draftFailed) {
+      draftFailed = true;
+      ctx.setStatus(`書きかけをほかの端末に送れませんでした: ${error.message}`);
+    }
+  }
+}
+
+// 書きかけを、端末の中と DB の両方から消す（保存したとき、保存せずに閉じたとき）
+async function forgetDraft(date) {
+  cancelDraftSend();
+  writeDraft(date, null);
+  try {
+    await ctx.state.store.diaryDropDraft(thisDevice().id, date);
+  } catch (error) {
+    ctx.setStatus(`DB の書きかけを消せませんでした: ${error.message}`);
+  }
+}
+
+// その日の書きかけ。この端末の分（端末の中）と、ほかの端末の分（DB）。{ device_name, updated_at, mine }
+// locals は端末の中の書きかけ（何日分も調べるときは、1 回読んで渡す）
+function draftsOn(date, locals = readDrafts()) {
+  const me = thisDevice().id;
+  const local = locals[date];
+  const others = view.drafts.filter((draft) => draft.date === date && draft.device !== me).map((draft) => ({ ...draft, mine: false }));
+  const own = view.drafts.find((draft) => draft.date === date && draft.device === me);
+  const mine = local ? [{ device_name: "この端末", updated_at: local.at, mine: true }] : own ? [{ ...own, device_name: "この端末", mine: true }] : [];
+  return [...others, ...mine];
+}
+
+// 書きかけの時刻。今日なら時刻だけ、ほかの日は日付も
+function draftTime(at) {
+  if (!at) {
+    return "";
+  }
+  const time = new Date(at);
+  const pad = (n) => String(n).padStart(2, "0");
+  const clock = `${time.getHours()}:${pad(time.getMinutes())}`;
+  const day = `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}`;
+  return day === localToday() ? clock : `${time.getMonth() + 1}/${time.getDate()} ${clock}`;
+}
+
+function draftLabel(draft) {
+  const when = draftTime(draft.updated_at);
+  return `${draft.device_name || "ほかの端末"}${when ? `（${when}）` : ""}`;
+}
+
 // 保存していない書きかけがあるか（ログアウトの前に確かめる）
 export function hasDiaryDrafts() {
   return Object.keys(readDrafts()).length > 0;
 }
 
-// 書きかけをすべて消す（ログアウトのとき。日記にはほかの方の名前も入るので、端末に残さない）
-export function clearDiaryDrafts() {
+// 書きかけをすべて消す（ログアウトのとき。日記にはほかの方の名前も入るので、端末に残さない）。DB に送った分も消す
+export async function clearDiaryDrafts() {
+  cancelDraftSend();
+  const dates = Object.keys(readDrafts());
   try {
     localStorage.removeItem(DRAFTS_KEY);
   } catch {
     // 消せなくても、ログアウトは続ける
+  }
+  if (ctx && dates.length) {
+    const results = await Promise.allSettled(dates.map((date) => ctx.state.store.diaryDropDraft(thisDevice().id, date)));
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) {
+      ctx.setStatus(`DB の書きかけを消せませんでした: ${failure.reason?.message || failure.reason}`);
+    }
   }
 }
 
@@ -144,6 +279,7 @@ function keepDraft() {
   const e = view.editing;
   if (e) {
     writeDraft(e.date, { title: e.title, body: e.body, expected: e.expected, at: new Date().toISOString() });
+    scheduleDraftSend();
   }
 }
 
@@ -152,8 +288,16 @@ function keepDraft() {
 async function loadCalendar() {
   const days = calendarDays(view.month);
   const key = `${days[0]}|${days[days.length - 1]}`;
-  const rows = await ctx.state.store.diaryCalendar(days[0], days[days.length - 1]);
+  const [rows, drafts] = await Promise.all([
+    ctx.state.store.diaryCalendar(days[0], days[days.length - 1]),
+    // 書きかけを読めなくても、カレンダーは出す
+    ctx.state.store.diaryDrafts(days[0], days[days.length - 1]).catch((error) => {
+      ctx.setStatus(`ほかの端末の書きかけを読み込めませんでした: ${error.message}`);
+      return [];
+    }),
+  ]);
   view.calendar = new Map(rows.map((row) => [row.date, row]));
+  view.drafts = drafts;
   view.calendarKey = key;
 }
 
@@ -257,21 +401,27 @@ function renderCalendar() {
   const today = localToday();
   const { from, to } = periodOf(view.mode, view.date);
   const head = [1, 2, 3, 4, 5, 6, 0].map((day) => `<span class="diary-weekday${day === 0 ? " is-sunday" : day === 6 ? " is-saturday" : ""}">${WEEKDAYS[day]}</span>`).join("");
+  const locals = readDrafts();
   const cells = calendarDays(view.month)
     .map((date) => {
       const entry = view.calendar.get(date);
+      const drafting = draftsOn(date, locals).length > 0;
       const classes = [
         "diary-cell",
         date.slice(0, 7) !== view.month ? "is-other" : "",
         date === today ? "is-today" : "",
         date >= from && date <= to ? "is-picked" : "",
         entry ? "has-entry" : "",
+        drafting ? "has-draft" : "",
       ].filter(Boolean);
-      const label = `${dateLabel(date)}${entry ? `、日記あり${entry.photos ? `、写真 ${entry.photos} 枚` : ""}` : ""}`;
+      const label =
+        `${dateLabel(date)}${entry ? `、日記あり${entry.photos ? `、写真 ${entry.photos} 枚` : ""}` : ""}` + (drafting ? "、保存していない書きかけあり" : "");
+      // 日記は ●（写真の枚数）、保存していない書きかけは ○
+      const marks = (entry ? (entry.photos ? `●<small>${entry.photos}</small>` : "●") : "") + (drafting ? '<span class="diary-cell-draft">○</span>' : "");
       return (
         `<button type="button" class="${classes.join(" ")}" data-date="${date}" aria-label="${label}">` +
         `<span class="diary-cell-day">${Number(date.slice(8))}</span>` +
-        `${entry ? `<span class="diary-cell-mark">${entry.photos ? `●<small>${entry.photos}</small>` : "●"}</span>` : ""}</button>`
+        `${marks ? `<span class="diary-cell-mark">${marks}</span>` : ""}</button>`
       );
     })
     .join("");
@@ -650,12 +800,16 @@ function periodHtml() {
   if (view.loading && !view.days.length) {
     return `${heading}<p class="muted">読み込んでいます…</p>`;
   }
+  const drafts = single ? draftsOn(view.date) : [];
+  const note = drafts.length
+    ? `<p class="diary-note">保存していない書きかけがあります: ${escapeHtml(drafts.map(draftLabel).join("、"))}。書きかけは、その端末でこの日の日記を開くと戻ります。</p>`
+    : "";
   if (!view.days.length) {
     return single
-      ? `${heading}<p class="muted">この日の日記はまだありません。</p><div class="row"><button type="button" class="primary-btn" data-action="edit" data-date="${view.date}">この日の日記を書く</button></div>`
+      ? `${heading}${note}<p class="muted">この日の日記はまだありません。</p><div class="row"><button type="button" class="primary-btn" data-action="edit" data-date="${view.date}">この日の日記を書く</button></div>`
       : `${heading}<p class="muted">この期間の日記はありません。</p>`;
   }
-  return heading + view.days.map((day) => dayHtml(day, { single })).join("");
+  return heading + note + view.days.map((day) => dayHtml(day, { single })).join("");
 }
 
 function resultsHtml() {
@@ -796,7 +950,9 @@ function headingPosition(body, key) {
 
 function openEditor(date, key = "") {
   const saved = view.days.find((day) => day.date === date) || null;
-  const draft = readDrafts()[date];
+  const me = thisDevice().id;
+  const own = view.drafts.find((item) => item.date === date && item.device === me);
+  const draft = readDrafts()[date] || (own ? { title: own.title, body: own.body, expected: own.expected } : null);
   const base = { title: saved?.title || "", body: saved?.body || "" };
   const restored = draft && (draft.title !== base.title || draft.body !== base.body);
   let note = "";
@@ -805,6 +961,10 @@ function openEditor(date, key = "") {
     if ((draft.expected || null) !== (saved?.updated_at || null)) {
       note += "書きかけを始めたあとに、別の画面で保存された内容があります。保存すると、書きかけの内容で置き換わります。";
     }
+  }
+  const others = view.drafts.filter((item) => item.date === date && item.device !== me);
+  if (others.length) {
+    note += `${others.map(draftLabel).join("、")}にも、この日の保存していない書きかけがあります。`;
   }
   // 写真を上げている途中で閉じた書きかけには、仮の行が残っている。上げ終えていないので除く
   const body = restored ? (replacePlaceholder(draft.body, "")?.body ?? draft.body) : base.body;
@@ -858,11 +1018,11 @@ async function closeEditor() {
   if (changed(e) && !(await confirmAction({ message: "書いた内容を保存せずに閉じます。書きかけと、書きかけに入れた写真も消えます。", action: "保存せずに閉じる", cancel: "書き続ける" }))) {
     return;
   }
-  writeDraft(e.date, null);
   view.editing = null;
   view.uploading = "";
   renderDiary();
   returnToTagView();
+  await forgetDraft(e.date);
   await dropPhotos(e.date, [...new Set([...e.added, ...photoNames(e.body)])]);
 }
 
@@ -915,8 +1075,8 @@ async function saveEditor() {
   ctx.setStatus("保存中…");
   try {
     await saveDay(day);
-    writeDraft(e.date, null);
     view.editing = null;
+    await forgetDraft(e.date);
     ctx.setStatus("保存しました");
     view.date = e.date;
     view.month = e.date.slice(0, 7);
@@ -1271,6 +1431,24 @@ function dayOf(date) {
 
 export function initDiary(context) {
   ctx = context;
+  // 画面を離れるとき（スマホでほかのアプリに移った、タブを閉じる）は、待っている書きかけをすぐ送る
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && draftTimer !== null) {
+      cancelDraftSend();
+      sendDraft();
+    }
+  });
+  // しばらく離れて戻ったら、ほかの端末で保存した日記と書きかけを読み直す（書いているあいだは、書く欄を描き直さない）
+  document.addEventListener("app-returned", () => {
+    if (!view.editing) {
+      view.calendarKey = null;
+      view.daysKey = null;
+      // 日記を開いていなければ、読むのは次に開いたとき
+      if (!$("diaryView").hidden) {
+        renderDiary();
+      }
+    }
+  });
   $("diaryModes").addEventListener("click", (event) => {
     const mode = event.target.closest("[data-mode]")?.dataset.mode;
     if (mode && mode !== view.mode) {

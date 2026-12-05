@@ -90,6 +90,21 @@ create index if not exists day_history_date_idx on diary.day_history (entry_date
 
 alter table diary.day_history enable row level security;
 
+-- 保存していない書きかけ。端末ごと・日ごとに 1 行。画面は打つたびに端末の中に残し、数秒まとめてここにも送る。
+-- 保存したときと、保存せずに「やめる」で閉じたときに消す。ほかの端末の書きかけがあることを知らせるために置く
+create table if not exists diary.drafts (
+  device text not null, -- 端末の ID（画面が作って端末に覚える）
+  entry_date date not null,
+  device_name text not null default '', -- 「Android」「Windows」など、見分けるための名前
+  title text not null default '',
+  body text not null default '',
+  expected timestamptz, -- 書き始めたときの diary.days.updated_at。新しい日は null
+  updated_at timestamptz not null default now(),
+  primary key (device, entry_date)
+);
+
+alter table diary.drafts enable row level security;
+
 -- タグの言葉の一覧（もとは config/tags.json）。sort は並びの順。種類と列の使い方は、下の「タグ」を見る
 create table if not exists diary.tag_words (
   kind text not null,
@@ -566,6 +581,63 @@ begin
 end;
 $$;
 
+-- 書きかけを置く（同じ端末・同じ日の書きかけは置き換える）
+create or replace function field.diary_put_draft(p_device text, p_device_name text, p_date date, p_title text, p_body text, p_expected timestamptz)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not field.is_owner() then
+    raise exception 'この利用者は日記を書けません。' using errcode = '42501';
+  end if;
+  insert into diary.drafts (device, entry_date, device_name, title, body, expected, updated_at)
+  values (p_device, p_date, coalesce(p_device_name, ''), coalesce(p_title, ''), coalesce(p_body, ''), p_expected, now())
+  on conflict (device, entry_date) do update
+    set device_name = excluded.device_name, title = excluded.title, body = excluded.body,
+        expected = excluded.expected, updated_at = excluded.updated_at;
+end;
+$$;
+
+-- 書きかけを消す（保存したとき、保存せずに閉じたとき）
+create or replace function field.diary_drop_draft(p_device text, p_date date)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not field.is_owner() then
+    raise exception 'この利用者は日記を書けません。' using errcode = '42501';
+  end if;
+  delete from diary.drafts where device = p_device and entry_date = p_date;
+end;
+$$;
+
+-- 期間内の書きかけを、日付と端末の順に返す。保存した日記と題も本文も同じ書きかけは、書きかけがないのと同じなので除く
+create or replace function field.diary_drafts(p_from date, p_to date)
+returns jsonb
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not field.is_owner() then
+    raise exception 'この利用者は日記を読めません。' using errcode = '42501';
+  end if;
+  return (
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'device', r.device,
+      'device_name', r.device_name,
+      'date', r.entry_date,
+      'title', r.title,
+      'body', r.body,
+      'expected', r.expected,
+      'updated_at', r.updated_at) order by r.entry_date, r.updated_at), '[]')
+    from diary.drafts r
+    left join diary.days d on d.entry_date = r.entry_date
+    where r.entry_date between p_from and p_to
+      and (d.entry_date is null or d.title <> r.title or d.body <> r.body)
+      and (d.entry_date is not null or r.title <> '' or r.body <> '')
+  );
+end;
+$$;
+
 -- 置き場に上げた写真を 1 枚記録する。撮影日時と元のファイル名は、取れなければ null
 create or replace function field.diary_add_photo(p_name text, p_date date, p_taken_at timestamp, p_original_name text, p_width int, p_height int)
 returns void
@@ -595,6 +667,9 @@ revoke all on function field.diary_tag_sections(jsonb, boolean, int, int) from p
 revoke all on function field.diary_first_date() from public, anon;
 revoke all on function field.diary_add_photo(text, date, timestamp, text, int, int) from public, anon;
 revoke all on function field.diary_drop_photos(date, text[]) from public, anon;
+revoke all on function field.diary_put_draft(text, text, date, text, text, timestamptz) from public, anon;
+revoke all on function field.diary_drop_draft(text, date) from public, anon;
+revoke all on function field.diary_drafts(date, date) from public, anon;
 grant execute on function field.diary_save_day(date, text, text, jsonb, jsonb, timestamptz) to authenticated;
 grant execute on function field.diary_get_days(date, date) to authenticated;
 grant execute on function field.diary_photo_names(date) to authenticated;
@@ -607,6 +682,9 @@ grant execute on function field.diary_tag_sections(jsonb, boolean, int, int) to 
 grant execute on function field.diary_first_date() to authenticated;
 grant execute on function field.diary_add_photo(text, date, timestamp, text, int, int) to authenticated;
 grant execute on function field.diary_drop_photos(date, text[]) to authenticated;
+grant execute on function field.diary_put_draft(text, text, date, text, text, timestamptz) to authenticated;
+grant execute on function field.diary_drop_draft(text, date) to authenticated;
+grant execute on function field.diary_drafts(date, date) to authenticated;
 
 -- 日記の写真の置き場。非公開のまま、本人だけが上げて読めるようにする（公開キーでは一覧も取り出しもできない）
 drop policy if exists diary_photos_owner_all on storage.objects;

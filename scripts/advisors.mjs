@@ -12,7 +12,7 @@ const NO_POLICY_TABLES = ["owners", "importers", "mcp_access_log", "audit_log"];
 const GUARDED_FUNCTIONS = [
   "audit_last", "famic_begin", "famic_finish", "is_importer", "is_owner", "market_items", "market_series",
   "rac_replace", "rac_unmatched", "undo_op", "weather_stations",
-  "diary_add_photo", "diary_calendar", "diary_drop_photos", "diary_first_date", "diary_get_days", "diary_photo_names", "diary_save_day",
+  "diary_add_photo", "diary_calendar", "diary_drafts", "diary_drop_draft", "diary_drop_photos", "diary_first_date", "diary_get_days", "diary_photo_names", "diary_put_draft", "diary_save_day",
   "diary_search", "diary_tag_names", "diary_tag_sections", "diary_target_sections", "diary_target_works",
 ];
 

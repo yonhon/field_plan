@@ -363,6 +363,22 @@ test("保存せずに閉じた書きかけの写真は、保存した本文に�
   assert.deepEqual(await store.diaryPhotoNames("2026-11-09"), ["2026-11-09_01.jpg"]);
 });
 
+test("書きかけは端末と日ごとに置き換わり、保存した日記と同じものや空の新しい日は返さない", async () => {
+  const store = createLocalStore();
+  await save(store, { date: "2026-11-08", title: "題", body: "保存した文", tags: {}, expected: null });
+  await store.diaryPutDraft({ device: "pc", deviceName: "Windows", date: "2026-11-08", title: "題", body: "一回目", expected: null });
+  await store.diaryPutDraft({ device: "pc", deviceName: "Windows", date: "2026-11-08", title: "題", body: "二回目", expected: null });
+  await store.diaryPutDraft({ device: "phone", deviceName: "Android", date: "2026-11-09", title: "", body: "新しい日", expected: null });
+  await store.diaryPutDraft({ device: "tablet", deviceName: "iPad", date: "2026-11-10", title: "", body: "", expected: null });
+  const list = async () => (await store.diaryDrafts("2026-11-01", "2026-11-30")).map((d) => [d.device, d.date, d.body]);
+  assert.deepEqual(await list(), [["pc", "2026-11-08", "二回目"], ["phone", "2026-11-09", "新しい日"]]);
+  await store.diaryPutDraft({ device: "pc", deviceName: "Windows", date: "2026-11-08", title: "題", body: "保存した文", expected: null });
+  assert.deepEqual(await list(), [["phone", "2026-11-09", "新しい日"]]);
+  await store.diaryDropDraft("phone", "2026-11-09");
+  assert.deepEqual(await list(), []);
+  assert.deepEqual(await store.diaryDrafts("2026-12-01", "2026-12-31"), []);
+});
+
 test("カレンダーの印と、語での検索", async () => {
   const store = createLocalStore();
   await save(store, { date: "2026-11-02", title: "見回り", body: "ＡＢ区画のオクラ\n![](images/2026-11-02_01.jpg)", tags: {}, expected: null });

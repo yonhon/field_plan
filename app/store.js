@@ -521,6 +521,26 @@ export function createSupabaseStore(client, options) {
     async diaryDropPhotos(date, names) {
       return check(await client.rpc("diary_drop_photos", { p_date: date, p_names: names }));
     },
+    // 書きかけを DB にも置く（端末ごと・日ごとに 1 つ。ほかの端末に、書きかけがあることを知らせるため）
+    async diaryPutDraft({ device, deviceName, date, title, body, expected }) {
+      check(
+        await client.rpc("diary_put_draft", {
+          p_device: device,
+          p_device_name: deviceName,
+          p_date: date,
+          p_title: title,
+          p_body: body,
+          p_expected: expected ?? null,
+        })
+      );
+    },
+    async diaryDropDraft(device, date) {
+      check(await client.rpc("diary_drop_draft", { p_device: device, p_date: date }));
+    },
+    // 期間内の書きかけ（すべての端末）。保存した日記と同じ書きかけは除く
+    async diaryDrafts(from, to) {
+      return check(await client.rpc("diary_drafts", { p_from: from, p_to: to }));
+    },
     async diaryRemovePhotos(paths) {
       if (paths.length) {
         const { error } = await client.storage.from(DIARY_BUCKET).remove(paths);
@@ -640,7 +660,7 @@ export function fetchWithOperation(url, options = {}) {
 const QUEUED_WRITES = [
   "upsert", "remove", "saveField", "saveBackdrop", "saveLog", "deleteLog", "saveSession", "deleteSession", "saveWorkType", "saveFieldWeather", "markNews",
   "createField", "deleteField", "createPlan", "copyPlan", "renamePlan", "deletePlan", "setActivePlan",
-  "diarySaveDay", "diaryAddPhoto", "diaryDropPhotos", "undoOp",
+  "diarySaveDay", "diaryAddPhoto", "diaryDropPhotos", "diaryPutDraft", "diaryDropDraft", "undoOp",
 ];
 
 // 書き込みを列に入れたときに知らせる相手。(書き込みの名前, 操作の ID) で呼ぶ。
@@ -1331,6 +1351,30 @@ function createLocalTables({ strict = false } = {}) {
         removed.forEach((name) => delete diary.photos[name]);
       });
       return removed;
+    },
+    async diaryPutDraft({ device, deviceName, date, title, body, expected }) {
+      update((data) => {
+        const diary = (data.diary ||= {});
+        diary.drafts = {
+          ...diary.drafts,
+          [`${device}|${date}`]: { device, device_name: deviceName || "", date, title: title || "", body: body || "", expected: expected ?? null, updated_at: new Date().toISOString() },
+        };
+      });
+    },
+    async diaryDropDraft(device, date) {
+      update((data) => {
+        delete data.diary?.drafts?.[`${device}|${date}`];
+      });
+    },
+    async diaryDrafts(from, to) {
+      const diary = read().diary || {};
+      return Object.values(diary.drafts || {})
+        .filter((draft) => draft.date >= from && draft.date <= to)
+        .filter((draft) => {
+          const day = diary.days?.[draft.date];
+          return day ? day.title !== draft.title || day.body !== draft.body : Boolean(draft.title || draft.body);
+        })
+        .sort((a, b) => a.date.localeCompare(b.date) || a.updated_at.localeCompare(b.updated_at));
     },
     async diaryRemovePhotos(paths) {
       update((data) => {

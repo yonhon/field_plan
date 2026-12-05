@@ -4802,7 +4802,7 @@ async function logout() {
   ) {
     return;
   }
-  clearDiaryDrafts();
+  await clearDiaryDrafts();
   // 端末に取っておいた圃場の中身と市況も消す。計測中の通知も消す
   await clearFieldCache();
   forgetMarket();

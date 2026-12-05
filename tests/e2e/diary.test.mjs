@@ -265,14 +265,55 @@ test("日記: 写真を入れてから保存せずに閉じると、その写真
   await page.click('#diaryMain [data-action="cancel"]');
   await page.click('dialog[open] [data-action="delete"]');
   await page.waitFor(`!document.getElementById("diaryBody")`, "閉じる");
-  const left = async () => {
-    const data = await diary();
-    return Object.keys(data.photos || {}).length + Object.keys(data.files || {}).length;
+  await page.waitFor(
+    `(() => { const d = JSON.parse(localStorage.getItem("field_plan_local")).diary || {}; return !Object.keys(d.photos || {}).length && !Object.keys(d.files || {}).length; })()`,
+    "写真を消す"
+  );
+  assert.deepEqual(page.errors, []);
+});
+
+test("日記: 書きかけを DB にも送り、ほかの端末の書きかけをカレンダーの印と日の表示で知らせる。保存と「やめる」で消す", options, async () => {
+  const data = seed();
+  data.diary = {
+    days: {},
+    sections: {},
+    photos: {},
+    files: {},
+    history: [],
+    // ほかの端末（Android）で、今日の日記を書きかけている
+    drafts: {
+      [`phone|${TODAY}`]: { device: "phone", device_name: "Android", date: TODAY, title: "", body: "スマホの書きかけ", expected: null, updated_at: new Date().toISOString() },
+    },
   };
-  for (let i = 0; i < 50 && (await left()); i += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  assert.equal(await left(), 0);
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="diary"]');
+  await page.waitFor(`document.querySelector('#diaryCalendar [data-date="${TODAY}"]')?.classList.contains("has-draft")`, "書きかけの印");
+  assert.match(await page.run(`document.querySelector('#diaryCalendar [data-date="${TODAY}"]').getAttribute("aria-label")`), /保存していない書きかけあり/);
+  await page.waitFor(`document.querySelector("#diaryMain .diary-note")?.textContent.includes("Android")`, "日の表示の知らせ");
+  // 書く欄を開くと、ほかの端末の書きかけを知らせる。打った書きかけは、数秒まとめて DB に送る
+  await page.click('#diaryMain [data-action="edit"]');
+  assert.match(await page.run(`document.querySelector("#diaryMain .diary-note").textContent`), /Android.*にも、この日の保存していない書きかけがあります/);
+  await page.click("#diaryBody");
+  await page.type("パソコンの書きかけ");
+  const drafts = async () => Object.values((await diary()).drafts || {}).map((d) => [d.device_name, d.body]).sort();
+  assert.deepEqual(await drafts(), [["Android", "スマホの書きかけ"]]);
+  await page.advance(3000);
+  const mine = (await drafts()).find(([, body]) => body === "パソコンの書きかけ");
+  assert.ok(mine, "この端末の書きかけを送った");
+  // 保存すると、この端末の書きかけを消す（ほかの端末の書きかけは残す）
+  await page.click('#diaryMain [data-action="save"]');
+  await saved();
+  await page.waitFor(`Object.keys(JSON.parse(localStorage.getItem("field_plan_local")).diary.drafts).length === 1`, "書きかけを消す");
+  assert.deepEqual(await drafts(), [["Android", "スマホの書きかけ"]]);
+  // 「やめる」で閉じても、この端末の書きかけを消す
+  await page.click('#diaryMain [data-action="edit"]');
+  await page.click("#diaryBody");
+  await page.type("足した文");
+  await page.advance(3000);
+  assert.equal((await drafts()).length, 2);
+  await page.click('#diaryMain [data-action="cancel"]');
+  await page.click('dialog[open] [data-action="delete"]');
+  await page.waitFor(`Object.keys(JSON.parse(localStorage.getItem("field_plan_local")).diary.drafts).length === 1`, "やめると書きかけを消す");
   assert.deepEqual(page.errors, []);
 });
 

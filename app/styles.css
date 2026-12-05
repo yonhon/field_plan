@@ -3373,6 +3373,12 @@ body:not(.map-editing) #deleteVertexBtn {
   font-size: 10px;
 }
 
+/* 保存していない書きかけ（○）。日記の ● と並ぶときは、少し離す */
+.diary-cell-draft {
+  margin-left: 1px;
+  font-size: 10px;
+}
+
 .diary-period {
   align-items: center;
   margin-bottom: 4px;

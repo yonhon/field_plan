@@ -64,7 +64,7 @@ app_compat（この DB を使ってよい画面の版。画面からは読むだ
 
 ```
 days（1 日 1 行の Markdown。正本）、day_history（保存する前の版）、sections（見出しごとの節。保存のたびに作り直す）、
-photos（写真 1 枚 1 行）、tag_words（タグの言葉の一覧）、messages（LINE のメッセージ）、access_log（diary-mcp への呼び出し）
+photos（写真 1 枚 1 行）、drafts（保存していない書きかけ。端末ごと・日ごとに 1 行）、tag_words（タグの言葉の一覧）、messages（LINE のメッセージ）、access_log（diary-mcp への呼び出し）
 ```
 
 ## アプリの更新の一覧

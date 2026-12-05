@@ -588,6 +588,24 @@ def check_diary(c):
     expect("書きかけの写真だけを消して、その名前を返す", dropped == ["2026-05-01_04.jpg"]
            and c.execute("select count(*) from diary.photos where name in ('2026-05-01_03.jpg', '2026-05-02_01.jpg')").fetchone()[0] == 2)
 
+    # 書きかけ: 端末ごと・日ごとに 1 つ置き換わり、保存した日記と同じものは返さない。他人は読み書きできない
+    put = "select field.diary_put_draft(%s, %s, %s, %s, %s, null)"
+    drafts = lambda: [(d["device"], d["date"], d["body"]) for d in as_user(OWNER, "select field.diary_drafts(%s, %s)", (day, "2026-05-31"))[0]]
+    as_user(OWNER, put, ("pc", "Windows", day, "題", "一回目"))
+    as_user(OWNER, put, ("pc", "Windows", day, "題", "二回目"))
+    as_user(OWNER, put, ("phone", "Android", "2026-05-03", "", "新しい日"))
+    expect("書きかけは端末と日ごとに置き換わる", drafts() == [("pc", day, "二回目"), ("phone", "2026-05-03", "新しい日")])
+    saved_body = c.execute("select body from diary.days where entry_date = %s", (day,)).fetchone()[0]
+    as_user(OWNER, put, ("pc", "Windows", day, "題", saved_body))
+    as_user(OWNER, put, ("tablet", "iPad", "2026-05-04", "", ""))
+    expect("保存した日記と同じ書きかけと、何も書いていない新しい日の書きかけは返さない", drafts() == [("phone", "2026-05-03", "新しい日")])
+    as_user(OWNER, "select field.diary_drop_draft(%s, %s)", ("phone", "2026-05-03"))
+    expect("書きかけを消す", c.execute("select count(*) from diary.drafts where device = 'phone'").fetchone()[0] == 0)
+    expect("他人は書きかけを置けない", error_code(OTHER, put, ("x", "", day, "", "b")) == "42501")
+    expect("他人は書きかけを読めない", error_code(OTHER, "select field.diary_drafts(%s, %s)", (day, day)) == "42501")
+    expect("他人は書きかけを消せない", error_code(OTHER, "select field.diary_drop_draft(%s, %s)", ("pc", day)) == "42501")
+    expect("本人も、書きかけの表を直接は読めない", error_code(OWNER, "select count(*) from diary.drafts") == "42501")
+
     # 区画で絞ると、区画の中の作付を指す節も出る（区画の詳細と同じ範囲）
     field = c.execute("insert into field.fields (name) values ('日記の試験') returning id").fetchone()[0]
     plan = c.execute("insert into field.plans (field_id, name) values (%s, 'p') returning id", (field,)).fetchone()[0]
