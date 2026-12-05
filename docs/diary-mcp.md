@@ -66,7 +66,7 @@ limit 50;
 
 ## サーバーを配備する
 
-ふだんは手で配備しません。`supabase/functions/diary-mcp/` が変わった push のときに、GitHub Actions（`.github/workflows/deploy_diary_mcp.yml`）がテストしてから配備し、違う合言葉で呼んでサーバーが起動して断ることを確かめます。合言葉は変わらないので、コネクタの登録はそのまま使えます。field-mcp と違い、`app/` の部品は使わないので、写しは要りません。
+ふだんは手で配備しません。`supabase/functions/diary-mcp/` か、field-mcp と共通の部分（`supabase/functions/_shared/`）が変わった push のときに、GitHub Actions（`.github/workflows/deploy_diary_mcp.yml`）がテストしてから配備し、違う合言葉で呼んでサーバーが起動して断ることを確かめます。合言葉は変わらないので、コネクタの登録はそのまま使えます。field-mcp と違い、`app/` の部品は使わないので、写しは要りません。
 
 手元から配備するときは、次のとおりです。
 

@@ -55,7 +55,8 @@ bun x supabase secrets set "FIELD_MCP_TOKEN=$t" --remote=byhthaiwbutqstrqbwwc
 
 ふだんは手で配備しません。サーバーが使う `app/` の計算の部品か、`supabase/functions/field-mcp/` が変わった push のときに、GitHub Actions（`.github/workflows/deploy_mcp.yml`）がテストしてから配備します。合言葉は変わらないので、コネクタの登録はそのまま使えます。
 
-- 画面と同じ計算をするために、`app/` の部品（`geometry.js`、`schedule.js`、`crops.js`、`logs.js`、`rac.js`、`html.js`）の写しを、サーバーのフォルダーの `lib/` に置きます。Edge Function は自分のフォルダーの中のファイルしか読み込めないためです。
+- 画面と同じ計算をするために、`app/` の部品（`geometry.js`、`schedule.js`、`crops.js`、`logs.js`、`rac.js`、`html.js`）の写しを、サーバーのフォルダーの `lib/` に置きます。Edge Function は自分のフォルダーの中のファイルしか読み込めないためです（`supabase/functions/_shared/` は例外で、関数どうしで共有できます）。
+- MCP の受け付け、合言葉の確かめ、呼び出しの記録は、日記の MCP サーバーと共通で、`supabase/functions/_shared/mcp-server.js` にあります。ここが変わったときも、両方のサーバーを配備し直します。
 - 写しは Git に入れません（`.gitignore`）。`scripts/sync-mcp-lib.mjs` が写し、テスト（`tests/field-mcp.test.mjs` が、サーバーのコードを読み込む前に写す）と、配備の手順の中で自動で呼ばれます。手で写す必要はありません。
 - 配備には、リポジトリのシークレット `SUPABASE_ACCESS_TOKEN`（Supabase のアクセストークン）を使います。配備したあと、違う合言葉で呼んで、サーバーが起動して断ることを確かめます。
 - 部品を足したり外したりしたときは、`scripts/sync-mcp-lib.mjs` の `SHARED` と、ワークフローの `paths` の両方を直します。

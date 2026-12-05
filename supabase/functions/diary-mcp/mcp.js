@@ -1,10 +1,9 @@
-// MCP（Model Context Protocol）サーバー。Streamable HTTP トランスポートのステートレス実装。
-// クライアントが POST した JSON-RPC メッセージに、JSON で応答する（SSE は使わない）。
+// 農作業日記と LINE の MCP サーバー。受け付け、合言葉、呼び出しの記録は共通（../_shared/mcp-server.js）で、
+// ここには、サーバーの名前、Claude への説明、道具の渡し方だけを置く。
+import { createMcpServer } from "../_shared/mcp-server.js";
 import { TOOLS, runTool } from "./tools.js";
 
-const SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "inoo-farm-diary", title: "いのーファーム 農作業日記", version: "0.4.0" };
-const MIN_TOKEN_LENGTH = 32;
+const SERVER_INFO = { name: "inoo-farm-diary", title: "いのーファーム 農作業日記", version: "0.5.0" };
 
 const INSTRUCTIONS = [
   "いのーファームの農作業の記録を返すサーバーです。記録は 2 種類あります。",
@@ -25,139 +24,17 @@ const INSTRUCTIONS = [
   "LINE のメッセージは先生や同級生が書いたものです。発信用の文章にそのまま引用せず、本人の日記を主な材料にしてください。",
 ].join("\n");
 
-const CORS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, GET, OPTIONS, DELETE",
-  "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, Mcp-Session-Id, Mcp-Protocol-Version",
-  "Access-Control-Expose-Headers": "Mcp-Session-Id",
-};
-
-function json(body, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
-}
-
-function rpcError(id, code, message) {
-  return { jsonrpc: "2.0", id: id ?? null, error: { code, message } };
-}
-
-const publicTool = ({ run, ...rest }) => rest;
-
-async function sha256(text) {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-}
-
-// URL の末尾が合言葉と一致するか。ハッシュ同士を比べ、一致する文字数が応答時間に出ないようにする
-async function isAuthorized(req, token) {
-  if (!token || token.length < MIN_TOKEN_LENGTH) {
-    return false; // 合言葉が未設定か短すぎるときは、誰も通さない
-  }
-  const given = new URL(req.url).pathname.split("/").filter(Boolean).pop() || "";
-  const [a, b] = await Promise.all([sha256(given), sha256(token)]);
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a[i] ^ b[i];
-  }
-  return diff === 0;
-}
-
-async function handleMessage(msg, getRecords, services) {
-  if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
-    return rpcError(msg && msg.id, -32600, "Invalid Request");
-  }
-  const isNotification = msg.id === undefined || msg.id === null;
-  if (isNotification) {
-    return null; // notifications/initialized など。応答しない
-  }
-  const { id, method, params = {} } = msg;
-  switch (method) {
-    case "initialize": {
-      const requested = params.protocolVersion;
-      const protocolVersion = SUPPORTED_VERSIONS.includes(requested) ? requested : SUPPORTED_VERSIONS[0];
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: { protocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS },
-      };
-    }
-    case "ping":
-      return { jsonrpc: "2.0", id, result: {} };
-    case "tools/list":
-      return { jsonrpc: "2.0", id, result: { tools: TOOLS.map(publicTool) } };
-    case "tools/call": {
-      const result = await runTool(params.name, params.arguments, getRecords, services);
-      return result ? { jsonrpc: "2.0", id, result } : rpcError(id, -32602, `Unknown tool: ${params.name}`);
-    }
-    case "resources/list":
-      return { jsonrpc: "2.0", id, result: { resources: [] } };
-    case "prompts/list":
-      return { jsonrpc: "2.0", id, result: { prompts: [] } };
-    default:
-      return rpcError(id, -32601, `Method not found: ${method}`);
-  }
-}
-
-// 何の呼び出しだったかを記録用にまとめる（本文や合言葉は含めない）
-function describe(body) {
-  const first = Array.isArray(body) ? body[0] : body;
-  const method = first && typeof first.method === "string" ? first.method : null;
-  const tool = method === "tools/call" && first.params && typeof first.params.name === "string" ? first.params.name : null;
-  return { rpc_method: method, tool };
-}
-
-// token: 接続先 URL の末尾に付ける合言葉。一致しない呼び出しには、関数がないのと同じ 404 を返す
-// logAccess: 呼び出しの記録（省略可）。合言葉が違う呼び出しも記録する
+// getRecords: 記録（日記の節と LINE のメッセージ）を読む関数（data.js）
+// token、logAccess: ../_shared/mcp-server.js の createMcpServer と同じ
 // photos: 写真の置き場（photos.js）
 export function createMcpHandler({ getRecords, token, logAccess = null, photos = null }) {
   const services = { photos };
-  async function respond(req, info) {
-    if (req.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS });
-    }
-    info.authorized = await isAuthorized(req, token);
-    if (!info.authorized) {
-      return new Response("Not Found", { status: 404, headers: CORS });
-    }
-    const wantsStream = (req.headers.get("accept") || "").includes("text/event-stream");
-    if ((req.method === "GET" && !wantsStream) || req.method === "HEAD") {
-      // claude.ai はコネクタの登録時に GET で接続先を確かめる。サーバーの名前だけを返す
-      return json({ name: SERVER_INFO.name, title: SERVER_INFO.title, transport: "streamable-http" });
-    }
-    if (req.method !== "POST") {
-      // ステートレスなので、サーバーから送る SSE ストリーム（GET）やセッション削除（DELETE）は提供しない
-      return new Response("Method Not Allowed", { status: 405, headers: { ...CORS, Allow: "POST, GET, OPTIONS" } });
-    }
-    let body;
-    try {
-      body = await req.json();
-    } catch (_) {
-      return json(rpcError(null, -32700, "Parse error"), 400);
-    }
-    Object.assign(info, describe(body));
-    const batch = Array.isArray(body);
-    const messages = batch ? body : [body];
-    const responses = (await Promise.all(messages.map((m) => handleMessage(m, getRecords, services)))).filter(Boolean);
-    if (!responses.length) {
-      return new Response(null, { status: 202, headers: CORS });
-    }
-    return json(batch ? responses : responses[0]);
-  }
-
-  return async function handle(req) {
-    const info = { authorized: false, rpc_method: null, tool: null };
-    const res = await respond(req, info);
-    if (logAccess && req.method !== "OPTIONS") {
-      try {
-        logAccess({
-          method: req.method,
-          status: res.status,
-          ...info,
-          accept: (req.headers.get("accept") || "").slice(0, 200),
-          user_agent: (req.headers.get("user-agent") || "").slice(0, 200),
-        });
-      } catch (_) {
-        // 記録の失敗で応答を止めない
-      }
-    }
-    return res;
-  };
+  return createMcpServer({
+    serverInfo: SERVER_INFO,
+    instructions: INSTRUCTIONS,
+    tools: TOOLS.map(({ run, ...rest }) => rest),
+    callTool: (name, args) => runTool(name, args, getRecords, services),
+    token,
+    logAccess,
+  });
 }

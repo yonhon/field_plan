@@ -1,7 +1,7 @@
 name: Deploy field-mcp (Supabase Edge Function)
 
 # field-mcp（Claude.ai から計画と作業の記録を読むサーバー）を配備する。
-# サーバーが使う app/ の計算の部品か、サーバーのコードが変わった push のときに、テストしてから配備する。
+# サーバーが使う app/ の計算の部品か、サーバーのコードか、diary-mcp と共通の部分（supabase/functions/_shared/）が変わった push のときに、テストしてから配備する。
 # 部品の写し（supabase/functions/field-mcp/lib/）は git に入れていないので、配備の前に scripts/sync-mcp-lib.mjs で写す。
 # 部品を足したり外したりしたら、下の paths と scripts/sync-mcp-lib.mjs の SHARED の両方を直す。
 on:
@@ -16,6 +16,7 @@ on:
       - "app/rac.js"
       - "app/html.js"
       - "supabase/functions/field-mcp/**"
+      - "supabase/functions/_shared/**"
       - "scripts/sync-mcp-lib.mjs"
       - "tests/field-mcp.test.mjs"
       - ".github/workflows/deploy_mcp.yml"

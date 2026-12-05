@@ -1,13 +1,15 @@
 name: Deploy diary-mcp (Supabase Edge Function)
 
 # diary-mcp（Claude.ai から農作業日記と LINE の記録を読むサーバー）を配備する。
-# サーバーのコードが変わった push のときに、テストしてから配備する。app/ の部品は使わないので、写しは要らない。
+# サーバーのコードか、field-mcp と共通の部分（supabase/functions/_shared/）が変わった push のときに、テストしてから配備する。
+# app/ の部品は使わないので、写しは要らない。
 on:
   workflow_dispatch:
   push:
     branches: ["main"]
     paths:
       - "supabase/functions/diary-mcp/**"
+      - "supabase/functions/_shared/**"
       - "tests/diary-mcp.test.mjs"
       - ".github/workflows/deploy_diary_mcp.yml"
 
