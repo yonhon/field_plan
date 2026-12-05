@@ -1,0 +1,47 @@
+name: Check SQL on an empty database
+
+# sql/field.sql と sql/diary.sql を空の Postgres に流し、関数を試す（scripts/check_field_sql.py。docs/development.md の「field.sql を空の DB で確かめる」）。
+# 本番の DB には SQL Editor で手で流すので、ここは push のあとの安全網。流す前の確かめは、手元で同じ道具を使う。
+# DB はこのジョブの中だけの空のもので、本番にはつながない。
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "sql/**"
+      - "scripts/check_field_sql.py"
+      - ".github/workflows/check_sql.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      # 手元の手順（docker run ... postgres:17-alpine）と同じ版と接続先にそろえる
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: local
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install psycopg
+        run: pip install "psycopg[binary]==3.2.3"
+
+      - name: Check
+        run: python scripts/check_field_sql.py sql/field.sql --times 2 --whole

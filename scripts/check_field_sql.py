@@ -70,9 +70,10 @@ def statements(text):
 
 
 def run_file(c, label, text, times):
-    """ファイルを文ごとに times 回流し、失敗した文を出す。label は出力の頭に付ける名前"""
+    """ファイルを文ごとに times 回流し、失敗した文を出す。label は出力の頭に付ける名前。失敗した文の数を返す"""
     items = statements(text)
     print(f"{label}{len(items)} statements")
+    total = 0
     for run in range(1, times + 1):
         failed = 0
         for line, body in items:
@@ -83,6 +84,8 @@ def run_file(c, label, text, times):
                 first = re.sub(r"--.*", "", body).strip().split("\n")[0][:100]
                 print(f"{label}run {run} line {line}: {str(e).splitlines()[0]}\n    {first}")
         print(f"{label}run {run}: {failed} failed")
+        total += failed
+    return total
 
 
 def main():
@@ -97,9 +100,10 @@ def main():
         c.execute("create database empty_test")
     with psycopg.connect(DB, autocommit=True) as c:
         c.execute(STUBS)
-        run_file(c, "", sql, times)
+        # どこかで失敗したら、最後に失敗で終える（CI の .github/workflows/check_sql.yml が止まるように）
+        failures = run_file(c, "", sql, times)
         if diary:
-            run_file(c, f"{diary_path.name} ", diary, times)
+            failures += run_file(c, f"{diary_path.name} ", diary, times)
         row = c.execute(
             """select (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='field' and c.relkind='r'),
           (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='field' and c.relkind='r' and c.relrowsecurity),
@@ -113,10 +117,10 @@ def main():
         if "--dump" in sys.argv:
             out = sys.argv[sys.argv.index("--dump") + 1]
             dump(c, out)
-        check_copy_plan(c)
-        check_undo_op(c)
+        failures += not check_copy_plan(c)
+        failures += not check_undo_op(c)
         if diary:
-            check_diary(c)
+            failures += not check_diary(c)
     if "--whole" in sys.argv:
         # SQL Editor と同じに、ファイルを 1 つの問い合わせとして流す
         with psycopg.connect(ADMIN, autocommit=True) as c:
@@ -132,7 +136,10 @@ def main():
                     print(f"whole file, run {run}: ok")
                 except Exception as e:
                     print(f"whole file, run {run}: FAILED: {str(e).splitlines()[0]}")
+                    failures += 1
                     break
+    if failures:
+        sys.exit(f"失敗: {failures}")
 
 
 OWNER = "00000000-0000-4000-8000-000000000001"
@@ -223,6 +230,7 @@ def check_copy_plan(c):
             refused = True
         expect(label, refused and c.execute(COUNTS).fetchone() == after)
     print("copy_plan:", "all ok" if ok else "FAILED")
+    return ok
 
 
 UNDO_TABLES = (
@@ -463,6 +471,7 @@ def check_undo_op(c):
         refused = True
     expect("他人は、戻せない", refused)
     print("undo_op:", "all ok" if ok else "FAILED")
+    return ok
 
 
 SCHEMA_SQL = """
@@ -591,6 +600,7 @@ def check_diary(c):
     expect("題も本文も空なら、日と節を消す", sixth["updated_at"] is None
            and c.execute("select count(*) from diary.sections where entry_date = %s", (day,)).fetchone()[0] == 0)
     print("diary:", "all ok" if ok else "FAILED")
+    return ok
 
 
 def dump(c, out):
