@@ -1,6 +1,6 @@
 // 農作業日記の計算。画面には触らない。
 // 本文は Markdown で、写真は文中に ![](images/<名前>) で書く。見出しごとの節への分け方は、
-// inoo_farm の scripts/build_sections.py と同じにする（diary-mcp は節を読むので、分け方が変わると答えが変わる）。
+// diary-mcp も節を読むので、分け方を変えると、Claude.ai への答えも変わる（docs/diary-mcp.md）。
 import { escapeHtml } from "./html.js";
 
 const HEADING = /^(#{1,6})\s+(.*)$/;
@@ -30,7 +30,7 @@ export const pathKey = (path) => path.join(" > ");
 // 節を分けず、その行も含めていまの節の本文に入れる（## と ### で書けば、### は ## の節に入る。### を一番上に使う日は ### ごとの節）。
 // 最初の見出しより前は、見出しのない節（path は []）。
 // 本文の写真は images に移し、本文からは抜く。中身のない、見出しのない最初の節は作らない。
-// 第 1 階層の見出し（#）は、その日の題として扱い、節にしない（inoo_farm の scripts/diary_text.py の split_sections と同じ）
+// 第 1 階層の見出し（#）は、その日の題として扱い、節にしない
 export function splitSections(body) {
   const sections = [{ path: [], lines: [], level: 0 }];
   let current = sections[0];
@@ -93,7 +93,7 @@ export function sectionBlocks(body) {
   return blocks;
 }
 
-// 節のタグの種類（inoo_farm の docs/diary-tags.md）。Claude Code が本文の意味と写真の中身から付ける（推定）。
+// 節のタグの種類（docs/diary-tags.md）。Claude Code が本文の意味と写真の中身から付ける（推定）。
 // 本人が画面で直した種類は、diary.days.tags に見出しごとに残る
 export const TAG_KINDS = [
   ["crops", "作物"],

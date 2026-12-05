@@ -34,9 +34,9 @@ Supabase のプロジェクトは共用で（プロジェクト参照 ID: `byhth
 | 場所 | 内容 |
 |---|---|
 | `app/` | 画面。GitHub Pages に置く。外のライブラリー（supabase-js）は `app/vendor/` に版を決めて置く |
-| `sql/` | `field` スキーマのテーブル、関数、権限（`field.sql`）と、農作業日記を画面から読み書きする関数（`diary.sql`。日記のテーブルは `inoo_farm` の `diary` スキーマ） |
-| `supabase/functions/` | Supabase Edge Function。MCP サーバー（`field-mcp`）、2 週間気温予報（`field-weather`）、Google フォトの写真の中継（`field-photos`） |
-| `scripts/` | DB への取り込み（FAMIC、RAC コード、気象、県のニュース）、本番への作業の記録の投入（`save_logs.py`）、公開の版の印と MCP サーバーへの部品の写し、確かめの道具（空の DB での SQL、画面の速さ、StrykerJS） |
+| `sql/` | `field` スキーマのテーブル、関数、権限（`field.sql`）と、農作業日記のテーブルと、画面から読み書きする関数（`diary.sql`。テーブルは `diary` スキーマ） |
+| `supabase/functions/` | Supabase Edge Function。MCP サーバー（計画の `field-mcp`、日記の `diary-mcp`）、2 週間気温予報（`field-weather`）、Google フォトの写真の中継（`field-photos`） |
+| `scripts/` | DB への取り込み（FAMIC、RAC コード、気象、県のニュース）、本番への作業の記録の投入（`save_logs.py`）、日記のタグ付け（`tags_export.py`、`tags_apply.py`）、公開の版の印と MCP サーバーへの部品の写し、確かめの道具（空の DB での SQL、画面の速さ、StrykerJS） |
 | `.github/workflows/` | 公開と配備、取り込みの定期実行、半年ごとの確かめの Issue |
 | `tests/`、`tests/e2e/` | 計算と MCP サーバーのテストと、Chrome で通して動かすテスト |
 | `mutation/` | Mutation testing（mizchi/mutator）の道具と設定 |
@@ -54,6 +54,8 @@ Supabase のプロジェクトは共用で（プロジェクト参照 ID: `byhth
 |---|---|
 | [使い方](docs/manual/README.md) | 画面の操作。タブごとに分けている（今日、圃場図、日程、日記、収支、台帳、変更の履歴、共通の操作） |
 | [MCP サーバー](docs/mcp.md) | Claude.ai から計画と実績を読むサーバーの、つなぎ方と配備 |
+| [日記の MCP サーバー](docs/diary-mcp.md) | Claude.ai から日記と LINE を読むサーバーの、つなぎ方と配備、日記を守る仕組み |
+| [日記のタグ](docs/diary-tags.md) | 日記の節と写真に、Claude Code がタグを付けるときの決まりと手順 |
 | [開発の手順](docs/development.md) | テーブル、画面の部分とファイル、手元での確認、テスト、Mutation testing、jev-lint |
 | [AGENTS.md](AGENTS.md) | 実装のきまり（英語）。処理を書くとき、直すときに守る |
 | [デザインのきまり](docs/design-rules.md) | 画面のデザインのきまり。画面を作るとき、直すときに守る |
@@ -68,7 +70,7 @@ Supabase のプロジェクトは共用で（プロジェクト参照 ID: `byhth
 - 2 週間気温予報の関数（`field-weather`）は、`field.owners` にいる利用者だけが呼べます。関数の中で、送られてきたログインの印を DB に尋ねて確かめます。
 - 利用者の登録は、Supabase の設定で止めています（Authentication > Sign In / Providers の「Allow new users to sign up」）。公開キーを知っていても、利用者は作れません。利用者を足すときは、管理画面の Authentication > Users で作ります。
 - 下絵の画像（集成図など）には地番や氏名が写っていることがあるので、リポジトリに入れず、非公開のストレージ（`field-plan`）に置きます。
-- 農作業日記には、ほかの方の氏名や連絡先が入ります。日記は `inoo_farm` の `diary` スキーマにあり、API には出していません。画面は `sql/diary.sql` の関数だけを通して読み書きし、関数は `field.owners` に登録した本人でなければ止まります。写真は非公開のストレージ（`diary-photos`）に置きます。本物の日記は、テストにも画面の見本にも使いません。
+- 農作業日記には、ほかの方の氏名や連絡先が入ります。日記は `diary` スキーマにあり、API には出していません。画面は `sql/diary.sql` の `field` スキーマの関数だけを通して読み書きし、関数は `field.owners` に登録した本人でなければ止まります。写真は非公開のストレージ（`diary-photos`）に置きます。本物の日記は、テストにも画面の見本にも使いません。Claude.ai から読むサーバー（`diary-mcp`）は、URL の合言葉が合う呼び出しにだけ応えます（[日記の MCP サーバー](docs/diary-mcp.md)）。
 - 圃場の場所、面積、作付の予定などは、このリポジトリに書きません。DB にだけ置きます。
 - 計画の表の行を足す・変える・消すたびに、DB が変える前と後の行を `field.audit_log` に残します。DB が一緒に消した行（区画を消したときの畝など）も残ります。画面からは読めず、事故を調べたり、消えた行を戻したりするときに、DB に直接つないで読みます。1 年より古い行は、毎日 3:30 に pg_cron が消します。開発日誌のための変更の記録（`field.changes`）とは別のものです。
 - 共用の DB 全体を、毎日 2 回（16:23 と 4:23 が目安）バックアップします。暗号化してから Supabase の外の非公開の置き場に送り、直近 8 日、週ごと 35 日、月ごと 370 日のぶんを残します。仕組みと戻し方は、非公開のリポジトリ `shared_db_backup` にあります。下絵の画像と日記の写真は、DB とは別に、新しいものだけを暗号化して同じ置き場に写します。消えた行を戻すときは、まず `field.audit_log` を見て、それで戻せないときにバックアップを使います。

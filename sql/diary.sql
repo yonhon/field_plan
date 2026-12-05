@@ -1,8 +1,186 @@
--- 農作業日記を、この画面で読み書きする関数。
--- 日記のテーブルは inoo_farm の diary スキーマにある（inoo_farm/sql/diary.sql）。先にそちらを実行してから、これを実行する。
--- 日記には、ほかの方の氏名や連絡先が入るので、diary スキーマは API に出さない。画面からは、ここにある関数だけを通す。
--- どの関数も security definer で、最初に field.is_owner() を確かめ、本人でなければ止める。
--- 何度実行してもよい。
+-- 農作業日記のテーブルと、この画面から日記を読み書きする関数。何度実行してもよい。
+-- 日記には、ほかの方の氏名や連絡先が入るので、外からは読めないようにする。
+--   1. テーブルは public ではなく専用の diary スキーマに置き、API に出さない（Supabase の API は公開対象のスキーマしか見せない）
+--   2. diary のテーブルは RLS を有効にして、許可（policy）を 1 つも作らない
+--   3. 画面からは、後半にある field スキーマの関数だけを通す。どの関数も security definer で、
+--      最初に field.is_owner() を確かめ、本人でなければ止める
+-- diary-mcp（supabase/functions/diary-mcp）は、DB に直接つないで読む。
+-- 先に sql/field.sql を実行してから、これを実行する（field.is_owner() と、対象の作付・区画の表を使う）。
+-- 2026-12 までテーブルの定義は inoo_farm にあり、このファイルには関数だけがあった（docs/decisions.md の「農作業日記と写真」）。
+
+create schema if not exists diary;
+
+create table if not exists diary.sections (
+  id text primary key,              -- 例: 2026-07-14-02（日付と、その日の中の順番）
+  entry_date date not null,
+  day_title text not null default '',
+  path text[] not null default '{}',  -- 見出し。上位の見出しから順に並ぶ
+  crops text[] not null default '{}',
+  work text[] not null default '{}',
+  body text not null default '',
+  images text[] not null default '{}',
+  loaded_at timestamptz not null default now()
+);
+
+create index if not exists sections_entry_date_idx on diary.sections (entry_date);
+
+alter table diary.sections enable row level security;
+
+-- LINE のトーク履歴のうち、文章のメッセージ（先生の作業指示や連絡、同級生とのやりとり）
+create table if not exists diary.messages (
+  id text primary key,              -- 例: 2026-04-15-L1a2b-03（送信日、グループの符号、その日の中の順番）
+  group_name text not null,
+  posted_date date not null,
+  posted_time text not null,        -- HH:MM
+  target_date date not null,        -- 何日の作業の話か。「明日の作業について」なら送信日の翌日
+  sender text not null,
+  crops text[] not null default '{}',
+  work text[] not null default '{}',
+  body text not null
+);
+
+create index if not exists messages_posted_date_idx on diary.messages (posted_date);
+
+alter table diary.messages enable row level security;
+
+-- diary-mcp への呼び出しの記録。合言葉が違う呼び出しも残るので、URL が漏れていないかを確かめられる
+create table if not exists diary.access_log (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  method text not null,
+  status int not null,
+  authorized boolean not null,
+  rpc_method text,
+  tool text,
+  accept text,
+  user_agent text
+);
+
+alter table diary.access_log enable row level security;
+
+-- ---- 日記をこのアプリの画面で書く（2026-11-07 から） ----
+-- 正本は 1 日 1 行の Markdown（diary.days）。diary.sections は、保存のたびにその日の分を作り直す。
+-- 画面からの読み書きは、このファイルの後半にある field スキーマの関数だけを通す（本人だけが呼べる）。
+
+-- 1 日 1 行。body は Markdown で、写真は文中に ![](images/<名前>) で書く。
+-- tags は、画面で直した作物と作業の種類。節の見出し（path を " > " でつないだもの。見出しのない最初の節は ""）ごとに
+-- {"crops": [...], "work": [...], ...}。種類は下の「タグ」の 6 つ。直していない種類は、Claude のタグ（ai_tags）を使う
+create table if not exists diary.days (
+  entry_date date primary key,
+  title text not null default '',
+  body text not null default '',
+  tags jsonb not null default '{}',
+  updated_at timestamptz not null default now()
+);
+
+alter table diary.days enable row level security;
+
+-- 保存する前の版。消してしまった文を取り戻すために残す
+create table if not exists diary.day_history (
+  id bigint generated always as identity primary key,
+  entry_date date not null,
+  title text not null,
+  body text not null,
+  tags jsonb not null,
+  saved_at timestamptz not null default now()
+);
+
+create index if not exists day_history_date_idx on diary.day_history (entry_date, saved_at);
+
+alter table diary.day_history enable row level security;
+
+-- タグの言葉の一覧（もとは config/tags.json）。sort は並びの順。種類と列の使い方は、下の「タグ」を見る
+create table if not exists diary.tag_words (
+  kind text not null,
+  name text not null,
+  words text[] not null,
+  sort int not null,
+  primary key (kind, name)
+);
+
+alter table diary.tag_words enable row level security;
+
+-- 写真 1 枚 1 行。置き場（diary-photos）の <年度>/photos/<name> にある。
+-- taken_at は撮影日時（カメラの時計のまま。タイムゾーンなし）、original_name は元のファイル名。
+-- どちらも Google フォトで元の写真を探すために残す。取れなければ空
+create table if not exists diary.photos (
+  name text primary key,
+  entry_date date not null,
+  taken_at timestamp,
+  original_name text,
+  width int,
+  height int,
+  uploaded_at timestamptz not null default now()
+);
+
+create index if not exists photos_date_idx on diary.photos (entry_date);
+
+alter table diary.photos enable row level security;
+
+-- ---- タグ（docs/diary-tags.md） ----
+-- 2026-11-08 から、語で自動に付けるのをやめ、Claude Code が本文の意味と写真の中身から付ける。
+-- 節のタグは 6 つの種類（crops 作物、work 作業、place 場所、issues 症状・病害虫、stage 生育段階、topic 話題）。
+-- 写真には、そのうち crops・issues・stage と、subject（写っているもの）、use（使い道）を付ける。
+-- Claude のタグは diary.days.ai_tags に、手で直したタグ（diary.days.tags）と同じく見出しごとに持つ。
+-- 節（diary.sections）は保存のたびに作り直すので、節には、両方から選んだ結果（labels）だけを持たせる。
+
+-- 言葉の一覧。note は、その語をいつ使うか（Claude が付け方をぶれさせないため）。
+-- words（見分ける語）は、LINE の取り込み（非公開のリポジトリ inoo_farm。2027-03 まで）だけが使う。日記では使わない
+alter table diary.tag_words add column if not exists note text;
+alter table diary.tag_words alter column words set default '{}';
+alter table diary.tag_words drop constraint if exists tag_words_kind_check;
+alter table diary.tag_words add constraint tag_words_kind_check
+  check (kind in ('crops', 'work', 'place', 'issues', 'stage', 'topic', 'subject', 'use'));
+
+-- ai_tags: Claude が付けたタグ。{"見出し > 小見出し": {"crops": [...], "work": [...], ...}}
+-- ai_tagged_at: Claude が最後に付けた時刻。updated_at より前なら、付け直す対象
+alter table diary.days add column if not exists ai_tags jsonb not null default '{}';
+alter table diary.days add column if not exists ai_tagged_at timestamptz;
+
+-- labels: 節のタグ（6 つの種類）。tag_source: manual（手で直した）、claude、null（まだ付けていない）
+-- crops と work は、diary-mcp が使うので残し、labels から写す
+alter table diary.sections add column if not exists labels jsonb not null default '{}';
+alter table diary.sections add column if not exists tag_source text;
+
+-- 写真のタグ。{"crops": [...], "issues": [...], "stage": [...], "subject": [...], "use": "記事向き"}。写真の中身は変わらないので、1 回付ければ済む
+alter table diary.photos add column if not exists tags jsonb;
+alter table diary.photos add column if not exists tagged_at timestamptz;
+
+-- 語で付ける関数は使わない
+drop function if exists diary.retag_sections();
+drop function if exists diary.section_tags(text[], text);
+drop function if exists diary.tag(text, text);
+
+-- その日の節のタグを、diary.days の手直し（tags）と Claude のタグ（ai_tags）から作り直す。
+-- 手で直した種類はそれを使い、直していない種類は Claude のタグを使う（種類ごとに上書き）。
+-- 保存の関数（field.diary_save_day）と、Claude のタグを書いたあと（scripts/tags_apply.py）に呼ぶ
+create or replace function diary.apply_labels(p_date date) returns void
+language sql set search_path = ''
+as $$
+  update diary.sections s
+  set labels = c.labels,
+      crops = array(select jsonb_array_elements_text(coalesce(c.labels -> 'crops', '[]'))),
+      work = array(select jsonb_array_elements_text(coalesce(c.labels -> 'work', '[]'))),
+      tag_source = case when c.manual is not null then 'manual' when c.ai is not null then 'claude' end
+  from (
+    select s2.id, m.manual, m.ai, coalesce(m.ai, '{}') || coalesce(m.manual, '{}') as labels
+    from diary.sections s2
+    join diary.days d on d.entry_date = s2.entry_date
+    cross join lateral (
+      select d.tags -> array_to_string(s2.path, ' > ') as manual, d.ai_tags -> array_to_string(s2.path, ' > ') as ai
+    ) m
+    where s2.entry_date = p_date
+  ) c
+  where s.id = c.id;
+$$;
+
+revoke all on schema diary from public, anon, authenticated;
+revoke all on all tables in schema diary from public, anon, authenticated;
+alter default privileges in schema diary revoke all on tables from public, anon, authenticated;
+revoke all on all functions in schema diary from public, anon, authenticated;
+alter default privileges in schema diary revoke all on functions from public, anon, authenticated;
+
+-- ---- 画面から日記を読み書きする関数（field スキーマ） ----
 
 -- その日の日記を保存する。
 --   p_sections: 本文を見出しごとに分けた節 [{path: [...], body, images: [...]}]（画面の app/diary.js の splitSections が作る）

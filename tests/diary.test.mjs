@@ -31,7 +31,7 @@ import {
 import { createLocalStore } from "../app/store.js";
 
 
-test("本文を見出し（##）ごとの節に分け、小見出しは親の節に含め、写真を本文から抜く（diary_text.py と同じ）", () => {
+test("本文を見出し（##）ごとの節に分け、小見出しは親の節に含め、写真を本文から抜く", () => {
   const body = [
     "# 2026-11-08 題の行",
     "朝の見回り。",

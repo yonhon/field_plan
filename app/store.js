@@ -7,7 +7,7 @@ import { uploadWithProgress } from "./upload.js";
 import { pathKey, photoNames, pickLabels, renameTagKeys, renamedHeadings } from "./diary.js";
 
 const BUCKET = "field-plan";
-// 農作業日記の写真の置き場（inoo_farm と共用。非公開）
+// 農作業日記の写真の置き場（非公開。diary-mcp とタグ付けのスクリプトも読む）
 const DIARY_BUCKET = "diary-photos";
 // DB を使わないモードの、タグの言葉の一覧（動作確認用の見本）。Claude のタグは、テストが diary.days の ai_tags に入れる
 const LOCAL_TAG_NAMES = {

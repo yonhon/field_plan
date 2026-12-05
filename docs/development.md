@@ -60,6 +60,13 @@ app_compat（この DB を使ってよい画面の版。画面からは読むだ
 図形は、圃場の基準点を原点としたメートル座標の多角形で持ちます。
 区画、畝、作付、作業はどれもプランの ID を持ち、プランごとにまとめて読み込みます。
 
+農作業日記のテーブルは、`field` ではなく `diary` スキーマにあります（`sql/diary.sql` の前半。API には出さない）。
+
+```
+days（1 日 1 行の Markdown。正本）、day_history（保存する前の版）、sections（見出しごとの節。保存のたびに作り直す）、
+photos（写真 1 枚 1 行）、tag_words（タグの言葉の一覧）、messages（LINE のメッセージ）、access_log（diary-mcp への呼び出し）
+```
+
 ## アプリの更新の一覧
 
 アプリそのものに加えた変更は、`app/updates.json` に書きます。変更の履歴の画面に、「アプリ」の札と A の付いた番号で出ます（[変更の履歴](manual/history.md)の「アプリの更新」）。
@@ -155,6 +162,12 @@ node --test "tests/*.test.mjs"
 ```
 
 このテストは、`main` に push したときにも GitHub の上で動きます（`.github/workflows/deploy_app.yml`）。通らなければ、アプリは公開されません。
+
+日記のタグ付けのスクリプト（`scripts/tags_apply.py`）のテストは Python です。本物の日記も DB も使いません。
+
+```
+python -m unittest discover -s tests -p "test_*.py"
+```
 
 `tests/head-comment.test.mjs` は、Git にあるコードのファイル（`.js`、`.mjs`、`.ts`、`.py`、`.sql`。`app/vendor/` は除く）が、1 行目に何をするファイルかのコメントを持つことを確かめます。ファイルやフォルダーを足しても、自動で対象に入ります。ファイルごとの役目は、この文書や README に表で書かず、ファイルの先頭に書きます。あわせて、上の「画面の部分とファイル」の表が、あるファイルと名前を指していることも確かめます。
 

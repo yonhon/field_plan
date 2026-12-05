@@ -6,6 +6,10 @@ project_id = "field_plan"
 # 代わりに、URL の末尾の合言葉（FIELD_MCP_TOKEN）を関数の中で確かめる。
 verify_jwt = false
 
+[functions.diary-mcp]
+# field-mcp と同じく、JWT 検証は無効にし、URL の末尾の合言葉（DIARY_MCP_TOKEN）を関数の中で確かめる。
+verify_jwt = false
+
 [functions.field-weather]
 # 2 週間気温予報を画面に渡す。JWT の確かめは、プロジェクトの署名があるかを見るだけで、公開キーも通す。
 # field.owners にいる利用者かどうかは、関数の中で確かめる（field-weather/index.ts の isOwner）
