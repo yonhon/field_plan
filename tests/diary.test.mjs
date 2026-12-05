@@ -379,6 +379,19 @@ test("書きかけは端末と日ごとに置き換わり、保存した日記�
   assert.deepEqual(await store.diaryDrafts("2026-12-01", "2026-12-31"), []);
 });
 
+test("ほかの端末の書きかけに使われている写真は、保存と閉じたときの片付けで消さない。書きかけが消えたら消せる", async () => {
+  const store = createLocalStore();
+  for (const name of ["2026-11-08_01.jpg", "2026-11-08_02.jpg"]) {
+    await store.diaryAddPhoto({ name, date: "2026-11-08", takenAt: null, originalName: null, width: 10, height: 10 });
+  }
+  await store.diaryPutDraft({ device: "phone", deviceName: "Android", date: "2026-11-08", title: "", body: "![](images/2026-11-08_02.jpg)", expected: null });
+  const first = await save(store, { date: "2026-11-08", title: "", body: "![](images/2026-11-08_01.jpg)", tags: {}, expected: null });
+  assert.deepEqual(first.removed, []);
+  assert.deepEqual(await store.diaryDropPhotos("2026-11-08", ["2026-11-08_02.jpg"]), []);
+  await store.diaryDropDraft("phone", "2026-11-08");
+  assert.deepEqual(await store.diaryDropPhotos("2026-11-08", ["2026-11-08_02.jpg"]), ["2026-11-08_02.jpg"]);
+});
+
 test("カレンダーの印と、語での検索", async () => {
   const store = createLocalStore();
   await save(store, { date: "2026-11-02", title: "見回り", body: "ＡＢ区画のオクラ\n![](images/2026-11-02_01.jpg)", tags: {}, expected: null });

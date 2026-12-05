@@ -1306,7 +1306,8 @@ function createLocalTables({ strict = false } = {}) {
           delete diary.days[date];
           delete diary.sections[date];
         }
-        const used = new Set(Object.values(diary.days).flatMap((day) => photoNames(day.body)));
+        // どの日の本文にも、どの端末の書きかけにもない写真を消す（DB の diary_save_day と同じ）
+        const used = new Set([...Object.values(diary.days), ...Object.values(diary.drafts || {})].flatMap((day) => photoNames(day.body)));
         const removed = Object.values(diary.photos).filter((photo) => photo.date === date && !used.has(photo.name)).map((photo) => photo.name);
         removed.forEach((name) => delete diary.photos[name]);
         result = { updated_at: saved, removed };
@@ -1343,7 +1344,7 @@ function createLocalTables({ strict = false } = {}) {
       let removed = [];
       update((data) => {
         const diary = (data.diary ||= {});
-        const used = new Set(Object.values(diary.days || {}).flatMap((day) => photoNames(day.body)));
+        const used = new Set([...Object.values(diary.days || {}), ...Object.values(diary.drafts || {})].flatMap((day) => photoNames(day.body)));
         removed = Object.values(diary.photos || {})
           .filter((photo) => photo.date === date && names.includes(photo.name) && !used.has(photo.name))
           .map((photo) => photo.name)

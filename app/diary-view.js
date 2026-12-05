@@ -1078,6 +1078,15 @@ async function saveEditor() {
   }
   const day = { date: e.date, title: e.title.trim(), body: e.body.replace(/\s+$/, ""), tags: e.tags, expected: e.expected };
   ctx.setStatus("保存中…");
+  // この端末の書きかけを、DB から先に消す。残っていると、本文から外した写真を、保存の片付けが書きかけの写真として残してしまう
+  cancelDraftSend();
+  try {
+    await ctx.state.store.diaryDropDraft(thisDevice().id, e.date);
+  } catch (error) {
+    failed(error);
+    scheduleDraftSend();
+    return;
+  }
   try {
     await saveDay(day);
     view.editing = null;
@@ -1090,6 +1099,10 @@ async function saveEditor() {
     returnToTagView();
   } catch (error) {
     failed(error);
+    // 保存できなかったので、消した書きかけを DB に置き直す（端末の中の書きかけは残っている）
+    if (view.editing === e) {
+      scheduleDraftSend();
+    }
   }
 }
 
@@ -1345,6 +1358,11 @@ async function addPhotos(files) {
     const at = Math.min(e.cursor, e.body.length);
     const inserted = insertBlock(e.body, at, text);
     changeBody(e, { body: inserted.body, at, delta: inserted.body.length - e.body.length });
+  }
+  // 写真を入れた書きかけは、待たずに DB へ送る。ほかの端末で保存したときの片付けが、この写真を消さないように
+  if (names.length && view.editing === e) {
+    cancelDraftSend();
+    sendDraft();
   }
   ctx.setStatus(names.length && !failure ? `写真を ${names.length} 枚入れました` : "");
   if (failure) {

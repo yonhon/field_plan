@@ -288,6 +288,19 @@ DB はほかのプロジェクトと共有しているので、ほかのスキ�
 - **security definer の関数を足したら**、最初に `field.is_owner()` か `field.is_importer()` を確かめていることを見てから、`scripts/advisors.mjs` の `GUARDED_FUNCTIONS` に足します。足すまでは「読む指摘」に出ます。
 - **使われていない索引（`unused_index`）は読みません。** 行が少ないうちは、ほとんど意味がありません。
 
+## 使われていない写真を探す
+
+日記の写真のうち、どの日の本文にも、どの端末の書きかけにも出てこない写真を一覧にします。読むだけで、何も消しません。半年に 1 度の確かめ（`.github/perf-check.md`）のときと、写真がたまっていないか気になったときに動かします。
+
+```
+python scripts/diary_unused_photos.py
+```
+
+環境変数 `SUPABASE_DB_URL` が要ります。置き場（`diary-photos`）にあって一覧（`diary.photos`）にないファイルと、一覧にあって置き場にないファイルも出します。前の版にだけ出てくる写真には、そう添えます。
+
+- **消すのは、一覧を見て確かめてから、手で行います。** 一覧の行を消してから、置き場のファイルを消します（2026-12-05 に 5 枚消したときの手順。消す前に、写真を隔離の外の、エクスプローラーから見える場所に控えます）。
+- 開いていない日まで自動で片付ける処理は作りません。条件にバグがあって必要な写真を消しても、気づけないためです（`docs/decisions.md` の「農作業日記と写真」）。
+
 ## CodeQL
 
 GitHub の CodeQL（code scanning の default setup）が、push のたびと週に 1 回、JS／TS（`app/`、`scripts/`、`supabase/functions/`）、Python（`scripts/`）、workflow を調べます。設定はリポジトリの Settings の「Code security」にあり、ファイルはありません。指摘は Security タブの「Code scanning」に出ます。

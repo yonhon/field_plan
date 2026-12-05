@@ -21,6 +21,10 @@ DB の指摘の確かめです（docs/development.md の「Supabase の Advisors
 
 - [ ] `bun x supabase db advisors --remote=byhthaiwbutqstrqbwwc --level info --output-format json | node scripts/advisors.mjs` を動かし、「読む指摘」を見る。直すものは Issue にし、今あってよいものは理由を確かめて `scripts/advisors.mjs` に足す
 
+日記の写真の確かめです（docs/development.md の「使われていない写真を探す」）。
+
+- [ ] `python scripts/diary_unused_photos.py` を動かす。使われていない写真や、一覧にないファイルがたまっていれば、一覧を見て確かめてから消す。多ければ、片付けから漏れる原因を探して Issue にする
+
 Supabase から workflow を起動する token の確かめです（docs/development.md の「取り込みを Supabase から起動する」）。
 
 - [ ] GitHub の Fine-grained tokens で、`supabase-dispatch-` で始まる token（field_plan、agri_db、shared_db_backup、farmers_sales_data_platform の 4 つ）の期限が、次の確かめ（半年後）より先かを見る。近ければ作り直し、それぞれの Vault の値を入れ替える

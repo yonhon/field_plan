@@ -204,7 +204,7 @@ alter default privileges in schema diary revoke all on functions from public, an
 -- 節のタグは、手で直した種類はそれを、直していない種類は Claude のタグ（diary.days.ai_tags）を使う（diary.apply_labels）
 --   p_expected: 画面が読んだときの updated_at。新しい日は null。DB の値と違えば、ほかの画面で書き換えられているので止める
 -- 前の版を diary.day_history に残し、diary.days を書き、その日の diary.sections を作り直す。
--- 題も本文も空なら、その日を消す。その日の写真で、どの日の本文にも使われていないものの行を消し、その名前を返す
+-- 題も本文も空なら、その日を消す。その日の写真で、どの日の本文にも、どの端末の書きかけにも使われていないものの行を消し、その名前を返す
 -- （置き場のファイルは画面が消す）。前の版に使われていても消す（docs/decisions.md の「農作業日記と写真」）
 create or replace function field.diary_save_day(p_date date, p_title text, p_body text, p_tags jsonb, p_sections jsonb, p_expected timestamptz)
 returns jsonb
@@ -294,11 +294,13 @@ begin
     perform diary.apply_labels(p_date);
   end if;
 
-  -- その日の写真で、どの日の本文にも出てこないもの
+  -- その日の写真で、どの日の本文にも、どの端末の書きかけにも出てこないもの
+  -- （ほかの端末で書きかけている写真は残す。保存する端末は、自分の書きかけを先に消してから保存する）
   with gone as (
     delete from diary.photos p
     where p.entry_date = p_date
       and not exists (select 1 from diary.days d where strpos(d.body, 'images/' || p.name) > 0)
+      and not exists (select 1 from diary.drafts r where strpos(r.body, 'images/' || p.name) > 0)
     returning p.name
   )
   select coalesce(array_agg(name), '{}') into removed from gone;
@@ -558,7 +560,8 @@ end;
 $$;
 
 -- 保存せずに閉じた書きかけの写真の行を消し、消した名前を返す（置き場のファイルは画面が消す）。
--- p_names は、書きかけに入れたか、書いているあいだに上げた写真。保存した本文（どの日でも）に使われている写真は消さない
+-- p_names は、書きかけに入れたか、書いているあいだに上げた写真。保存した本文（どの日でも）と、
+-- 残っている書きかけ（ほかの端末の分。この端末の分は、画面が先に消す）に使われている写真は消さない
 create or replace function field.diary_drop_photos(p_date date, p_names text[])
 returns text[]
 language plpgsql security definer set search_path = ''
@@ -574,6 +577,7 @@ begin
     where p.entry_date = p_date
       and p.name = any(p_names)
       and not exists (select 1 from diary.days d where strpos(d.body, 'images/' || p.name) > 0)
+      and not exists (select 1 from diary.drafts r where strpos(r.body, 'images/' || p.name) > 0)
     returning p.name
   )
   select coalesce(array_agg(name order by name), '{}') into removed from gone;

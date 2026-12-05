@@ -300,6 +300,38 @@ test("日記: ほかの端末で保存されたあと、この端末の書きか
   assert.deepEqual(page.errors, []);
 });
 
+test("日記: 保存の片付けは、ほかの端末の書きかけの写真を残し、この端末で入れて外した写真は消す", options, async () => {
+  const data = seed();
+  const theirs = `${TODAY}_01.jpg`;
+  data.diary = {
+    days: { [TODAY]: { date: TODAY, title: "", body: "保存した文", tags: {}, updated_at: AT } },
+    sections: { [TODAY]: [{ id: `${TODAY}-01`, path: [], crops: [], work: [] }] },
+    photos: { [theirs]: { name: theirs, date: TODAY, taken_at: null, original_name: null, width: 10, height: 10 } },
+    files: { [`${TODAY.slice(0, 4)}/photos/${theirs}`]: "data:image/jpeg;base64," },
+    history: [],
+    // ほかの端末（Android）が、写真を入れて書きかけている
+    drafts: { [`phone|${TODAY}`]: { device: "phone", device_name: "Android", date: TODAY, title: "", body: `![](images/${theirs})`, expected: AT, updated_at: AT } },
+  };
+  await page.loadApp(data, { field_plan_device: JSON.stringify({ id: "pc" }) });
+  await page.click('.tab-btn[data-view="diary"]');
+  await page.waitFor(`document.querySelector("#diaryMain .diary-note")?.textContent.includes("Android")`, "ほかの端末の書きかけ");
+  await page.click('#diaryMain [data-action="edit"]');
+  await page.click("#diaryBody");
+  await choosePhoto();
+  await page.waitFor(`/_02\\.jpg/.test(document.getElementById("diaryBody").value)`, "写真を入れる");
+  // 写真を入れた書きかけは、待たずに DB に送る
+  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).diary.drafts["pc|${TODAY}"]?.body.includes("_02.jpg")`, "書きかけを送る");
+  // 入れた写真を本文から外して保存する
+  await page.run(`(() => { const area = document.getElementById("diaryBody"); area.value = "保存した文。写真は外した"; area.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await page.click('#diaryMain [data-action="save"]');
+  await saved();
+  const after = await diary();
+  assert.deepEqual(Object.keys(after.photos), [theirs], "ほかの端末の書きかけの写真は残し、外した写真は消す");
+  assert.deepEqual(Object.keys(after.drafts), [`phone|${TODAY}`]);
+  await page.waitFor(`Object.keys(JSON.parse(localStorage.getItem("field_plan_local")).diary.files).length === 1`, "外した写真のファイルを消す");
+  assert.deepEqual(page.errors, []);
+});
+
 test("日記: 書きかけを DB にも送り、ほかの端末の書きかけをカレンダーの印と日の表示で知らせる。保存と「やめる」で消す", options, async () => {
   const data = seed();
   data.diary = {

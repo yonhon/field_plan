@@ -606,6 +606,19 @@ def check_diary(c):
     expect("他人は書きかけを消せない", error_code(OTHER, "select field.diary_drop_draft(%s, %s)", ("pc", day)) == "42501")
     expect("本人も、書きかけの表を直接は読めない", error_code(OWNER, "select count(*) from diary.drafts") == "42501")
 
+    # ほかの端末の書きかけに使われている写真は、保存のときも、閉じたときの片付けでも消さない。書きかけが消えたら消せる
+    as_user(OWNER, "select field.diary_add_photo(%s, %s, null, null, 10, 10)", ("2026-05-01_05.jpg", day))
+    as_user(OWNER, put, ("phone", "Android", day, "", "![](images/2026-05-01_05.jpg)"))
+    current = c.execute("select title, body, updated_at from diary.days where entry_date = %s", (day,)).fetchone()
+    with_draft = save(current[0], current[1], later, expected=current[2].isoformat())
+    expect("ほかの端末の書きかけの写真は、保存の片付けで消さない", "2026-05-01_05.jpg" not in with_draft["removed"]
+           and c.execute("select count(*) from diary.photos where name = '2026-05-01_05.jpg'").fetchone()[0] == 1)
+    kept = as_user(OWNER, "select field.diary_drop_photos(%s, %s)", (day, ["2026-05-01_05.jpg"]))[0]
+    expect("ほかの端末の書きかけの写真は、閉じたときの片付けでも消さない", kept == [])
+    as_user(OWNER, "select field.diary_drop_draft(%s, %s)", ("phone", day))
+    gone = as_user(OWNER, "select field.diary_drop_photos(%s, %s)", (day, ["2026-05-01_05.jpg"]))[0]
+    expect("書きかけが消えたら、その写真を消せる", gone == ["2026-05-01_05.jpg"])
+
     # 区画で絞ると、区画の中の作付を指す節も出る（区画の詳細と同じ範囲）
     field = c.execute("insert into field.fields (name) values ('日記の試験') returning id").fetchone()[0]
     plan = c.execute("insert into field.plans (field_id, name) values (%s, 'p') returning id", (field,)).fetchone()[0]
@@ -624,7 +637,7 @@ def check_diary(c):
     expect("区画の印がなければ、作付を指す節は出ない", none["total"] == 0)
 
     # 題も本文も空なら、その日を消す
-    sixth = save("", "", [], expected=fifth["updated_at"])
+    sixth = save("", "", [], expected=with_draft["updated_at"])
     expect("題も本文も空なら、日と節を消す", sixth["updated_at"] is None
            and c.execute("select count(*) from diary.sections where entry_date = %s", (day,)).fetchone()[0] == 0)
     print("diary:", "all ok" if ok else "FAILED")
