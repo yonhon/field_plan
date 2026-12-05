@@ -2,6 +2,7 @@
 // 文はマウスで選べて、「文をコピー」でもコピーできる。入力は、標準の窓のまま。
 // 消す操作の確認も、ページの中の窓で出す（confirmDelete）。
 import { draw } from "./draw.js";
+import { escapeHtml } from "./html.js";
 
 let box = null;
 
@@ -59,6 +60,39 @@ export function notifySaveFailed(error) {
 // マウスか指で押したときだけ受け付ける。消すものの名前は太字で出す。返り値は、消してよいとき true
 export function confirmDelete(message, name) {
   return confirmAction({ message, name, action: "削除する" });
+}
+
+// いくつかの中から 1 つを選ぶ確認。choices は [{ action, label, danger }]。左から並べ、初めは最初のものを選んでおく。
+// danger のボタン（取り返しにくい操作）は、confirmAction と同じく、マウスか指で押したときだけ受け付ける。
+// 返り値は、押したボタンの action。Esc で閉じたときは null
+export function chooseAction({ message, choices }) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "notice";
+  draw(
+    dialog,
+    '<p class="notice-text"></p><div class="row">' +
+      choices.map((choice) => `<button class="${choice.danger ? "danger-btn" : "text-btn"}" data-action="${escapeHtml(choice.action)}">${escapeHtml(choice.label)}</button>`).join("") +
+      "</div>"
+  );
+  dialog.querySelector(".notice-text").textContent = message;
+  document.body.append(dialog);
+  return new Promise((resolve) => {
+    let chosen = null;
+    dialog.addEventListener("click", (event) => {
+      const choice = choices.find((item) => item.action === event.target.closest("[data-action]")?.dataset.action);
+      // キーボードで押されたボタンの click は detail が 0 になる
+      if (choice && (!choice.danger || event.detail > 0)) {
+        chosen = choice.action;
+        dialog.close();
+      }
+    });
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(chosen);
+    });
+    dialog.showModal();
+    dialog.querySelector("[data-action]").focus();
+  });
 }
 
 // 取り返しにくい操作の確認。作りは confirmDelete と同じで、ボタンの文を選べる

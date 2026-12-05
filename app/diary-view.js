@@ -2,7 +2,7 @@
 // 日記は圃場ごとではなく共通。画面の状態は view に持ち、描くときは view から HTML を作る（AGENTS.md）。
 // 書いている本文は、打つたびに view と端末の中（書きかけ）に入れるだけで、入れ物は描き直さない（日本語の変換が切れるため）。
 // 書きかけは数秒まとめて DB にも送り、ほかの端末に「保存していない書きかけ」があることを知らせる。
-import { confirmAction, notify, notifySaveFailed } from "./dialog.js";
+import { chooseAction, confirmAction, notify, notifySaveFailed } from "./dialog.js";
 import { draw, noteScroll } from "./draw.js";
 import {
   PHOTO_PLACEHOLDER,
@@ -100,7 +100,9 @@ const view = {
   tagView: null, // { filters, oldest, sections, total, loading, error, token }
   tagNames: null, // { crops, work, place, issues, stage, topic }（言葉の一覧）
   tagEdit: null, // { date, key, values: { crops: [...], ... } }
-  editing: null, // { date, title, body, tags, expected, preview, cursor, known: [...], added: [...], note }
+  // expected は開いたときの保存の版（保存のときに、ほかの画面で書き換えられていないかを確かめる）。
+  // started は書きかけを書き始めたときの版。expected と違えば、書き始めたあとにほかの画面で保存されている
+  editing: null, // { date, title, body, tags, expected, started, preview, cursor, known: [...], added: [...], note }
   uploading: "",
   urls: {}, // 置き場の中の場所 → 署名付き URL
   asked: new Set(), // URL を頼んだ場所（同じものを何度も頼まない）
@@ -203,7 +205,7 @@ async function sendDraft() {
   }
   const me = thisDevice();
   try {
-    await ctx.state.store.diaryPutDraft({ device: me.id, deviceName: me.name, date: e.date, title: e.title, body: e.body, expected: e.expected });
+    await ctx.state.store.diaryPutDraft({ device: me.id, deviceName: me.name, date: e.date, title: e.title, body: e.body, expected: e.started });
     draftFailed = false;
   } catch (error) {
     if (!draftFailed) {
@@ -282,7 +284,7 @@ export async function clearDiaryDrafts() {
 function keepDraft() {
   const e = view.editing;
   if (e) {
-    writeDraft(e.date, { title: e.title, body: e.body, expected: e.expected, at: new Date().toISOString() });
+    writeDraft(e.date, { title: e.title, body: e.body, expected: e.started, at: new Date().toISOString() });
     scheduleDraftSend();
   }
 }
@@ -963,7 +965,7 @@ function openEditor(date, key = "") {
   if (restored) {
     note = "保存していない書きかけを戻しました。";
     if ((draft.expected || null) !== (saved?.updated_at || null)) {
-      note += "書きかけを始めたあとに、別の画面で保存された内容があります。保存すると、書きかけの内容で置き換わります。";
+      note += "書きかけを始めたあとに、別の画面で保存された内容があります。保存するときに、置き換えるか、両方を残して直すかを選べます。";
     }
   }
   const others = view.drafts.filter((item) => item.date === date && item.device !== me);
@@ -978,6 +980,7 @@ function openEditor(date, key = "") {
     body,
     tags: saved?.tags || {},
     expected: saved?.updated_at || null,
+    started: restored ? draft.expected || null : saved?.updated_at || null,
     preview: false,
     cursor: body.length,
     known: Object.keys(saved?.photos || {}),
@@ -1076,6 +1079,59 @@ async function saveEditor() {
     notify("写真を上げ終えてから保存してください。");
     return;
   }
+  // 書き始めたあとに、ほかの画面で保存されていたら、置き換えるかを選んでもらう
+  if ((e.started || null) !== (e.expected || null) && !(await settleConflict(e, view.days.find((day) => day.date === e.date) || null))) {
+    return;
+  }
+  await writeEditor(e);
+}
+
+// 書き始めたあとに、ほかの画面で保存された内容（saved。消されていれば null）があるときに、どうするかを選んでもらう。
+// 「置き換える」なら true（そのまま保存する）。「両方を残して直す」は、保存された内容のあとに書きかけを続けた本文にして、
+// 書く欄に戻る。重なった所は自動では選ばず、本人が整える。「戻る」は何も変えない。どちらも false
+async function settleConflict(e, saved) {
+  const message = saved
+    ? `この書きかけを書き始めたあとに、ほかの画面で ${draftTime(saved.updated_at)} に保存された内容があります。`
+    : "この書きかけを書き始めたあとに、ほかの画面でこの日の日記が消されています。";
+  const choice = await chooseAction({
+    message,
+    choices: [
+      { action: "back", label: "戻る" },
+      { action: "both", label: "両方を残して直す" },
+      { action: "replace", label: "置き換える", danger: true },
+    ],
+  });
+  if (view.editing !== e) {
+    return false;
+  }
+  if (choice === "replace") {
+    return true;
+  }
+  if (choice === "both") {
+    const title = e.title.trim();
+    const savedTitle = saved?.title || "";
+    const mine = [title && title !== savedTitle ? `題: ${title}` : "", e.body.replace(/\s+$/, "")].filter(Boolean).join("\n");
+    e.body = [saved?.body?.replace(/\s+$/, "") || "", `### この端末の書きかけ\n${mine}`].filter(Boolean).join("\n\n");
+    e.title = savedTitle || title;
+    e.started = e.expected;
+    e.preview = false;
+    e.cursor = e.body.length;
+    e.note = "保存された内容のあとに、この端末の書きかけを続けました。重なっているところを整えてから保存してください。";
+    keepDraft();
+    drawMain();
+    // 描き直しは、打っている欄の値を保つので、欄にも入れる。本文は取り消し（Ctrl+Z）で戻せる形で入れ替える
+    const area = $("diaryBody");
+    if (area && area.value !== e.body) {
+      replaceInArea(area, 0, area.value.length, e.body, e.body.length);
+    }
+    if ($("diaryTitle")) {
+      $("diaryTitle").value = e.title;
+    }
+  }
+  return false;
+}
+
+async function writeEditor(e) {
   const day = { date: e.date, title: e.title.trim(), body: e.body.replace(/\s+$/, ""), tags: e.tags, expected: e.expected };
   ctx.setStatus("保存中…");
   // この端末の書きかけを、DB から先に消す。残っていると、本文から外した写真を、保存の片付けが書きかけの写真として残してしまう
@@ -1098,7 +1154,22 @@ async function saveEditor() {
     await refresh({ calendar: true, period: true });
     returnToTagView();
   } catch (error) {
-    failed(error);
+    // 書いているあいだに、ほかの画面で保存されていた。いまの保存された内容を読んで、どうするかを選んでもらう
+    if (error.code === "40001" && view.editing === e) {
+      try {
+        const [latest] = await ctx.state.store.diaryDays(e.date, e.date);
+        e.expected = latest?.updated_at || null;
+        ctx.setStatus("");
+        if (await settleConflict(e, latest || null)) {
+          await writeEditor(e);
+          return;
+        }
+      } catch (reload) {
+        failed(reload);
+      }
+    } else {
+      failed(error);
+    }
     // 保存できなかったので、消した書きかけを DB に置き直す（端末の中の書きかけは残っている）
     if (view.editing === e) {
       scheduleDraftSend();

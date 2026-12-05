@@ -377,6 +377,119 @@ test("日記: 書きかけを DB にも送り、ほかの端末の書きかけ�
   assert.deepEqual(page.errors, []);
 });
 
+// この端末（pc）で書き始めたあとに、ほかの端末で同じ日を保存した日記
+const conflictSeed = ({ savedTitle = "", draftTitle = "" } = {}) => {
+  const data = seed();
+  data.diary = {
+    days: { [TODAY]: { date: TODAY, title: savedTitle, body: "スマホで保存した文", tags: {}, updated_at: AT } },
+    sections: { [TODAY]: [{ id: `${TODAY}-01`, path: [], crops: [], work: [] }] },
+    photos: {},
+    files: {},
+    history: [],
+    drafts: { [`pc|${TODAY}`]: { device: "pc", device_name: "Windows", date: TODAY, title: draftTitle, body: "パソコンの書きかけ", expected: null, updated_at: AT } },
+  };
+  return data;
+};
+const openConflict = async (data) => {
+  await page.loadApp(data, { field_plan_device: JSON.stringify({ id: "pc" }) });
+  await page.click('.tab-btn[data-view="diary"]');
+  await page.click('#diaryMain [data-action="edit"]');
+  await page.waitFor(`document.getElementById("diaryBody")?.value === "パソコンの書きかけ"`, "書きかけを戻す");
+};
+const conflictDialog = () => page.waitFor(`document.querySelector("dialog[open] .notice-text")?.textContent.includes("ほかの画面で")`, "置き換えの確かめ");
+
+test("日記: 書き始めたあとにほかの画面で保存されていたら、打って開き直しても、保存のときに確かめる。「戻る」は何も変えない", options, async () => {
+  await openConflict(conflictSeed());
+  assert.match(await page.run(`document.querySelector("#diaryMain .diary-note").textContent`), /保存するときに、置き換えるか、両方を残して直すかを選べます/);
+  // 打ってから読み込み直しても、書き始めたときの版を覚えている
+  await page.click("#diaryBody");
+  await page.type("。足した");
+  await page.run(`location.reload()`);
+  await page.waitFor(`document.getElementById("viewTabs")?.hidden === false && location.hash === "#diary"`, "読み込み直し");
+  await page.click('#diaryMain [data-action="edit"]');
+  await page.waitFor(`document.getElementById("diaryBody")?.value === "パソコンの書きかけ。足した"`, "書きかけを戻す");
+  assert.match(await page.run(`document.querySelector("#diaryMain .diary-note").textContent`), /別の画面で保存された内容があります/);
+  await page.click('#diaryMain [data-action="save"]');
+  await conflictDialog();
+  assert.deepEqual(
+    await page.run(`[...document.querySelectorAll("dialog[open] [data-action]")].map((b) => b.textContent)`),
+    ["戻る", "両方を残して直す", "置き換える"]
+  );
+  // 初めは「戻る」が選ばれていて、Enter で置き換わらない
+  assert.equal(await page.run(`document.activeElement.dataset.action`), "back");
+  await page.click('dialog[open] [data-action="back"]');
+  await page.waitFor(`!document.querySelector("dialog[open]")`, "閉じる");
+  assert.equal(await page.run(`document.getElementById("diaryBody")?.value`), "パソコンの書きかけ。足した");
+  assert.equal((await diary()).days[TODAY].body, "スマホで保存した文");
+  assert.deepEqual(page.errors, []);
+});
+
+test("日記: 書き始めたあとにほかの画面で保存されていたとき、「置き換える」で書きかけを保存する", options, async () => {
+  await openConflict(conflictSeed());
+  await page.click('#diaryMain [data-action="save"]');
+  await conflictDialog();
+  await page.click('dialog[open] [data-action="replace"]');
+  await saved();
+  const after = await diary();
+  assert.equal(after.days[TODAY].body, "パソコンの書きかけ");
+  // ほかの画面で保存した内容は、前の版に残る
+  assert.deepEqual(after.history.map((h) => h.body), ["スマホで保存した文"]);
+  assert.deepEqual(Object.keys(after.drafts || {}), []);
+  assert.deepEqual(page.errors, []);
+});
+
+test("日記: 「両方を残して直す」は、保存された内容のあとに書きかけを続け、題が違えば見出しの下に入れる。次の保存では確かめない", options, async () => {
+  await openConflict(conflictSeed({ savedTitle: "スマホの題", draftTitle: "パソコンの題" }));
+  await page.click('#diaryMain [data-action="save"]');
+  await conflictDialog();
+  await page.click('dialog[open] [data-action="both"]');
+  await page.waitFor(`document.getElementById("diaryBody").value.includes("### この端末の書きかけ")`, "両方を残す");
+  assert.equal(
+    await page.run(`document.getElementById("diaryBody").value`),
+    "スマホで保存した文\n\n### この端末の書きかけ\n題: パソコンの題\nパソコンの書きかけ"
+  );
+  assert.equal(await page.run(`document.getElementById("diaryTitle").value`), "スマホの題");
+  assert.equal((await diary()).days[TODAY].body, "スマホで保存した文", "まだ保存しない");
+  await page.click('#diaryMain [data-action="save"]');
+  await saved();
+  assert.equal(await page.run(`!!document.querySelector("dialog[open]")`), false);
+  assert.match((await diary()).days[TODAY].body, /### この端末の書きかけ\n題: パソコンの題\nパソコンの書きかけ$/);
+  assert.deepEqual(page.errors, []);
+});
+
+test("日記: 書いているあいだにほかの画面で保存されたら、保存のときに、いまの保存された内容で確かめる", options, async () => {
+  const data = seed();
+  data.diary = {
+    days: { [TODAY]: { date: TODAY, title: "", body: "初めの文", tags: {}, updated_at: AT } },
+    sections: { [TODAY]: [{ id: `${TODAY}-01`, path: [], crops: [], work: [] }] },
+    photos: {},
+    files: {},
+    history: [],
+    drafts: {},
+  };
+  await page.loadApp(data, { field_plan_device: JSON.stringify({ id: "pc" }) });
+  await page.click('.tab-btn[data-view="diary"]');
+  await page.click('#diaryMain [data-action="edit"]');
+  await page.waitFor(`document.getElementById("diaryBody")?.value === "初めの文"`, "開く");
+  await page.click("#diaryBody");
+  await page.type("。パソコンで足した");
+  // ほかの画面で、同じ日を保存した
+  await page.run(`(() => {
+    const local = JSON.parse(localStorage.getItem("field_plan_local"));
+    local.diary.days["${TODAY}"] = { ...local.diary.days["${TODAY}"], body: "スマホで直した文", updated_at: "2026-01-02T03:40:00Z" };
+    localStorage.setItem("field_plan_local", JSON.stringify(local));
+  })()`);
+  await page.click('#diaryMain [data-action="save"]');
+  await conflictDialog();
+  await page.click('dialog[open] [data-action="both"]');
+  await page.waitFor(`document.getElementById("diaryBody").value.includes("### この端末の書きかけ")`, "両方を残す");
+  assert.equal(await page.run(`document.getElementById("diaryBody").value`), "スマホで直した文\n\n### この端末の書きかけ\n初めの文。パソコンで足した");
+  await page.click('#diaryMain [data-action="save"]');
+  await saved();
+  assert.equal((await diary()).days[TODAY].body, "スマホで直した文\n\n### この端末の書きかけ\n初めの文。パソコンで足した");
+  assert.deepEqual(page.errors, []);
+});
+
 test("作付の詳細: 頭の「日記 n 節（最新 M/D）」で、その作付の日記を、対象の札で絞った一覧として古い順に開く", options, async () => {
   const area = [[0, 0], [40, 0], [40, 20], [0, 20]];
   const data = {
