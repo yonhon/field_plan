@@ -438,18 +438,24 @@ test("日記: 書き始めたあとにほかの画面で保存されていたと
   assert.deepEqual(page.errors, []);
 });
 
-test("日記: 「両方を残して直す」は、保存された内容のあとに書きかけを続け、題が違えば見出しの下に入れる。次の保存では確かめない", options, async () => {
+test("日記: 「両方を残して直す」は、保存された内容のあとに書きかけを続け、題が違えば見出しの下に入れる。取り消しで戻せ、次の保存では確かめない", options, async () => {
   await openConflict(conflictSeed({ savedTitle: "スマホの題", draftTitle: "パソコンの題" }));
+  // プレビューのまま保存しても、書く欄に戻して続ける
+  await page.click('#diaryMain [data-action="preview-mode"]');
   await page.click('#diaryMain [data-action="save"]');
   await conflictDialog();
   await page.click('dialog[open] [data-action="both"]');
-  await page.waitFor(`document.getElementById("diaryBody").value.includes("### この端末の書きかけ")`, "両方を残す");
+  await page.waitFor(`document.getElementById("diaryBody")?.value.includes("### この端末の書きかけ")`, "両方を残す");
   assert.equal(
     await page.run(`document.getElementById("diaryBody").value`),
     "スマホで保存した文\n\n### この端末の書きかけ\n題: パソコンの題\nパソコンの書きかけ"
   );
   assert.equal(await page.run(`document.getElementById("diaryTitle").value`), "スマホの題");
   assert.equal((await diary()).days[TODAY].body, "スマホで保存した文", "まだ保存しない");
+  // 取り消し（Ctrl+Z）で書きかけだけの本文に戻り、やり直しで続けた本文に戻る
+  assert.equal(await page.run(`document.activeElement.id`), "diaryBody");
+  assert.equal(await page.run(`document.execCommand("undo"), document.getElementById("diaryBody").value`), "パソコンの書きかけ");
+  assert.match(await page.run(`document.execCommand("redo"), document.getElementById("diaryBody").value`), /### この端末の書きかけ/);
   await page.click('#diaryMain [data-action="save"]');
   await saved();
   assert.equal(await page.run(`!!document.querySelector("dialog[open]")`), false);
@@ -482,7 +488,7 @@ test("日記: 書いているあいだにほかの画面で保存されたら、
   await page.click('#diaryMain [data-action="save"]');
   await conflictDialog();
   await page.click('dialog[open] [data-action="both"]');
-  await page.waitFor(`document.getElementById("diaryBody").value.includes("### この端末の書きかけ")`, "両方を残す");
+  await page.waitFor(`document.getElementById("diaryBody")?.value.includes("### この端末の書きかけ")`, "両方を残す");
   assert.equal(await page.run(`document.getElementById("diaryBody").value`), "スマホで直した文\n\n### この端末の書きかけ\n初めの文。パソコンで足した");
   await page.click('#diaryMain [data-action="save"]');
   await saved();

@@ -1111,22 +1111,24 @@ async function settleConflict(e, saved) {
     const title = e.title.trim();
     const savedTitle = saved?.title || "";
     const mine = [title && title !== savedTitle ? `題: ${title}` : "", e.body.replace(/\s+$/, "")].filter(Boolean).join("\n");
-    e.body = [saved?.body?.replace(/\s+$/, "") || "", `### この端末の書きかけ\n${mine}`].filter(Boolean).join("\n\n");
+    const body = [saved?.body?.replace(/\s+$/, "") || "", `### この端末の書きかけ\n${mine}`].filter(Boolean).join("\n\n");
+    // 先に、いまの本文のまま書く欄を出してから（プレビューなら編集に切り替える）、欄の中身を入れ替える。
+    // 描き直しで中身が変わると、取り消し（Ctrl+Z）の履歴に残らない
+    e.preview = false;
+    e.note = "保存された内容のあとに、この端末の書きかけを続けました。重なっているところを整えてから保存してください。Ctrl+Z で、この書きかけだけの本文に戻せます。";
+    drawMain();
+    const area = $("diaryBody");
+    if (area) {
+      replaceInArea(area, 0, area.value.length, body, body.length);
+    }
+    e.body = body;
     e.title = savedTitle || title;
     e.started = e.expected;
-    e.preview = false;
-    e.cursor = e.body.length;
-    e.note = "保存された内容のあとに、この端末の書きかけを続けました。重なっているところを整えてから保存してください。";
-    keepDraft();
-    drawMain();
-    // 描き直しは、打っている欄の値を保つので、欄にも入れる。本文は取り消し（Ctrl+Z）で戻せる形で入れ替える
-    const area = $("diaryBody");
-    if (area && area.value !== e.body) {
-      replaceInArea(area, 0, area.value.length, e.body, e.body.length);
-    }
+    e.cursor = body.length;
     if ($("diaryTitle")) {
       $("diaryTitle").value = e.title;
     }
+    keepDraft();
   }
   return false;
 }
