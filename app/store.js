@@ -517,6 +517,10 @@ export function createSupabaseStore(client, options) {
         })
       );
     },
+    // 保存せずに閉じた書きかけの写真の行を消す。返り値は消した名前（置き場のファイルは diaryRemovePhotos で消す）
+    async diaryDropPhotos(date, names) {
+      return check(await client.rpc("diary_drop_photos", { p_date: date, p_names: names }));
+    },
     async diaryRemovePhotos(paths) {
       if (paths.length) {
         const { error } = await client.storage.from(DIARY_BUCKET).remove(paths);
@@ -636,7 +640,7 @@ export function fetchWithOperation(url, options = {}) {
 const QUEUED_WRITES = [
   "upsert", "remove", "saveField", "saveBackdrop", "saveLog", "deleteLog", "saveSession", "deleteSession", "saveWorkType", "saveFieldWeather", "markNews",
   "createField", "deleteField", "createPlan", "copyPlan", "renamePlan", "deletePlan", "setActivePlan",
-  "diarySaveDay", "diaryAddPhoto", "undoOp",
+  "diarySaveDay", "diaryAddPhoto", "diaryDropPhotos", "undoOp",
 ];
 
 // 書き込みを列に入れたときに知らせる相手。(書き込みの名前, 操作の ID) で呼ぶ。
@@ -1282,7 +1286,7 @@ function createLocalTables({ strict = false } = {}) {
           delete diary.days[date];
           delete diary.sections[date];
         }
-        const used = new Set([...Object.values(diary.days), ...diary.history].flatMap((day) => photoNames(day.body)));
+        const used = new Set(Object.values(diary.days).flatMap((day) => photoNames(day.body)));
         const removed = Object.values(diary.photos).filter((photo) => photo.date === date && !used.has(photo.name)).map((photo) => photo.name);
         removed.forEach((name) => delete diary.photos[name]);
         result = { updated_at: saved, removed };
@@ -1314,6 +1318,19 @@ function createLocalTables({ strict = false } = {}) {
         const diary = (data.diary ||= {});
         diary.photos = { ...diary.photos, [name]: { name, date, taken_at: takenAt, original_name: originalName || null, width, height } };
       });
+    },
+    async diaryDropPhotos(date, names) {
+      let removed = [];
+      update((data) => {
+        const diary = (data.diary ||= {});
+        const used = new Set(Object.values(diary.days || {}).flatMap((day) => photoNames(day.body)));
+        removed = Object.values(diary.photos || {})
+          .filter((photo) => photo.date === date && names.includes(photo.name) && !used.has(photo.name))
+          .map((photo) => photo.name)
+          .sort();
+        removed.forEach((name) => delete diary.photos[name]);
+      });
+      return removed;
     },
     async diaryRemovePhotos(paths) {
       update((data) => {

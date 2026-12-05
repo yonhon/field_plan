@@ -328,7 +328,7 @@ test("ほかの画面で書き換えられていたら、保存を止める", as
   await assert.rejects(save(store, { date: "2026-11-09", title: "", body: "新しい日", tags: {}, expected: "2026-01-01T00:00:00Z" }), { code: "40001" });
 });
 
-test("使われなくなった写真を返し、前の版に残る写真は残す。空にした日は消える", async () => {
+test("使われなくなった写真を返し、前の版に残る写真も消す。空にした日は消える", async () => {
   const store = createLocalStore();
   for (const name of ["2026-11-08_01.jpg", "2026-11-08_02.jpg", "2026-11-08_03.jpg"]) {
     await store.diaryUploadPhoto(photoPath(name), new Blob(["x"]));
@@ -338,16 +338,29 @@ test("使われなくなった写真を返し、前の版に残る写真は残�
   // 3 枚目は本文に入れないまま保存した
   const first = await save(store, { date: "2026-11-08", title: "", body: "![](images/2026-11-08_01.jpg)\n![](images/2026-11-08_02.jpg)", tags: {}, expected: null });
   assert.deepEqual(first.removed, ["2026-11-08_03.jpg"]);
-  // 2 枚目を外しても、前の版に残っているので消さない
+  // 2 枚目を外すと、前の版に残っていても消す
   const second = await save(store, { date: "2026-11-08", title: "", body: "![](images/2026-11-08_01.jpg)", tags: {}, expected: first.updated_at });
-  assert.deepEqual(second.removed, []);
-  assert.deepEqual(await store.diaryPhotoNames("2026-11-08"), ["2026-11-08_01.jpg", "2026-11-08_02.jpg"]);
+  assert.deepEqual(second.removed, ["2026-11-08_02.jpg"]);
+  assert.deepEqual(await store.diaryPhotoNames("2026-11-08"), ["2026-11-08_01.jpg"]);
   const [day] = await store.diaryDays("2026-11-08", "2026-11-08");
   assert.deepEqual(day.photos["2026-11-08_01.jpg"].original_name, "IMG_1.JPG");
   // 題も本文も空にすると、その日を消す
   const cleared = await save(store, { date: "2026-11-08", title: " ", body: "", tags: {}, expected: second.updated_at });
   assert.equal(cleared.updated_at, null);
   assert.deepEqual(await store.diaryDays("2026-11-08", "2026-11-08"), []);
+});
+
+test("保存せずに閉じた書きかけの写真は、保存した本文に使われていなければ消す", async () => {
+  const store = createLocalStore();
+  await save(store, { date: "2026-11-08", title: "", body: "![](images/2026-11-08_01.jpg)", tags: {}, expected: null });
+  // 保存したあとの書きかけで、2 枚目を上げた
+  for (const name of ["2026-11-08_01.jpg", "2026-11-08_02.jpg", "2026-11-09_01.jpg"]) {
+    await store.diaryAddPhoto({ name, date: name.slice(0, 10), takenAt: null, originalName: null, width: 10, height: 10 });
+  }
+  // 保存した本文の写真と、ほかの日の写真は消さない
+  assert.deepEqual(await store.diaryDropPhotos("2026-11-08", ["2026-11-08_01.jpg", "2026-11-08_02.jpg", "2026-11-09_01.jpg"]), ["2026-11-08_02.jpg"]);
+  assert.deepEqual(await store.diaryPhotoNames("2026-11-08"), ["2026-11-08_01.jpg"]);
+  assert.deepEqual(await store.diaryPhotoNames("2026-11-09"), ["2026-11-09_01.jpg"]);
 });
 
 test("カレンダーの印と、語での検索", async () => {

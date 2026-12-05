@@ -253,6 +253,29 @@ test("日記: 保存していない書きかけは、読み込み直しても戻
   assert.deepEqual(page.errors, []);
 });
 
+test("日記: 写真を入れてから保存せずに閉じると、その写真を消す", options, async () => {
+  await page.loadApp(seed());
+  await page.click('.tab-btn[data-view="diary"]');
+  await page.click('#diaryMain [data-action="edit"]');
+  await page.click("#diaryBody");
+  await choosePhoto();
+  await page.waitFor(`/images\\/.+_01\\.jpg/.test(document.getElementById("diaryBody").value)`, "写真を入れる");
+  const name = (await diary()).photos && Object.keys((await diary()).photos)[0];
+  assert.match(name, /_01\.jpg$/);
+  await page.click('#diaryMain [data-action="cancel"]');
+  await page.click('dialog[open] [data-action="delete"]');
+  await page.waitFor(`!document.getElementById("diaryBody")`, "閉じる");
+  const left = async () => {
+    const data = await diary();
+    return Object.keys(data.photos || {}).length + Object.keys(data.files || {}).length;
+  };
+  for (let i = 0; i < 50 && (await left()); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(await left(), 0);
+  assert.deepEqual(page.errors, []);
+});
+
 test("作付の詳細: 頭の「日記 n 節（最新 M/D）」で、その作付の日記を、対象の札で絞った一覧として古い順に開く", options, async () => {
   const area = [[0, 0], [40, 0], [40, 20], [0, 20]];
   const data = {

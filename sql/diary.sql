@@ -75,7 +75,8 @@ create table if not exists diary.days (
 
 alter table diary.days enable row level security;
 
--- 保存する前の版。消してしまった文を取り戻すために残す
+-- 保存する前の版。消してしまった文を取り戻すために残す。写真は残さない（本文から外した写真は、保存のときに消す。
+-- 消した写真は、置き場の控え（shared_db_backup）から戻す）
 create table if not exists diary.day_history (
   id bigint generated always as identity primary key,
   entry_date date not null,
@@ -188,7 +189,8 @@ alter default privileges in schema diary revoke all on functions from public, an
 -- 節のタグは、手で直した種類はそれを、直していない種類は Claude のタグ（diary.days.ai_tags）を使う（diary.apply_labels）
 --   p_expected: 画面が読んだときの updated_at。新しい日は null。DB の値と違えば、ほかの画面で書き換えられているので止める
 -- 前の版を diary.day_history に残し、diary.days を書き、その日の diary.sections を作り直す。
--- 題も本文も空なら、その日を消す。どこからも使われなくなった写真の行を消し、その名前を返す（置き場のファイルは画面が消す）
+-- 題も本文も空なら、その日を消す。その日の写真で、どの日の本文にも使われていないものの行を消し、その名前を返す
+-- （置き場のファイルは画面が消す）。前の版に使われていても消す（docs/decisions.md の「農作業日記と写真」）
 create or replace function field.diary_save_day(p_date date, p_title text, p_body text, p_tags jsonb, p_sections jsonb, p_expected timestamptz)
 returns jsonb
 language plpgsql security definer set search_path = ''
@@ -277,12 +279,11 @@ begin
     perform diary.apply_labels(p_date);
   end if;
 
-  -- その日の写真で、どの日の本文にも、前の版にも出てこないもの
+  -- その日の写真で、どの日の本文にも出てこないもの
   with gone as (
     delete from diary.photos p
     where p.entry_date = p_date
       and not exists (select 1 from diary.days d where strpos(d.body, 'images/' || p.name) > 0)
-      and not exists (select 1 from diary.day_history h where strpos(h.body, 'images/' || p.name) > 0)
     returning p.name
   )
   select coalesce(array_agg(name), '{}') into removed from gone;
@@ -541,6 +542,30 @@ begin
 end;
 $$;
 
+-- 保存せずに閉じた書きかけの写真の行を消し、消した名前を返す（置き場のファイルは画面が消す）。
+-- p_names は、書きかけに入れたか、書いているあいだに上げた写真。保存した本文（どの日でも）に使われている写真は消さない
+create or replace function field.diary_drop_photos(p_date date, p_names text[])
+returns text[]
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  removed text[];
+begin
+  if not field.is_owner() then
+    raise exception 'この利用者は日記を書けません。' using errcode = '42501';
+  end if;
+  with gone as (
+    delete from diary.photos p
+    where p.entry_date = p_date
+      and p.name = any(p_names)
+      and not exists (select 1 from diary.days d where strpos(d.body, 'images/' || p.name) > 0)
+    returning p.name
+  )
+  select coalesce(array_agg(name order by name), '{}') into removed from gone;
+  return removed;
+end;
+$$;
+
 -- 置き場に上げた写真を 1 枚記録する。撮影日時と元のファイル名は、取れなければ null
 create or replace function field.diary_add_photo(p_name text, p_date date, p_taken_at timestamp, p_original_name text, p_width int, p_height int)
 returns void
@@ -569,6 +594,7 @@ revoke all on function field.diary_target_works(text, text) from public, anon;
 revoke all on function field.diary_tag_sections(jsonb, boolean, int, int) from public, anon;
 revoke all on function field.diary_first_date() from public, anon;
 revoke all on function field.diary_add_photo(text, date, timestamp, text, int, int) from public, anon;
+revoke all on function field.diary_drop_photos(date, text[]) from public, anon;
 grant execute on function field.diary_save_day(date, text, text, jsonb, jsonb, timestamptz) to authenticated;
 grant execute on function field.diary_get_days(date, date) to authenticated;
 grant execute on function field.diary_photo_names(date) to authenticated;
@@ -580,6 +606,7 @@ grant execute on function field.diary_target_works(text, text) to authenticated;
 grant execute on function field.diary_tag_sections(jsonb, boolean, int, int) to authenticated;
 grant execute on function field.diary_first_date() to authenticated;
 grant execute on function field.diary_add_photo(text, date, timestamp, text, int, int) to authenticated;
+grant execute on function field.diary_drop_photos(date, text[]) to authenticated;
 
 -- 日記の写真の置き場。非公開のまま、本人だけが上げて読めるようにする（公開キーでは一覧も取り出しもできない）
 drop policy if exists diary_photos_owner_all on storage.objects;

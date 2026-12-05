@@ -95,7 +95,7 @@ const view = {
   tagView: null, // { filters, oldest, sections, total, loading, error, token }
   tagNames: null, // { crops, work, place, issues, stage, topic }（言葉の一覧）
   tagEdit: null, // { date, key, values: { crops: [...], ... } }
-  editing: null, // { date, title, body, tags, expected, preview, cursor, known: [...], note }
+  editing: null, // { date, title, body, tags, expected, preview, cursor, known: [...], added: [...], note }
   uploading: "",
   urls: {}, // 置き場の中の場所 → 署名付き URL
   asked: new Set(), // URL を頼んだ場所（同じものを何度も頼まない）
@@ -817,6 +817,7 @@ function openEditor(date, key = "") {
     preview: false,
     cursor: body.length,
     known: Object.keys(saved?.photos || {}),
+    added: [], // 書いているあいだに上げた写真。保存せずに閉じたら消す
     note,
   };
   view.tagEdit = null;
@@ -854,7 +855,7 @@ const changed = (e) => {
 
 async function closeEditor() {
   const e = view.editing;
-  if (changed(e) && !(await confirmAction({ message: "書いた内容を保存せずに閉じます。書きかけも消えます。", action: "保存せずに閉じる", cancel: "書き続ける" }))) {
+  if (changed(e) && !(await confirmAction({ message: "書いた内容を保存せずに閉じます。書きかけと、書きかけに入れた写真も消えます。", action: "保存せずに閉じる", cancel: "書き続ける" }))) {
     return;
   }
   writeDraft(e.date, null);
@@ -862,6 +863,19 @@ async function closeEditor() {
   view.uploading = "";
   renderDiary();
   returnToTagView();
+  await dropPhotos(e.date, [...new Set([...e.added, ...photoNames(e.body)])]);
+}
+
+// 保存せずに閉じた書きかけの写真を消す。保存した本文に使われている写真は、DB が残す
+async function dropPhotos(date, names) {
+  if (!names.length) {
+    return;
+  }
+  try {
+    await removeFiles(await ctx.state.store.diaryDropPhotos(date, names));
+  } catch (error) {
+    notify(`書きかけの写真を消せませんでした。\n${error.message}`);
+  }
 }
 
 function failed(error) {
@@ -1149,6 +1163,7 @@ async function addPhotos(files) {
       await ctx.state.store.diaryAddPhoto({ name, date: e.date, takenAt, originalName, width, height });
       view.meta[name] = { taken_at: takenAt, original_name: originalName };
       e.known.push(name);
+      e.added.push(name);
       names.push(name);
     }
   } catch (error) {

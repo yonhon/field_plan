@@ -531,7 +531,8 @@ def check_diary(c):
     expect("本人も、表を直接は読めない", error_code(OWNER, "select count(*) from diary.days") == "42501")
 
     # 新しい日を保存すると、節ができる
-    body = "## トマト\n収穫した。\n\n## イチゴ\n![](images/2026-05-01_01.jpg)"
+    as_user(OWNER, "select field.diary_add_photo(%s, %s, null, null, 10, 10)", ("2026-05-01_01.jpg", day))
+    body ="## トマト\n収穫した。\n\n## イチゴ\n![](images/2026-05-01_01.jpg)"
     first = save("題", body, [section("トマト", "収穫した。"), section("イチゴ", "", ["images/2026-05-01_01.jpg"])])
     ids = [r[0] for r in c.execute("select id from diary.sections where entry_date = %s order by id", (day,)).fetchall()]
     expect("保存すると、節が見出しの順にできる", ids == ["2026-05-01-01", "2026-05-01-02"])
@@ -570,13 +571,22 @@ def check_diary(c):
                   tags={"トマトの畝": {"work": ["除草"]}}, expected=third["updated_at"])
     expect("見出しの数が合わないときは、なくなった見出しのタグを捨てる",
            c.execute("select tags from diary.days where entry_date = %s", (day,)).fetchone()[0] == {})
-    expect("前の版で使っている写真は消さない", fourth["removed"] == [])
+    expect("前の版でしか使っていない写真も消す", fourth["removed"] == ["2026-05-01_01.jpg"])
 
     # どこにも出てこない写真は、保存のときに消す
     as_user(OWNER, "select field.diary_add_photo(%s, %s, null, null, 10, 10)", ("2026-05-01_02.jpg", day))
     fifth = save("題", body, later, expected=fourth["updated_at"])
     expect("どこにも出てこない写真の名前を返して、行を消す", fifth["removed"] == ["2026-05-01_02.jpg"]
            and c.execute("select count(*) from diary.photos where name = '2026-05-01_02.jpg'").fetchone()[0] == 0)
+
+    # 保存せずに閉じた書きかけの写真は消す。保存した本文に使われている写真と、ほかの日の写真は残す
+    c.execute("update diary.days set body = body || %s where entry_date = %s", ("\n![](images/2026-05-01_03.jpg)", day))
+    for name, on in (("2026-05-01_03.jpg", day), ("2026-05-01_04.jpg", day), ("2026-05-02_01.jpg", "2026-05-02")):
+        as_user(OWNER, "select field.diary_add_photo(%s, %s, null, null, 10, 10)", (name, on))
+    dropped = as_user(OWNER, "select field.diary_drop_photos(%s, %s)",
+                      (day, ["2026-05-01_03.jpg", "2026-05-01_04.jpg", "2026-05-02_01.jpg"]))[0]
+    expect("書きかけの写真だけを消して、その名前を返す", dropped == ["2026-05-01_04.jpg"]
+           and c.execute("select count(*) from diary.photos where name in ('2026-05-01_03.jpg', '2026-05-02_01.jpg')").fetchone()[0] == 2)
 
     # 区画で絞ると、区画の中の作付を指す節も出る（区画の詳細と同じ範囲）
     field = c.execute("insert into field.fields (name) values ('日記の試験') returning id").fetchone()[0]
