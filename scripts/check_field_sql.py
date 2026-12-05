@@ -536,8 +536,8 @@ def check_diary(c):
     first = save("題", body, [section("トマト", "収穫した。"), section("イチゴ", "", ["images/2026-05-01_01.jpg"])])
     ids = [r[0] for r in c.execute("select id from diary.sections where entry_date = %s order by id", (day,)).fetchall()]
     expect("保存すると、節が見出しの順にできる", ids == ["2026-05-01-01", "2026-05-01-02"])
-    expect("新しい日なのに、前に読んだ日時を付けると止まる", error_code(OWNER, "select field.diary_save_day(%s, 't', 'b', '{}', '[]', now())", (day,)) == "40001")
-    expect("ほかの画面が先に保存していたら止まる", error_code(OWNER, "select field.diary_save_day(%s, 't', 'b', '{}', '[]', null)", (day,)) == "40001")
+    expect("新しい日なのに、前に読んだ日時を付けると止まる", error_code(OWNER, "select field.diary_save_day(%s, 't', 'b', '{}', '[]', now())", (day,)) == "FP002")
+    expect("ほかの画面が先に保存していたら止まる", error_code(OWNER, "select field.diary_save_day(%s, 't', 'b', '{}', '[]', null)", (day,)) == "FP002")
 
     # Claude のタグを書いて節に写す（scripts/tags_apply.py と同じ流れ）
     ai = {"トマト": {"crops": ["トマト"], "work": ["収穫"]}, "イチゴ": {"crops": ["イチゴ"]}}

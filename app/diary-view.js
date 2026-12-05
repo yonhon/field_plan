@@ -1048,7 +1048,7 @@ async function dropPhotos(date, names) {
 
 function failed(error) {
   ctx.setStatus(`保存に失敗しました: ${error.message}`);
-  if (error.code === "40001") {
+  if (error.code === "FP002") {
     notify(error.message);
   } else {
     notifySaveFailed(error);
@@ -1155,7 +1155,7 @@ async function writeEditor(e) {
     returnToTagView();
   } catch (error) {
     // 書いているあいだに、ほかの画面で保存されていた。いまの保存された内容を読んで、どうするかを選んでもらう
-    if (error.code === "40001" && view.editing === e) {
+    if (error.code === "FP002" && view.editing === e) {
       try {
         const [latest] = await ctx.state.store.diaryDays(e.date, e.date);
         e.expected = latest?.updated_at || null;

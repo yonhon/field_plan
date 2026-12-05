@@ -1272,7 +1272,7 @@ function createLocalTables({ strict = false } = {}) {
         diary.photos ||= {};
         const old = diary.days[date];
         if ((old && expected !== old.updated_at) || (!old && expected)) {
-          throw Object.assign(new Error("この日の日記は、ほかの画面で書き換えられています。読み込み直してから書いてください。"), { code: "40001" });
+          throw Object.assign(new Error("この日の日記は、ほかの画面で書き換えられています。読み込み直してから書いてください。"), { code: "FP002" });
         }
         const keys = new Set(sections.map((section) => pathKey(section.path)));
         // 見出しの名前を変えた節は、手で直したタグも Claude のタグも、新しい見出しに引き継ぐ

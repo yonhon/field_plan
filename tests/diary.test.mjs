@@ -324,8 +324,8 @@ test("日記を保存すると節ができ、語では種類を付けない。Cl
 test("ほかの画面で書き換えられていたら、保存を止める", async () => {
   const store = createLocalStore();
   await save(store, { date: "2026-11-08", title: "", body: "一回目", tags: {}, expected: null });
-  await assert.rejects(save(store, { date: "2026-11-08", title: "", body: "二回目", tags: {}, expected: null }), { code: "40001" });
-  await assert.rejects(save(store, { date: "2026-11-09", title: "", body: "新しい日", tags: {}, expected: "2026-01-01T00:00:00Z" }), { code: "40001" });
+  await assert.rejects(save(store, { date: "2026-11-08", title: "", body: "二回目", tags: {}, expected: null }), { code: "FP002" });
+  await assert.rejects(save(store, { date: "2026-11-09", title: "", body: "新しい日", tags: {}, expected: "2026-01-01T00:00:00Z" }), { code: "FP002" });
 });
 
 test("使われなくなった写真を返し、前の版に残る写真も消す。空にした日は消える", async () => {

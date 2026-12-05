@@ -223,8 +223,9 @@ begin
   end if;
   select * into old from diary.days where entry_date = p_date for update;
   had := found;
+  -- 番号は 40001 にしない。PostgREST は 40001 を一時的な失敗とみなして呼び直し続け、画面は保存中のまま止まる（2026-12-05）
   if (had and p_expected is distinct from old.updated_at) or (not had and p_expected is not null) then
-    raise exception 'この日の日記は、ほかの画面で書き換えられています。読み込み直してから書いてください。' using errcode = '40001';
+    raise exception 'この日の日記は、ほかの画面で書き換えられています。読み込み直してから書いてください。' using errcode = 'FP002';
   end if;
 
   -- 見出しの名前が変わった節（app/diary.js の renamedHeadings と同じ）。前にしかない見出しと後にしかない見出しを、
