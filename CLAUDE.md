@@ -2,7 +2,8 @@
 
 - 処理を書くとき、直すときは、直す前に `AGENTS.md`（実装のきまり。英語）を読んで守る。jev-lint が読むので、`AGENTS.md` は英語で書く。
 - 画面を作るとき、直すときは `docs/design-rules.md` を守る。
-- コードを直したら、コミットしないときも、終える前に必ず `node --test "tests/*.test.mjs"` を流す。通しテストは `node --test "tests/e2e/*.test.mjs"`。
+- コードを直したら、コミットしないときも、終える前に必ず `node --test "tests/*.test.mjs"` を流す。通しテストは `node --test "tests/e2e/*.test.mjs"`。`scripts/`・`tests/` の Python を直したら `python -m unittest discover -s tests -p "test_*.py"` も流す。
+- `sql/field.sql` か `sql/diary.sql` を直したら、`scripts/check_field_sql.py` で空の DB に流して確かめる（docs/development.md の「field.sql を空の DB で確かめる」）。
 - 計算のファイル（`mutation/mutator.config.json` の `include`）を直したら、コミットの前に `node mutation/run.mjs --since HEAD` も動かす。結果の扱いは `AGENTS.md` の「Checks」にある。
 - コミットの前に、`AGENTS.md` の「Checks」の手順（通しテスト、mutator など）を済ませる。
 - コミットの前に、変更を `git add` してから `npx -y jev-lint@0.10.0 commits --staged` で、変更を `AGENTS.md` に照らす（環境変数 `TYPESAFE_API_KEY` が要る。docs/development.md の「jev-lint」）。指摘が出たら確かめ、当たっていれば直す。

@@ -163,7 +163,7 @@ node --test "tests/*.test.mjs"
 
 このテストは、`main` に push したときにも GitHub の上で動きます（`.github/workflows/deploy_app.yml`）。通らなければ、アプリは公開されません。
 
-日記のタグ付けのスクリプト（`scripts/tags_apply.py`）のテストは Python です。本物の日記も DB も使いません。
+日記のタグ付けのスクリプト（`scripts/tags_apply.py`）のテストは Python です。本物の日記も DB も使いません。`scripts/` の Python か `tests/test_*.py` が変わった push のときに、GitHub の上でも動きます（`.github/workflows/test_scripts.yml`）。
 
 ```
 python -m unittest discover -s tests -p "test_*.py"
@@ -260,7 +260,7 @@ PR の上では、何も動きません。`deploy_app.yml` と `deploy_mcp.yml` 
 
 ## field.sql を空の DB で確かめる
 
-`sql/field.sql` を直したら、手元の空の DB で、最後まで流れることを確かめます。Docker と psycopg が要ります。Supabase が持っているもの（`auth`、`cron`、`storage`、役割）は、スクリプトが代わりを作ります。
+`sql/field.sql` か `sql/diary.sql` を直したら、手元の空の DB で、最後まで流れることを確かめます。スクリプトは `field.sql` のあとに、同じフォルダーの `diary.sql` も流します。Docker と psycopg が要ります。Supabase が持っているもの（`auth`、`cron`、`storage`、役割）は、スクリプトが代わりを作ります。
 
 ```
 docker run -d --rm --name fp-empty -e POSTGRES_PASSWORD=local -p 127.0.0.1:55432:5432 postgres:17-alpine
@@ -268,7 +268,7 @@ python scripts/check_field_sql.py sql/field.sql --times 2 --whole
 docker stop fp-empty
 ```
 
-文ごとに 2 回流して失敗した文を出し、そのあと、SQL Editor と同じようにファイル全体を 1 回で流します。どれも失敗が 0 なら通っています。`--dump <ファイル>` を付けると、できた定義（列、制約、索引、方針、関数、許可）を書き出すので、直す前と後を比べられます。流したあとに、`field.copy_plan()` も試します（中身が ID を除いて元と同じになる、途中で失敗したら何も残らない、他人はコピーできない、など）。続けて、操作を戻す `field.undo_op()` も試します。親子の行の追加と削除、外部キーの連鎖（CASCADE、SET NULL）、同じ行の複数回の変更、戻す・やり直すの繰り返し、あとで変わった行や操作に入っていない行まで変わるときに戻さないこと、途中で失敗したら何も変わらないこと、などです。
+文ごとに 2 回流して失敗した文を出し、そのあと、SQL Editor と同じようにファイル全体を 1 回で流します。どれも失敗が 0 なら通っています。`--dump <ファイル>` を付けると、できた定義（列、制約、索引、方針、関数、許可）を書き出すので、直す前と後を比べられます。流したあとに、`field.copy_plan()` も試します（中身が ID を除いて元と同じになる、途中で失敗したら何も残らない、他人はコピーできない、など）。続けて、操作を戻す `field.undo_op()` も試します。親子の行の追加と削除、外部キーの連鎖（CASCADE、SET NULL）、同じ行の複数回の変更、戻す・やり直すの繰り返し、あとで変わった行や操作に入っていない行まで変わるときに戻さないこと、途中で失敗したら何も変わらないこと、などです。最後に、日記の関数を試します。本人のほかは読み書きできないこと、ほかの画面が先に保存していたら止まること、手で直したタグと Claude のタグの合わせ方、見出しの名前を変えたときのタグの引き継ぎ（`app/diary.js` の `renamedHeadings` と `pickLabels` と同じ決まり）、使われなくなった写真の片付け、区画で絞ったときに中の作付の節も出ること、などです。
 
 本番に流したら、下の「Supabase の Advisors」も動かします。
 

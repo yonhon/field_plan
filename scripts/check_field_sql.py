@@ -1,9 +1,10 @@
-# field.sql を、空の DB（手元の Docker の Postgres）で流す。Supabase が持っているもの（auth、cron、storage、役割）は、代わりを先に作る。
+# field.sql と、同じフォルダーの diary.sql を、空の DB（手元の Docker の Postgres）で流す。Supabase が持っているもの（auth、cron、storage、役割）は、代わりを先に作る。
 # 使い方（docs/development.md の「field.sql を空の DB で確かめる」）:
 #   docker run -d --rm --name fp-empty -e POSTGRES_PASSWORD=local -p 127.0.0.1:55432:5432 postgres:17-alpine
 #   python scripts/check_field_sql.py sql/field.sql [--times N] [--whole] [--dump out.txt]
 # 文ごとに流して失敗した文を出す。--whole は、SQL Editor と同じにファイル全体を 1 回で流す。--dump は、できた定義を書き出す
-import re, sys
+import json, re, sys
+from pathlib import Path
 import psycopg
 
 ADMIN = "postgresql://postgres:local@127.0.0.1:55432/postgres"
@@ -68,27 +69,37 @@ def statements(text):
     return out
 
 
+def run_file(c, label, text, times):
+    """ファイルを文ごとに times 回流し、失敗した文を出す。label は出力の頭に付ける名前"""
+    items = statements(text)
+    print(f"{label}{len(items)} statements")
+    for run in range(1, times + 1):
+        failed = 0
+        for line, body in items:
+            try:
+                c.execute(body)
+            except Exception as e:
+                failed += 1
+                first = re.sub(r"--.*", "", body).strip().split("\n")[0][:100]
+                print(f"{label}run {run} line {line}: {str(e).splitlines()[0]}\n    {first}")
+        print(f"{label}run {run}: {failed} failed")
+
+
 def main():
     path = sys.argv[1]
     times = int(sys.argv[sys.argv.index("--times") + 1]) if "--times" in sys.argv else 1
     sql = open(path, encoding="utf-8").read()
+    # 日記のテーブルと関数（sql/diary.sql）は field.sql の表と関数を使うので、そのあとに流す
+    diary_path = Path(path).with_name("diary.sql")
+    diary = diary_path.read_text(encoding="utf-8") if diary_path.exists() else None
     with psycopg.connect(ADMIN, autocommit=True) as c:
         c.execute("drop database if exists empty_test")
         c.execute("create database empty_test")
     with psycopg.connect(DB, autocommit=True) as c:
         c.execute(STUBS)
-        items = statements(sql)
-        print(f"{len(items)} statements")
-        for run in range(1, times + 1):
-            failed = 0
-            for line, body in items:
-                try:
-                    c.execute(body)
-                except Exception as e:
-                    failed += 1
-                    first = re.sub(r"--.*", "", body).strip().split("\n")[0][:100]
-                    print(f"run {run} line {line}: {str(e).splitlines()[0]}\n    {first}")
-            print(f"run {run}: {failed} failed")
+        run_file(c, "", sql, times)
+        if diary:
+            run_file(c, f"{diary_path.name} ", diary, times)
         row = c.execute(
             """select (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='field' and c.relkind='r'),
           (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='field' and c.relkind='r' and c.relrowsecurity),
@@ -104,6 +115,8 @@ def main():
             dump(c, out)
         check_copy_plan(c)
         check_undo_op(c)
+        if diary:
+            check_diary(c)
     if "--whole" in sys.argv:
         # SQL Editor と同じに、ファイルを 1 つの問い合わせとして流す
         with psycopg.connect(ADMIN, autocommit=True) as c:
@@ -114,6 +127,8 @@ def main():
             for run in (1, 2):
                 try:
                     c.execute(sql)
+                    if diary:
+                        c.execute(diary)
                     print(f"whole file, run {run}: ok")
                 except Exception as e:
                     print(f"whole file, run {run}: FAILED: {str(e).splitlines()[0]}")
@@ -461,6 +476,121 @@ union all select 'rls', c.relname, c.relrowsecurity::text from pg_class c join p
 union all select 'grant', table_name || '.' || grantee, string_agg(privilege_type, ',' order by privilege_type) from information_schema.role_table_grants where table_schema = 'field' and grantee in ('anon', 'authenticated', 'PUBLIC') group by table_name, grantee
 order by 1, 2
 """
+
+
+def check_diary(c):
+    """sql/diary.sql の関数を、本人と他人で呼んで確かめる。日記の画面の JS（app/diary.js の renamedHeadings、pickLabels）と
+    同じ決まりを、DB の側（field.diary_save_day、diary.apply_labels）でも守っているか。本物の日記は使わず、ここで作る"""
+    c.execute("insert into auth.users (id) values (%s), (%s) on conflict do nothing", (OWNER, OTHER))
+    c.execute("insert into field.owners (user_id) values (%s) on conflict do nothing", (OWNER,))
+    day = "2026-05-01"
+    ok = True
+
+    def expect(label, passed):
+        nonlocal ok
+        ok = ok and passed
+        print(f"diary: {'ok  ' if passed else 'FAIL'} {label}")
+
+    def as_user(uid, sql, args=()):
+        with c.transaction():
+            c.execute("select set_config('test.uid', %s, true)", (uid,))
+            c.execute("set local role authenticated")
+            return c.execute(sql, args).fetchone()
+
+    def error_code(uid, sql, args=()):
+        try:
+            as_user(uid, sql, args)
+        except psycopg.Error as e:
+            return e.sqlstate
+        return None
+
+    def save(title, body, sections, tags=None, expected=None):
+        # 画面と同じく、節は [{path, body, images}]、手で直したタグは {見出し: {種類: [...]}}
+        sql = "select field.diary_save_day(%s, %s, %s, %s::jsonb, %s::jsonb, %s::timestamptz)"
+        return as_user(OWNER, sql, (day, title, body, json.dumps(tags or {}), json.dumps(sections), expected))[0]
+
+    def section(heading, text="", images=()):
+        return {"path": [heading] if heading else [], "body": text, "images": list(images)}
+
+    def labels():
+        rows = c.execute("select array_to_string(path, ' > '), labels, tag_source, crops, work from diary.sections where entry_date = %s order by id", (day,))
+        return {k: (lab, src, crops, work) for k, lab, src, crops, work in rows.fetchall()}
+
+    # 本人のほかは、読むことも書くこともできない。表にも直接は届かない
+    expect("他人は読めない", error_code(OTHER, "select field.diary_get_days('2026-01-01', '2026-12-31')") == "42501")
+    expect("他人は書けない", error_code(OTHER, "select field.diary_save_day(%s, 't', 'b', '{}', '[]', null)", (day,)) == "42501")
+    expect("本人も、表を直接は読めない", error_code(OWNER, "select count(*) from diary.days") == "42501")
+
+    # 新しい日を保存すると、節ができる
+    body = "## トマト\n収穫した。\n\n## イチゴ\n![](images/2026-05-01_01.jpg)"
+    first = save("題", body, [section("トマト", "収穫した。"), section("イチゴ", "", ["images/2026-05-01_01.jpg"])])
+    ids = [r[0] for r in c.execute("select id from diary.sections where entry_date = %s order by id", (day,)).fetchall()]
+    expect("保存すると、節が見出しの順にできる", ids == ["2026-05-01-01", "2026-05-01-02"])
+    expect("新しい日なのに、前に読んだ日時を付けると止まる", error_code(OWNER, "select field.diary_save_day(%s, 't', 'b', '{}', '[]', now())", (day,)) == "40001")
+    expect("ほかの画面が先に保存していたら止まる", error_code(OWNER, "select field.diary_save_day(%s, 't', 'b', '{}', '[]', null)", (day,)) == "40001")
+
+    # Claude のタグを書いて節に写す（scripts/tags_apply.py と同じ流れ）
+    ai = {"トマト": {"crops": ["トマト"], "work": ["収穫"]}, "イチゴ": {"crops": ["イチゴ"]}}
+    c.execute("update diary.days set ai_tags = %s::jsonb where entry_date = %s", (json.dumps(ai), day))
+    c.execute("select diary.apply_labels(%s)", (day,))
+    got = labels()
+    expect("Claude のタグが節に入り、印は claude", got["トマト"][:2] == (ai["トマト"], "claude"))
+    expect("作物と作業は、diary-mcp が読む列にも写る", got["トマト"][2:] == (["トマト"], ["収穫"]))
+
+    # 手で直した種類だけが Claude のタグに勝つ（app/diary.js の pickLabels と同じ）
+    second = save("題", body, [section("トマト", "収穫した。"), section("イチゴ", "", ["images/2026-05-01_01.jpg"])],
+                  tags={"トマト": {"work": ["除草"]}}, expected=first["updated_at"])
+    got = labels()
+    expect("手で直した種類はそれを、直していない種類は Claude のタグを使う", got["トマト"][:2] == ({"crops": ["トマト"], "work": ["除草"]}, "manual"))
+    expect("手で直していない節は、Claude のタグのまま", got["イチゴ"][1] == "claude")
+    expect("前の版が残る", c.execute("select count(*) from diary.day_history where entry_date = %s", (day,)).fetchone()[0] == 1)
+
+    # 見出しの名前を 1 つ変えたら、手で直したタグも Claude のタグも引き継ぐ（app/diary.js の renamedHeadings と同じ）
+    body = "## トマトの畝\n収穫した。\n\n## イチゴ\n![](images/2026-05-01_01.jpg)"
+    third = save("題", body, [section("トマトの畝", "収穫した。"), section("イチゴ", "", ["images/2026-05-01_01.jpg"])],
+                 tags={"トマト": {"work": ["除草"]}}, expected=second["updated_at"])
+    got = labels()
+    expect("名前を変えた見出しに、タグを引き継ぐ", got.get("トマトの畝", (None,))[:2] == ({"crops": ["トマト"], "work": ["除草"]}, "manual"))
+    tags = c.execute("select tags, ai_tags from diary.days where entry_date = %s", (day,)).fetchone()
+    expect("手で直したタグと Claude のタグの鍵も、新しい見出しに替わる", "トマトの畝" in tags[0] and "トマトの畝" in tags[1] and "トマト" not in tags[0])
+
+    # 消えた見出し（2 つ）と増えた見出し（3 つ）の数が違えば、どれがどれか決められないので、引き継がない
+    body = "## ジャガイモ\n植えた。\n\n## セロリ\n植えた。\n\n## ゴボウ\n植えた。"
+    later = [section("ジャガイモ", "植えた。"), section("セロリ", "植えた。"), section("ゴボウ", "植えた。")]
+    fourth = save("題", body, later,
+                  tags={"トマトの畝": {"work": ["除草"]}}, expected=third["updated_at"])
+    expect("見出しの数が合わないときは、なくなった見出しのタグを捨てる",
+           c.execute("select tags from diary.days where entry_date = %s", (day,)).fetchone()[0] == {})
+    expect("前の版で使っている写真は消さない", fourth["removed"] == [])
+
+    # どこにも出てこない写真は、保存のときに消す
+    as_user(OWNER, "select field.diary_add_photo(%s, %s, null, null, 10, 10)", ("2026-05-01_02.jpg", day))
+    fifth = save("題", body, later, expected=fourth["updated_at"])
+    expect("どこにも出てこない写真の名前を返して、行を消す", fifth["removed"] == ["2026-05-01_02.jpg"]
+           and c.execute("select count(*) from diary.photos where name = '2026-05-01_02.jpg'").fetchone()[0] == 0)
+
+    # 区画で絞ると、区画の中の作付を指す節も出る（区画の詳細と同じ範囲）
+    field = c.execute("insert into field.fields (name) values ('日記の試験') returning id").fetchone()[0]
+    plan = c.execute("insert into field.plans (field_id, name) values (%s, 'p') returning id", (field,)).fetchone()[0]
+    zone = c.execute("insert into field.zones (plan_id, kind, name, shape) values (%s, 'tillable', 'z', %s) returning id", (plan, SHAPE)).fetchone()[0]
+    block = c.execute("insert into field.blocks (plan_id, zone_id, name, shape) values (%s, %s, '区画1', %s) returning id", (plan, zone, SHAPE)).fetchone()[0]
+    bed = c.execute("insert into field.beds (plan_id, block_id, seq, shape) values (%s, %s, 1, %s) returning id", (plan, block, SHAPE)).fetchone()[0]
+    planting = c.execute("insert into field.plantings (plan_id, bed_id, seq, crop_name) values (%s, %s, 1, 'ジャガイモ') returning id", (plan, bed)).fetchone()[0]
+    target = {"ジャガイモ": {"targets": [{"kind": "planting", "id": str(planting), "label": "区画1 畝1 ジャガイモ"}]}}
+    c.execute("update diary.days set ai_tags = %s::jsonb where entry_date = %s", (json.dumps(target), day))
+    c.execute("select diary.apply_labels(%s)", (day,))
+    found = as_user(OWNER, "select field.diary_tag_sections(%s::jsonb, false, 10, 0)",
+                    (json.dumps([{"kind": "targets", "id": str(block), "target_kind": "block"}]),))[0]
+    expect("区画で絞ると、中の作付を指す節が出る", [s["path"] for s in found["sections"]] == [["ジャガイモ"]])
+    none = as_user(OWNER, "select field.diary_tag_sections(%s::jsonb, false, 10, 0)",
+                   (json.dumps([{"kind": "targets", "id": str(block)}]),))[0]
+    expect("区画の印がなければ、作付を指す節は出ない", none["total"] == 0)
+
+    # 題も本文も空なら、その日を消す
+    sixth = save("", "", [], expected=fifth["updated_at"])
+    expect("題も本文も空なら、日と節を消す", sixth["updated_at"] is None
+           and c.execute("select count(*) from diary.sections where entry_date = %s", (day,)).fetchone()[0] == 0)
+    print("diary:", "all ok" if ok else "FAILED")
 
 
 def dump(c, out):

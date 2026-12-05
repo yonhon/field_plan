@@ -1,0 +1,31 @@
+name: Test Python scripts
+
+# Python のスクリプトのテスト（tests/test_*.py）を動かす。今は日記のタグ付けの確かめ（scripts/tags_apply.py）だけ。
+# アプリの公開（deploy_app.yml）は app/ が変わったときにしか動かないので、スクリプトの変更はここで確かめる。
+# 本物の日記も DB も使わない。
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "scripts/**.py"
+      - "tests/test_*.py"
+      - ".github/workflows/test_scripts.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Test
+        run: python -m unittest discover -s tests -p "test_*.py"
