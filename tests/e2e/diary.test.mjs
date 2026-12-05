@@ -272,6 +272,34 @@ test("日記: 写真を入れてから保存せずに閉じると、その写真
   assert.deepEqual(page.errors, []);
 });
 
+test("日記: ほかの端末で保存されたあと、この端末の書きかけを「やめる」で閉じると、読み直さなくても知らせと印が消える", options, async () => {
+  const data = seed();
+  // この端末（pc）で書きかけたあと、ほかの端末で同じ日を保存した
+  data.diary = {
+    days: { [TODAY]: { date: TODAY, title: "", body: "スマホで保存した文", tags: {}, updated_at: AT } },
+    sections: { [TODAY]: [{ id: `${TODAY}-01`, path: [], crops: [], work: [] }] },
+    photos: {},
+    files: {},
+    history: [],
+    drafts: { [`pc|${TODAY}`]: { device: "pc", device_name: "Windows", date: TODAY, title: "", body: "パソコンの書きかけ", expected: null, updated_at: AT } },
+  };
+  await page.loadApp(data, { field_plan_device: JSON.stringify({ id: "pc" }) });
+  await page.click('.tab-btn[data-view="diary"]');
+  await page.waitFor(`document.querySelector("#diaryMain .diary-note")?.textContent.includes("この端末")`, "この端末の書きかけの知らせ");
+  assert.equal(await page.run(`document.querySelector('#diaryCalendar [data-date="${TODAY}"]').classList.contains("has-draft")`), true);
+  await page.click('#diaryMain [data-action="edit"]');
+  await page.waitFor(`document.getElementById("diaryBody")?.value === "パソコンの書きかけ"`, "書きかけを戻す");
+  await page.click('#diaryMain [data-action="cancel"]');
+  await page.click('dialog[open] [data-action="delete"]');
+  await page.waitFor(`!document.getElementById("diaryBody")`, "閉じる");
+  await page.waitFor(`!document.querySelector("#diaryMain .diary-note")`, "知らせが消える");
+  assert.equal(await page.run(`document.querySelector('#diaryCalendar [data-date="${TODAY}"]').classList.contains("has-draft")`), false);
+  // ほかの端末で保存した文は、そのまま残る
+  assert.match(await page.run(`document.getElementById("diaryMain").textContent`), /スマホで保存した文/);
+  assert.equal((await diary()).days[TODAY].body, "スマホで保存した文");
+  assert.deepEqual(page.errors, []);
+});
+
 test("日記: 書きかけを DB にも送り、ほかの端末の書きかけをカレンダーの印と日の表示で知らせる。保存と「やめる」で消す", options, async () => {
   const data = seed();
   data.diary = {

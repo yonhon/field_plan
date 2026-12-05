@@ -214,9 +214,13 @@ async function sendDraft() {
 }
 
 // 書きかけを、端末の中と DB の両方から消す（保存したとき、保存せずに閉じたとき）
+// 画面が覚えている DB の書きかけからも外す（外さないと、読み直すまで「書きかけがあります」が残る）。
+// ここまでは待たずに進むので、呼んだすぐあとに描けば、印と知らせは消えている
 async function forgetDraft(date) {
   cancelDraftSend();
   writeDraft(date, null);
+  const me = thisDevice().id;
+  view.drafts = view.drafts.filter((draft) => !(draft.device === me && draft.date === date));
   try {
     await ctx.state.store.diaryDropDraft(thisDevice().id, date);
   } catch (error) {
@@ -1020,9 +1024,10 @@ async function closeEditor() {
   }
   view.editing = null;
   view.uploading = "";
+  const forgetting = forgetDraft(e.date);
   renderDiary();
   returnToTagView();
-  await forgetDraft(e.date);
+  await forgetting;
   await dropPhotos(e.date, [...new Set([...e.added, ...photoNames(e.body)])]);
 }
 
