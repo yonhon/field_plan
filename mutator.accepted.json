@@ -143,6 +143,10 @@
     "reason": "単位が見出しにないとき、(match || [])[1] も (match || [\"…\"])[1] も undefined になり、どちらも || \"\" で空になる。結果が変わらない",
     "where": "app/logs.js:342:151 [] -> [\"Stryker was here!\"]"
   },
+  "62b9odux11": {
+    "reason": "等価: bedRemoval で対象のない記録の予備の配列は、some で planting_id を読むだけ。文字列を入れても planting_id がないので、どちらも記録を拾わない",
+    "where": "app/logs.js:343:53 [] -> [\"Stryker was here!\"]"
+  },
   "6fbpbsta2c": {
     "reason": "等価: 計算した値が、上限・下限から 1e-9 ずらした値とちょうど同じときだけ違う。浮動小数の計算でその値にはならない。上限・下限そのものはテストしている",
     "where": "app/logs.js:514:45 per10a > row.liquid_max + 1e-9 -> per10a >= row.liquid_max + 1e-9"

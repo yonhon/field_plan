@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   areaStandard,
   bedAreas,
+  bedRemoval,
   compressedAxis,
   dayGap,
   defaultDilution,
@@ -1027,4 +1028,72 @@ test("仕様の文: 空・null・入れていないチェックは出さず、�
   assert.equal(specText("plant", { plant_gap_cm: null, row_gap_cm: "", row_count: 3, staggered: false }), "条数 3");
   assert.equal(specText("plant", { row_count: 2, staggered: true }), "条数 2・千鳥");
   assert.equal(specText("care", { items: ["間引き"], thin_gap_cm: 30 }), "間引きで残した株間 30cm");
+});
+
+// 畝をなくす日 D（新しい区画へ引き継ぐ日）を 12/4 として見る
+test("畝をなくせるか: D までの記録は認め、D より後の記録があればなくせない", () => {
+  const plantings = [{ id: "p1", bed_id: "b1", seq: 1 }];
+  const work = { id: "w1", planting_id: "p1", work_type: "ridge", seq: 1, plan_start: "2026-10-06", plan_end: "2026-10-06" };
+  const log = (date, end_date = null, planting_id = "p1") => ({ id: `l${date}`, date, end_date, targets: [{ planting_id, work_id: null }] });
+  const removal = (logs) => bedRemoval({ plantings, works: [work], logs, date: "2026-12-04" });
+  // 計画に収穫がなく、収穫と残渣処理の記録が D まで（リーフレタスの例）
+  assert.deepEqual(removal([log("2026-11-28", "2026-12-04"), log("2026-12-04")]), { last: null, future: [], cancel: [] });
+  // D より後まで続く記録、D より後の記録は、いちばん遅い終えた日を返す
+  assert.equal(removal([log("2026-12-01", "2026-12-06"), log("2026-12-05")]).last, "2026-12-06");
+  // ほかの作付の記録は見ない
+  assert.equal(removal([log("2026-12-10", null, "p9")]).last, null);
+  // 計画も記録もない作付
+  assert.deepEqual(bedRemoval({ plantings, works: [], logs: [], date: "2026-12-04" }), { last: null, future: [], cancel: [] });
+});
+
+test("畝をなくせるか: D より後に残る作付の計画は取りやめにする。終えた作業、取りやめた作業、区画の作業は取りやめない", () => {
+  const plantings = [{ id: "p1", bed_id: "b1", seq: 1 }];
+  const work = (id, type, start, end, extra = {}) => ({ id, planting_id: "p1", block_id: null, work_type: type, seq: 1, plan_start: start, plan_end: end, cancelled_on: null, ...extra });
+  const works = [
+    work("ridge", "ridge", "2026-10-06", "2026-10-06"),
+    work("today", "care", "2026-12-04", "2026-12-04"), // D の作業は、古い畝の作業として残す
+    work("harvest", "harvest", "2026-12-10", "2026-12-31"), // 収穫しないまま片付けた
+    work("done", "spray", "2026-12-20", "2026-12-20"), // 計画は後だが、実績で D までに終えた
+    work("gone", "spray", "2026-12-20", "2026-12-20", { cancelled_on: "2026-11-01" }),
+    work("shared", "harvest", "2026-12-10", "2026-12-31", { from_block: true }),
+    { id: "other", planting_id: "p9", work_type: "harvest", seq: 1, plan_start: "2026-12-10", plan_end: "2026-12-31" },
+  ];
+  const logs = [{ id: "l1", date: "2026-12-02", end_date: null, finishes: true, targets: [{ planting_id: "p1", work_id: "done" }] }];
+  const result = bedRemoval({ plantings, works, logs, date: "2026-12-04" });
+  assert.deepEqual(result.cancel.map((item) => item.id), ["harvest"]);
+  // 返すのは元の作業（実績の日に置き換えた写しではない）
+  assert.equal(result.cancel[0], works[2]);
+  // 始めたが終えていない作業は、実績の日で見て、D より後まで続くなら取りやめにする
+  const going = [work("harvest", "harvest", "2026-11-20", "2026-11-30")];
+  const started = [{ id: "l2", date: "2026-11-20", end_date: "2026-12-06", finishes: false, targets: [{ planting_id: "p1", work_id: "harvest" }] }];
+  assert.deepEqual(bedRemoval({ plantings, works: going, logs: [], date: "2026-12-04" }).cancel, []);
+  assert.equal(bedRemoval({ plantings, works: going, logs: started, date: "2026-12-04" }).last, "2026-12-06");
+});
+
+test("畝をなくせるか: D より後に始まる作付（記録がなく、作業がすべて D より後）があればなくせない", () => {
+  const plantings = [{ id: "p1", bed_id: "b1", seq: 1, crop_name: "大根" }, { id: "p2", bed_id: "b1", seq: 2, crop_name: "ニンジン" }];
+  const work = (id, planting_id, start) => ({ id, planting_id, work_type: "ridge", seq: 1, plan_start: start, plan_end: start, cancelled_on: null });
+  const run = (works, logs = []) => bedRemoval({ plantings, works, logs, date: "2026-12-04" }).future.map((item) => item.id);
+  assert.deepEqual(run([work("a", "p1", "2026-10-01"), work("b", "p2", "2026-12-20")]), ["p2"]);
+  // D に始まる作付は、もう始まっている
+  assert.deepEqual(run([work("a", "p1", "2026-10-01"), work("b", "p2", "2026-12-04")]), []);
+  // 計画は後でも、D までに記録があれば始まっている
+  assert.deepEqual(run([work("b", "p2", "2026-12-20")], [{ id: "l", date: "2026-12-01", end_date: null, targets: [{ planting_id: "p2" }] }]), []);
+  // D に記録があれば始まっている。D より後の記録だけなら、まだ始まっていない
+  const at = (date) => [{ id: "l", date, end_date: null, targets: [{ planting_id: "p2" }] }];
+  assert.deepEqual(run([work("b", "p2", "2026-12-20")], at("2026-12-04")), []);
+  assert.deepEqual(run([work("b", "p2", "2026-12-20")], at("2026-12-20")), ["p2"]);
+  // 作業が D の前と後にまたがる作付は、もう始まっている
+  assert.deepEqual(run([work("a", "p2", "2026-12-01"), work("b", "p2", "2026-12-20")]), []);
+  // 日付のある作業がない作付は、始まる日が分からないので止めない
+  assert.deepEqual(run([]), []);
+});
+
+test("畝をなくせるか: 記録の対象のどれかがこの畝の作付なら見る。対象のない記録は見ない", () => {
+  const plantings = [{ id: "p1", bed_id: "b1", seq: 1 }];
+  const logs = [
+    { id: "l1", date: "2026-12-10", end_date: null, targets: [{ planting_id: "p9" }, { planting_id: "p1" }] },
+    { id: "l2", date: "2026-12-20", end_date: null },
+  ];
+  assert.equal(bedRemoval({ plantings, works: [], logs, date: "2026-12-04" }).last, "2026-12-10");
 });

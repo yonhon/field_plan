@@ -139,6 +139,42 @@ test("選んだ畝を表示日でなくす: 図からすぐ消える", options, 
   assert.deepEqual(page.errors, []);
 });
 
+test("記録と計画のある畝を表示日でなくす: その日の記録は認め、残る計画は取りやめにする。後の記録があればなくせない", options, async () => {
+  const DAY = "2026-03-10";
+  const data = seed(2);
+  data.fields[0].active_plan_id = "p1";
+  data.plantings = ["bed1", "bed2"].map((bedId, i) => ({ id: `pl${i + 1}`, plan_id: "p1", bed_id: bedId, seq: 1, crop_id: "c1", crop_name: "試験菜", note: "" }));
+  // 畝 1 は収穫の計画が月末まで残ったまま、DAY に片付けた。畝 2 は DAY より後にも記録がある
+  data.works = [{ id: "w1", plan_id: "p1", block_id: null, planting_id: "pl1", work_type: "harvest", seq: 1, plan_start: "2026-03-20", plan_end: "2026-03-31", note: "", cancelled_on: null, detail: {} }];
+  const log = (id, n, date) => ({
+    id, field_id: "f1", date, end_date: null, work_type: "spray", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+    targets: [{ id: `${id}-t`, log_id: id, planting_id: `pl${n}`, bed_id: `bed${n}`, block_id: "b1", work_id: null, label: `A 畝${n} 試験菜`, crop_name: "試験菜", area_m2: 10, spray_l: null }],
+  });
+  data.workLogs = [log("l1", 1, DAY), log("l2", 2, "2026-03-12")];
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="schedule"]');
+  await page.waitFor(`document.querySelectorAll("#strip .strip-bed").length === 2`, "図に畝が 2 本出る");
+  await page.setValue("#stripDate", DAY);
+
+  await chooseBed("bed2");
+  await page.click("#stripRemoveBtn");
+  // お知らせの窓は閉じても残るので、開いている窓で見る
+  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("3/12 までの記録があります")`, "後の記録があるので、なくせない");
+  await page.click('dialog.notice[open] [data-action="close"]');
+  await page.waitFor(`!document.querySelector("dialog.notice[open]")`, "窓が閉じる");
+
+  await chooseBed("bed1");
+  await page.click("#stripRemoveBtn");
+  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("計画の作業 1 件（収穫）は、取りやめにします")`, "取りやめる計画を知らせる");
+  await page.click(CONFIRM);
+  await waitBeds("bed2");
+  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).works[0].cancelled_on === ${JSON.stringify(DAY)}`, "収穫の計画を取りやめにする");
+  const saved = await page.saved();
+  assert.equal(saved.beds.find((item) => item.id === "bed1").removed_on, DAY);
+  assert.equal(saved.beds.find((item) => item.id === "bed2").removed_on, null);
+  assert.deepEqual(page.errors, []);
+});
+
 test("区画の畝をすべて表示日でなくす: 図からすぐ消える", options, async () => {
   await openStrip(2);
   await page.click("#stripRemoveAllBtn");

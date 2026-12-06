@@ -331,6 +331,30 @@ export function shiftAfterActual(works, actuals) {
   };
 }
 
+// 畝を date でなくせるか。plantings はその畝の作付、logs は区画の記録を作付に付けた写し（withBlockShares の logs）。
+// date は畝がなくなる最初の日で、新しい区画へ引き継ぐ日。その日の作業（残渣処理など）は、古い畝の作業として認める。
+// 返り値は { last, future, cancel }。
+// last: date より後まで続く記録の、いちばん遅い終えた日（なければ null）。あればなくせない（行った作業とぶつかる）。
+// future: date より後に始まる作付（記録がなく、日付のある作業がすべて date より後）。あればなくせない（その作付ごとなくなる）。
+// cancel: なくすときに取りやめにする、作付自身の計画の作業。終えておらず、date より後まで続くもの（実績のある作業は実績の日で見る）。
+// 区画の作業はほかの畝にも掛かるので、取りやめにしない
+export function bedRemoval({ plantings, works, logs, date }) {
+  const ids = new Set(plantings.map((planting) => planting.id));
+  const mine = logs.filter((log) => (log.targets || []).some((target) => ids.has(target.planting_id)));
+  const last = mine.map(logEnd).filter((end) => end > date).sort().at(-1) || null;
+  const recorded = new Set(mine.filter((log) => log.date <= date).flatMap((log) => log.targets.map((target) => target.planting_id)));
+  const own = works.filter((work) => ids.has(work.planting_id) && !work.from_block && !work.cancelled_on);
+  const future = plantings.filter((planting) => {
+    const dated = own.filter((work) => work.planting_id === planting.id && work.plan_start);
+    return !recorded.has(planting.id) && dated.length > 0 && dated.every((work) => work.plan_start > date);
+  });
+  const actuals = workActuals(logs);
+  const cancel = withActualDates(own, actuals)
+    .filter((work) => work.plan_end && work.plan_end > date && !actuals.get(work.id)?.end)
+    .map((work) => own.find((item) => item.id === work.id));
+  return { last, future, cancel };
+}
+
 // 定植・播種の仕様のうち、計画と実績で違うもの。planned は作付の値（なければ品目の値）
 const SPEC_KEYS = [
   ["plant_gap_cm", "株間", "cm"],

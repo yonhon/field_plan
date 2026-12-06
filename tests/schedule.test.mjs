@@ -271,7 +271,7 @@ test("畝をなくす日より後の作業", () => {
   const found = planProblems(plan({ removed_on: "2027-08-01" }));
   assert.equal(found.length, 1);
   assert.equal(found[0].work_id, null);
-  assert.match(found[0].message, /畝をなくす日（8\/1）以降に作業があります/);
+  assert.match(found[0].message, /畝をなくす日（8\/1）より後に作業があります/);
 });
 
 test("今週の作業。なければ次の作業", () => {
@@ -393,7 +393,7 @@ test("プランの指摘は、区画ごと、畝ごと、作付ごとに、並�
   assert.equal(planProblems(twoBlocks("2027-05-02")).length, 1);
 });
 
-test("プランの指摘: 畝ができる日より前、畝をなくす日以降の作業", () => {
+test("プランの指摘: 畝ができる日より前、畝をなくす日より後の作業", () => {
   const withBed = (bed) => {
     const data = twoBlocks();
     data.beds[0] = { ...data.beds[0], ...bed };
@@ -402,7 +402,9 @@ test("プランの指摘: 畝ができる日より前、畝をなくす日以降
   // 作付 p1 は 5/3 から 5/6 まで
   assert.deepEqual(withBed({ start_date: "2027-05-03", removed_on: "2027-05-07" }), []);
   assert.deepEqual(withBed({ start_date: "2027-05-04" }), ["畝ができる日（5/4）より前に作業があります。"]);
-  assert.deepEqual(withBed({ removed_on: "2027-05-06" }), ["畝をなくす日（5/6）以降に作業があります。"]);
+  // なくす日は新しい区画へ引き継ぐ日なので、その日の作業までは古い畝の作業として認める
+  assert.deepEqual(withBed({ removed_on: "2027-05-06" }), []);
+  assert.deepEqual(withBed({ removed_on: "2027-05-05" }), ["畝をなくす日（5/5）より後に作業があります。"]);
 });
 
 test("プランの指摘: 畝幅が品目の設定と 1 cm 以上違う", () => {

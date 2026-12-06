@@ -357,8 +357,9 @@ export function planProblems({ blocks, beds, plantings, works: allWorks, workTyp
           if (bed.start_date && span.start < bed.start_date) {
             add(mine, null, `畝ができる日（${monthDay(bed.start_date)}）より前に作業があります。`);
           }
-          if (bed.removed_on && span.end >= bed.removed_on) {
-            add(mine, null, `畝をなくす日（${monthDay(bed.removed_on)}）以降に作業があります。`);
+          // なくす日は、新しい区画へ引き継ぐ日。その日の作業（残渣処理など）は、古い畝の作業として認める
+          if (bed.removed_on && span.end > bed.removed_on) {
+            add(mine, null, `畝をなくす日（${monthDay(bed.removed_on)}）より後に作業があります。`);
           }
         }
         const dated = [...own, ...shared].filter((work) => work.plan_start && work.plan_end);

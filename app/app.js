@@ -52,7 +52,7 @@ import { showUndoPad } from "./undo-pad.js";
 import { decorateIcons } from "./icons.js";
 import { holdRecords, initJournal, record, releaseRecords, renderJournal, saveJournalNow } from "./journal.js";
 import { handleLogDialogPop, initLogs, renderLogs } from "./log-view.js";
-import { areaChanges, plantingOnDate, reareaTargets, withBlockShares } from "./logs.js";
+import { areaChanges, bedRemoval, plantingOnDate, reareaTargets, withBlockShares } from "./logs.js";
 import { initProcessEditor } from "./process-editor.js";
 import { initForecastEditor } from "./forecast-editor.js";
 import { initPlantingView, openPlantingDetail, plantingTarget, renderBlockRecord, renderPlantingDetail, renderWholeHead } from "./planting-view.js";
@@ -2680,46 +2680,68 @@ function appendBeds(blockId, widthCm, aisleCm, count, side = "long") {
   });
 }
 
-// 表示日に畝をなくせない理由。なくせるなら null
-function removalProblem(bed) {
-  let last = null;
-  for (const planting of bedPlantings(bed)) {
-    const end = plantingHarvestEnd(planting);
-    if (!end) {
-      return "収穫完了予定日が決まっていない作付があります。日程で「収穫」の終了日を入れてください。";
-    }
-    last = !last || end > last ? end : last;
+// 表示日に畝をなくせるか。problem はなくせない理由（なくせるなら null）、cancel はなくすときに取りやめにする計画の作業。
+// 表示日は、新しい区画へ引き継ぐ日。その日までの記録は古い畝のものとして認め、それより後の記録があればなくせない。
+// 残っている計画（収穫しないまま片付けた、早く終えたなど）は、取りやめにしてなくす
+function bedRemovalOf(bed) {
+  const { last, future, cancel } = bedRemoval({
+    plantings: bedPlantings(bed),
+    works: state.works,
+    logs: withBlockShares({ ...state, logs: state.logs || [] }).logs,
+    date: state.viewDate,
+  });
+  if (last) {
+    return { problem: `この畝の作付に、${formatDate(last)} までの記録があります。表示日を ${formatDate(last)} 以降にしてください。`, cancel };
   }
-  return last && state.viewDate <= last
-    ? `収穫完了予定日（${formatDate(last)}）より後の日を、表示日に選んでください。`
-    : null;
+  if (future.length) {
+    const crops = future.map((planting) => planting.crop_name || "品目なし").join("、");
+    return { problem: `表示日より後に始まる作付（${crops}）があります。先にその作付を削除してください。`, cancel };
+  }
+  return { problem: null, cancel };
+}
+
+// 取りやめにする計画の作業の説明。なければ空
+function cancelText(works) {
+  if (!works.length) {
+    return "";
+  }
+  const labels = [...new Set(works.map((work) => anyTypeLabel(work.work_type)))].join("、");
+  return `表示日より後の計画の作業 ${works.length} 件（${labels}）は、取りやめにします。`;
 }
 
 function removeBeds(beds) {
-  const removable = beds.filter((bed) => !removalProblem(bed));
-  removable.forEach((bed) => {
-    bed.removed_on = state.viewDate;
+  const removable = beds.map((bed) => ({ bed, ...bedRemovalOf(bed) })).filter((item) => !item.problem);
+  const date = state.viewDate;
+  const cancelled = removable.flatMap((item) => item.cancel).map((work) => ({ ...work, cancelled_on: date, cancel_note: "畝をなくした" }));
+  removable.forEach(({ bed }) => {
+    bed.removed_on = date;
   });
+  for (const row of cancelled) {
+    Object.assign(state.works.find((work) => work.id === row.id), { cancelled_on: row.cancelled_on, cancel_note: row.cancel_note });
+  }
   if (removable.length) {
     record({
       kind: "bed.remove",
-      target: ["block", removable[0].block_id],
-      text: `${blockOf(removable[0]).name}の畝 ${removable.map((bed) => bed.seq).join("、")} を、${formatDate(state.viewDate)} でなくす設定にした`,
+      target: ["block", removable[0].bed.block_id],
+      text: `${blockOf(removable[0].bed).name}の畝 ${removable.map((item) => item.bed.seq).join("、")} を、${formatDate(date)} でなくす設定にした${cancelled.length ? `（計画の作業 ${cancelled.length} 件を取りやめ）` : ""}`,
     });
   }
-  persist(() => state.store.upsert("beds", removable));
+  // 畝と作業の書き込みを、どちらもこの操作の中で送る（await のあとに回すと、次の操作の ID で記録されることがある）
+  persist(() =>
+    Promise.all([state.store.upsert("beds", removable.map((item) => item.bed)), ...(cancelled.length ? [state.store.upsert("works", cancelled)] : [])])
+  );
   return removable.length;
 }
 
 async function removeBed(id) {
   const bed = state.beds.find((item) => item.id === id);
-  const problem = removalProblem(bed);
+  const { problem, cancel } = bedRemovalOf(bed);
   if (problem) {
     notify(problem);
     return;
   }
   const ok = await confirmAction({
-    message: `${formatDate(state.viewDate)} に、この畝をなくします。それより前の日を表示すると、畝は残っています。`,
+    message: `${formatDate(state.viewDate)} に、この畝をなくします。それより前の日を表示すると、畝は残っています。${cancelText(cancel)}`,
     name: shapeName(id),
     action: "畝をなくす",
   });
@@ -2731,10 +2753,11 @@ async function removeBed(id) {
 
 async function removeBlockBeds(blockId) {
   const beds = visibleBeds().filter((bed) => bed.block_id === blockId);
+  const cancel = beds.map(bedRemovalOf).filter((item) => !item.problem).flatMap((item) => item.cancel);
   if (
     !beds.length ||
     !(await confirmAction({
-      message: `${formatDate(state.viewDate)} に、この区画の畝をなくします。収穫が終わっていない畝は残します。`,
+      message: `${formatDate(state.viewDate)} に、この区画の畝をなくします。表示日より後に記録や作付がある畝は残します。${cancelText(cancel)}`,
       name: `${state.blocks.find((block) => block.id === blockId)?.name || "区画"}の畝 ${beds.length} 本`,
       action: "畝をなくす",
     }))
@@ -2744,7 +2767,7 @@ async function removeBlockBeds(blockId) {
   const removed = removeBeds(beds);
   render();
   if (removed < beds.length) {
-    notify(`${beds.length - removed} 本は、収穫完了予定日が未定か、表示日より後なので残しました。`);
+    notify(`${beds.length - removed} 本は、表示日より後に記録か作付があるので残しました。`);
   }
 }
 
