@@ -229,6 +229,8 @@ export function typesForCrop(workTypes, crop, works = []) {
 }
 
 const monthDay = (iso) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
+// 作業の期間の文字。1 日なら、その日だけ
+export const dayRange = (work) => (work.plan_start === work.plan_end ? monthDay(work.plan_start) : `${monthDay(work.plan_start)}〜${monthDay(work.plan_end)}`);
 
 // 1 つの区画、または 1 つの作付の作業の並びから、無理を探す。index は works の中の位置
 // かかる日数が 1 日の作業は「0〜1 日」とみなし、前後の作業と同じ日に重ねてよい（畝立てとマルチ張りを同じ日に行うなど）。
@@ -236,6 +238,59 @@ const monthDay = (iso) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))
 export function sharesDay(before, after, gap, needed = 0) {
   return gap === -1 && needed === 0 && (workDays(before) === 1 || workDays(after) === 1);
 }
+
+// 区画の準備の作業。区画に入れた作業のうち、畝立ての前の作業（scope が bed でない種類）で、日付のあるもの。
+// 区画に入れた収穫などの畝の作業と、管理作業は入れない。
+// 準備は区画で 1 回とは限らず、作付と作付の合間に入れてよい（太陽熱消毒の前に、もう一作入れるなど）。
+// 記録を作付に割り当てるときも、準備は次に入る作付のものとして扱う（logs.js の blockPlantings）
+export function prepWorks(works, blockId, workTypes) {
+  const types = typeMap(workTypes);
+  return works.filter(
+    (work) =>
+      work.block_id === blockId &&
+      !work.planting_id &&
+      !isManagement(work.work_type) &&
+      types.get(work.work_type)?.scope !== "bed" &&
+      work.plan_start &&
+      work.plan_end
+  );
+}
+
+// 作付の作業 own と重なる、準備の作業。1 日の作業が同じ日に接するのは、重ならないとみなす（sharesDay と同じ）
+export function prepOverlaps(preps, own, workTypes) {
+  const types = typeMap(workTypes);
+  // worksRange は日付のある作業だけで見るので、いちばん早い・遅い作業は、日付のある作業から見つかる
+  const span = worksRange(own);
+  if (!span) {
+    return [];
+  }
+  const first = own.find((work) => work.plan_start === span.start);
+  const last = own.find((work) => work.plan_end === span.end);
+  return preps.filter((prep) => {
+    if (prep.plan_end < span.start || prep.plan_start > span.end) {
+      return false;
+    }
+    if (prep.plan_end === span.start && sharesDay(prep, first, -1, gapAfter(prep, types))) {
+      return false;
+    }
+    return !(prep.plan_start === span.end && sharesDay(last, prep, -1, gapAfter(last, types)));
+  });
+}
+
+// 準備の作業と重ならないように、作付の作業を並べる。arrange(start) は、start から並べた作付の作業を返す。
+// 重なる準備があれば、その次の日（あける日数も足す）から並べ直し、重ならなくなるまで繰り返す。
+// 並べ直すたびに、重なった準備より後へ進むので、終わる
+export function arrangeAfterPreps(preps, workTypes, arrange, start) {
+  const types = typeMap(workTypes);
+  let works = arrange(start);
+  for (let hit = prepOverlaps(preps, works, workTypes); hit.length; hit = prepOverlaps(preps, works, workTypes)) {
+    works = arrange(addDays(hit[0].plan_end, 1 + gapAfter(hit[0], types)));
+  }
+  return works;
+}
+
+// 新しい作付の作業を並べ始める日の初期値。表示日と、畝ができる日の遅いほう
+export const plantingStartDefault = (viewDate, bed) => (bed?.start_date && bed.start_date > viewDate ? bed.start_date : viewDate);
 
 export function sequenceProblems(works, workTypes) {
   const types = typeMap(workTypes);
@@ -302,10 +357,9 @@ export function planProblems({ blocks, beds, plantings, works: allWorks, workTyp
     if (range && block.end_date && range.end >= block.end_date) {
       add(owner, null, `区画がなくなる日（${monthDay(block.end_date)}）以降に作業があります。`);
     }
-    // 区画でいちばん最後に終わる、畝立ての前の作業。畝の最初の作業は、このあとに始める。
-    // 区画に入れた畝の作業（収穫など。区画にある作付の作業として扱う）は、畝立ての前の作業ではないので入れない
-    const prep = blockWorks.filter((work) => types.get(work.work_type)?.scope !== "bed");
-    const last = prep.filter((work) => work.plan_start && work.plan_end).sort((a, b) => a.plan_end.localeCompare(b.plan_end)).at(-1);
+    // 区画の準備の作業（畝立ての前の作業）。作付は、これと重ならないように、作付と作付の合間に入れる。
+    // 区画に入れた畝の作業（収穫など。区画にある作付の作業として扱う）は、準備ではないので入れない
+    const preps = prepWorks(blockWorks, block.id, workTypes);
     // 区画に入れた収穫の作業。その日に畝にある作付（その日より前に始まった、いちばんあとの作付）の収穫として見る
     const blockHarvests = blockWorks.filter((work) => work.work_type === HARVEST && work.plan_start && work.plan_end);
 
@@ -333,15 +387,21 @@ export function planProblems({ blocks, beds, plantings, works: allWorks, workTyp
         const span = worksRange(own);
         if (span) {
           const first = own.find((work) => work.plan_start === span.start);
-          if (!previous && last) {
-            const gap = diffDays(last.plan_end, span.start) - 1;
-            const needed = gapAfter(last, types);
-            if (sharesDay(last, first, gap, needed)) {
-              // 区画の最後の作業と、畝の最初の作業を同じ日に行う
-            } else if (gap < 0) {
-              add(mine, first, `区画の作業（${label(last)}、${monthDay(last.plan_end)} まで）が終わる前に始まっています。`);
-            } else if (gap < needed) {
-              add(mine, first, `区画の${label(last)}のあとは ${needed} 日あけるのが目安です（いま ${gap} 日）。`);
+          const overlaps = prepOverlaps(preps, own, workTypes);
+          if (overlaps.length) {
+            add(mine, first, `区画の作業（${overlaps.map((prep) => `${label(prep)} ${dayRange(prep)}`).join("、")}）と重なっています。`);
+          }
+          // この作付のための準備（前の作付の最後の日から後に始めた準備）のうち、いちばん遅く終わるもの。そのあとにあける日数を見る。
+          // 重なっているときは、重なりの指摘だけにする
+          const prior = preps
+            .filter((prep) => prep.plan_end <= span.start && (!previous?.last || prep.plan_start >= previous.last))
+            .sort((a, b) => a.plan_end.localeCompare(b.plan_end))
+            .at(-1);
+          if (prior && !overlaps.length) {
+            const gap = diffDays(prior.plan_end, span.start) - 1;
+            const needed = gapAfter(prior, types);
+            if (gap >= 0 && gap < needed) {
+              add(mine, first, `区画の${label(prior)}のあとは ${needed} 日あけるのが目安です（いま ${gap} 日）。`);
             }
           }
           // 前の作付の最後の日と同じ日に始めてよいのは、どちらかが 1 日の作業のとき

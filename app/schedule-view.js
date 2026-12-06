@@ -10,8 +10,11 @@ import {
   ganttWindow,
   isManagement,
   localToday,
+  arrangeAfterPreps,
+  dayRange,
   planProblems,
-  scheduleAnchored,
+  prepOverlaps,
+  prepWorks,
   scheduleForward,
   typesForCrop,
   workDays,
@@ -20,7 +23,7 @@ import {
 } from "./schedule.js";
 import { summarize } from "./crops.js";
 import { formatKg, formatYen, revenueByCrop } from "./revenue-view.js";
-import { confirmDelete, notify } from "./dialog.js";
+import { chooseAction, confirmDelete, notify } from "./dialog.js";
 import { record } from "./journal.js";
 import { completeWorks, copyPlanWorks, logForWork, moveLogs, openLogEditor, openPlanEditor, revertWorks } from "./log-view.js";
 import { isBlockTarget, lateWorks, layoutBars, logEnd, plantingOnDate, withActualDates, workActuals, workStatus } from "./logs.js";
@@ -69,12 +72,6 @@ const state = () => ctx.state;
 const store = () => ctx.state.store;
 const typeOf = (code) => state().workTypes.find((type) => type.code === code);
 const cropOf = (planting) => state().crops.find((crop) => crop.id === planting?.crop_id) || null;
-// 区画や作付に合わせた、作業の種類の目安。品目を登録した作付なら、その品目の日数を使う
-function typesFor(owner) {
-  const planting = state().plantings.find((item) => item.id === owner.planting_id);
-  return typesForCrop(state().workTypes, cropOf(planting), planting ? plantingWorks(planting.id) : []);
-}
-const typeFor = (owner, code) => typesFor(owner).find((type) => type.code === code);
 // 工程の作業の種類になければ（管理作業）、すべての種類から探す
 const typeLabel = (code) => typeOf(code)?.label || anyTypeLabel(code);
 const bySeq = (a, b) => a.seq - b.seq;
@@ -88,9 +85,6 @@ const plantingWorks = (plantingId) => state().works.filter((work) => work.planti
 export const isActivePlan = () => state().field.active_plan_id === state().plan.id;
 // 計画の作業の実績（作業の ID → { start, end }）。実際に使うプランでなければ空
 export const currentActuals = () => (isActivePlan() ? workActuals(state().logs || []) : new Map());
-
-// 工程の作業だけ。管理作業（防除など）は、工程の計画と並べ直しの対象にしない（入力の窓の「管理作業の計画」で入れる）
-const processOnly = (works) => works.filter((work) => !isManagement(work.work_type));
 
 function formatDay(iso) {
   const [year, month, day] = iso.split("-").map(Number);
@@ -893,11 +887,30 @@ export function renderSummary() {
       : "";
 }
 
-// 並んだ作業がすべて終わり、最後の作業のあとにあける日数（すき込みのあとの 21 日など）も過ぎた、最初の日。
-// 日付の入った作業がなければ空
-function startAfter(works) {
-  const last = works.filter((work) => work.plan_start && work.plan_end).sort((a, b) => a.plan_end.localeCompare(b.plan_end)).at(-1);
-  return last ? addDays(last.plan_end, 1 + (typeFor(ownerOf(last), last.work_type)?.min_gap_days || 0)) : "";
+// 作付を start から並べた作業 arrange(start) が、区画の準備の作業（太陽熱消毒など）と重なるなら、どうするかを尋ねる。
+// 「準備が終わってから入れる」なら、重ならないところまで後ろへずらす。返り値は並べた作業。やめたら null。
+// 準備は作付と作付の合間に入れてよいので、重ならなければ尋ねない（作付の詳細の「作付を追加」でも使う）
+export async function placeAroundPreps(blockId, arrange, start) {
+  const types = state().workTypes;
+  const preps = prepWorks(state().works.filter((work) => !work.cancelled_on), blockId, types);
+  const works = arrange(start);
+  const hit = prepOverlaps(preps, works, types);
+  if (!hit.length) {
+    return works;
+  }
+  const names = hit.map((prep) => `${anyTypeLabel(prep.work_type)}（${dayRange(prep)}）`).join("、");
+  const answer = await chooseAction({
+    message: `${formatDay(worksRange(works).start)} から並べると、区画の作業 ${names} と重なります。`,
+    choices: [
+      { action: "after", label: "準備が終わってから入れる" },
+      { action: "keep", label: "このまま入れる" },
+      { action: "cancel", label: "やめる" },
+    ],
+  });
+  if (answer === "after") {
+    return arrangeAfterPreps(preps, types, arrange, start);
+  }
+  return answer === "keep" ? works : null;
 }
 
 // 作業の種類と目安の日数の表（台帳の「工程作業日数」）
@@ -956,30 +969,15 @@ function draftWorks(crop, owner = {}) {
   return { key, works: TEMPLATES.bed[key].codes.map((code, index) => newWork(owner, code, index + 1)) };
 }
 
-// その畝の seq 番目の作付を、いちばん早く始められる日。
-// 前の作付（なければ区画）の作業が終わり、あける日数も過ぎた最初の日。どちらにも日付がなければ空
-function earliestStart(bed, seq) {
-  const earlier = bedPlantings(bed.id).filter((item) => item.seq < seq).at(-1);
-  return startAfter(processOnly(earlier ? plantingWorks(earlier.id) : blockWorks(bed.block_id)));
+// 品目のひな形の作業を、start から並べる。日付は品目の日数（収穫開始まで、収穫の日数）で決める
+function templateFrom(crop, owner, start) {
+  return scheduleForward(draftWorks(crop, owner).works, typesForCrop(state().workTypes, crop, []), start);
 }
 
-// 作付に、ひな形の作業を入れる。日付は品目の日数（収穫開始まで、収穫の日数）で決める。
-// timing = { mode: "plant"（定植・播種をその日に始め、前は逆算）か "forward"（最初の作業をその日に始める）, date }
-// date が空なら、いちばん早く始められる日から順に並べる。それも分からなければ、日付は空のまま
-async function fillPlanting(planting, timing = {}) {
-  const crop = cropOf(planting);
+// 作付に、ひな形の作業を start から並べて入れる
+async function fillPlanting(planting, start) {
   const owner = { planting_id: planting.id };
-  const draft = draftWorks(crop, owner);
-  const types = typesForCrop(state().workTypes, crop, []);
-  const anchor = draft.works.findIndex((work) => work.work_type === "plant");
-  const earliest = earliestStart(state().beds.find((item) => item.id === planting.bed_id), planting.seq);
-  let works = draft.works;
-  if (timing.date && timing.mode === "plant" && anchor >= 0) {
-    works = scheduleAnchored(works, types, anchor, timing.date);
-  } else if (timing.date || earliest) {
-    works = scheduleForward(works, types, timing.date || earliest);
-  }
-  await replaceWorks(owner, works);
+  await replaceWorks(owner, templateFrom(cropOf(planting), owner, start));
 }
 
 // ---- 工程表の上での操作 ----
@@ -1444,14 +1442,26 @@ export function initSchedule(context) {
     selection: () => sel,
     refresh: renderSchedule,
     // 足した畝に、品目を決めた作付を 1 つずつ作り、ひな形の作業を入れる
-    assignCrop: (beds, cropId) => {
+    // 新しい畝に品目を置くときの、作業を並べ始める日。表示日から並べ、区画の準備の作業と重なるなら尋ねる。
+    // 畝を作る前に呼ぶ（やめたら null を返すので、畝も作らない）。品目を選んでいなければ、尋ねずに表示日
+    plantingStart: async (blockId, cropId) => {
+      const crop = state().crops.find((item) => item.id === cropId);
+      const start = state().viewDate;
+      if (!crop) {
+        return start;
+      }
+      const works = await placeAroundPreps(blockId, (date) => templateFrom(crop, {}, date), start);
+      return works ? worksRange(works).start : null;
+    },
+    // 新しい畝に作付を入れる。start は plantingStart で決めた、作業を並べ始める日
+    assignCrop: (beds, cropId, start) => {
       const crop = state().crops.find((item) => item.id === cropId);
       if (crop && beds.length) {
         run(async () => {
           // すべての畝の作付と作業を先に作り、保存はまとめて待つ（書き込みは呼んだ順に 1 つずつ届くので、作付が作業より先に入る）
           const saves = beds.flatMap((bed) => {
             const { planting, saved } = newPlanting(bed.id, crop.name, crop.id);
-            return [saved, fillPlanting(planting)];
+            return [saved, fillPlanting(planting, start)];
           });
           await Promise.all(saves);
           const block = state().blocks.find((item) => item.id === beds[0].block_id);

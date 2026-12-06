@@ -7,9 +7,9 @@ import {
   WORK_COLORS,
   addDays,
   diffDays,
-  harvestEnd,
   isManagement,
   planProblems,
+  plantingStartDefault,
   scheduleAnchored,
   scheduleBefore,
   scheduleForward,
@@ -20,7 +20,8 @@ import {
 import { cropLabel } from "./crops.js";
 import { confirmAction, notify } from "./dialog.js";
 import { record } from "./journal.js";
-import { ARRANGE_MODES, SCOPE_LABELS, currentActuals, isActivePlan } from "./schedule-view.js";
+import { ARRANGE_MODES, SCOPE_LABELS, currentActuals, isActivePlan, placeAroundPreps } from "./schedule-view.js";
+import { bedRemoval, withBlockShares } from "./logs.js";
 import { escapeHtml } from "./html.js";
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -338,55 +339,37 @@ function templateWorks(crop, owner) {
   return TEMPLATES.bed[key].codes.map((code) => newWork(owner, code));
 }
 
-// 並んだ作業がすべて終わり、最後の作業のあとにあける日数も過ぎた、最初の日
-function startAfter(works, owner) {
-  const last = works.filter((work) => work.plan_start && work.plan_end).sort((a, b) => a.plan_end.localeCompare(b.plan_end)).at(-1);
-  return last ? addDays(last.plan_end, 1 + (typeFor(owner, last.work_type)?.min_gap_days || 0)) : "";
+// 新しい作付を並べ始める日の初期値。表示日と、畝ができる日の遅いほう
+function startDefault() {
+  return plantingStartDefault(state().viewDate, state().beds.find((bed) => bed.id === pd.target.id));
 }
 
-// その畝の seq 番目の作付を、いちばん早く始められる日。前の作付（なければ区画）の作業が終わった日のあと
-function earliestStart(seq) {
-  const earlier = pd.plantings.filter((item) => item.seq < seq).at(-1);
-  if (earlier) {
-    const owner = { planting_id: earlier.id };
-    return startAfter(worksOf(owner), owner);
-  }
-  // 前の作付がなければ、区画の作業（この窓では直していない、保存済みのもの）が終わったあと
-  const blockWorks = processOnly(state().works.filter((work) => work.block_id === pd.blockId));
-  const last = blockWorks.filter((work) => work.plan_start && work.plan_end).sort((a, b) => a.plan_end.localeCompare(b.plan_end)).at(-1);
-  if (!last) {
-    return "";
-  }
-  return addDays(last.plan_end, 1 + (state().workTypes.find((type) => type.code === last.work_type)?.min_gap_days || 0));
-}
-
-// 作付に、ひな形の作業を入れる。timing = { mode: "plant" | "forward", date }。date が空なら、いちばん早く始められる日から
-function fillPlanting(planting, timing = {}) {
+// 作付のひな形の作業を、timing = { mode: "plant"（定植・播種をその日に始め、前は逆算）か "forward"（最初の作業をその日に始める）, date } で並べる
+function datedTemplate(planting, { mode, date }) {
   const crop = cropOf(planting);
-  const owner = { planting_id: planting.id };
-  let works = templateWorks(crop, owner);
+  const works = templateWorks(crop, { planting_id: planting.id });
   const types = typesForCrop(state().workTypes, crop, []);
   const anchor = works.findIndex((work) => work.work_type === "plant");
-  const earliest = earliestStart(planting.seq);
-  if (timing.date && timing.mode === "plant" && anchor >= 0) {
-    works = scheduleAnchored(works, types, anchor, timing.date);
-  } else if (timing.date || earliest) {
-    works = scheduleForward(works, types, timing.date || earliest);
+  if (mode === "plant" && anchor >= 0) {
+    return scheduleAnchored(works, types, anchor, date);
   }
-  setWorksOf(owner, works);
+  return scheduleForward(works, types, date);
 }
 
-// 「作付を追加」の日付の初期値。いちばん早く始められる日から並べたときの、定植・播種の日（または最初の作業の日）
+// 品目を選んだ、作業のない作付に、ひな形の作業を初期値の日から入れる
+function fillPlanting(planting) {
+  setWorksOf({ planting_id: planting.id }, datedTemplate(planting, { mode: "forward", date: startDefault() }));
+}
+
+// 「作付を追加」の日付の初期値。初期値の日から並べたときの、定植・播種の日（または最初の作業の日）
 function newPlantingDefault() {
-  const last = pd.plantings.at(-1);
-  const seq = last && !worksOf({ planting_id: last.id }).length ? last.seq : (last?.seq || 0) + 1;
-  const earliest = earliestStart(seq);
-  if (!earliest || pd.adding.mode === "forward") {
-    return earliest;
+  const start = startDefault();
+  if (pd.adding.mode === "forward") {
+    return start;
   }
   const crop = state().crops.find((item) => item.id === pd.adding.cropId);
-  const dated = scheduleForward(templateWorks(crop, {}), typesForCrop(state().workTypes, crop, []), earliest);
-  return dated.find((work) => work.work_type === "plant")?.plan_start || earliest;
+  const dated = scheduleForward(templateWorks(crop, {}), typesForCrop(state().workTypes, crop, []), start);
+  return dated.find((work) => work.work_type === "plant")?.plan_start || start;
 }
 
 // ---- 操作 ----
@@ -454,26 +437,59 @@ async function applyTemplate(rerender) {
   rerender();
 }
 
-function addPlanting() {
+// 作付を足す。作業は、入れた日から並べる（区画の準備の作業と重なるなら、どうするかを尋ねる）。
+// 前の作付がまだ続いていれば、畝をなくすときと同じに見る（logs.js の bedRemoval）。作業を始める日より後に、前の作付の
+// 記録や、あとに始まる作付があれば足さない。前の作付の、その日より後の計画の作業は、確かめてから取りやめにする。
+// 取りやめも書きかけで、「保存する」でまとめて保存する。管理作業の計画（このタブの外）は取りやめない
+async function addPlanting(rerender) {
   const last = pd.plantings.at(-1);
   const crop = state().crops.find((item) => item.id === pd.adding.cropId) || null;
-  const lastWorks = last ? worksOf({ planting_id: last.id }) : [];
-  const empty = last && !lastWorks.length ? last : null;
-  if (last && !empty && !harvestEnd(lastWorks)) {
-    notify(`作付 ${last.seq}${last.crop_name ? `（${last.crop_name}）` : ""}の収穫完了予定日が決まっていません。\n次の作付を足す前に、その作付に「収穫」の作業を入れ、終了日を入れてください。`);
+  const empty = last && !worksOf({ planting_id: last.id }).length ? last : null;
+  const timing = { mode: pd.adding.mode, date: pd.adding.date ?? newPlantingDefault() };
+  if (!timing.date) {
+    notify("基準にする日を入れてください。");
     return;
   }
-  const timing = { mode: pd.adding.mode, date: pd.adding.date ?? newPlantingDefault() };
-  let planting = empty;
-  if (planting && crop) {
-    planting.crop_id = crop.id;
-    planting.crop_name = crop.name;
-  } else if (!planting) {
-    planting = { id: crypto.randomUUID(), plan_id: state().plan.id, bed_id: pd.target.id, seq: (last?.seq || 0) + 1, crop_id: crop?.id || null, crop_name: crop?.name || "", note: "" };
+  const planting = empty
+    ? { ...empty, crop_id: crop?.id ?? empty.crop_id, crop_name: crop?.name ?? empty.crop_name }
+    : { id: crypto.randomUUID(), plan_id: state().plan.id, bed_id: pd.target.id, seq: (last?.seq || 0) + 1, crop_id: crop?.id || null, crop_name: crop?.name || "", note: "" };
+  const first = worksRange(datedTemplate(planting, timing)).start;
+  const works = await placeAroundPreps(pd.blockId, (date) => datedTemplate(planting, { mode: "forward", date }), first);
+  if (!works || !pd) {
+    return;
+  }
+  const start = worksRange(works).start;
+  const earlier = pd.plantings.filter((item) => item !== empty);
+  const shared = withBlockShares({ ...state(), logs: isActivePlan() ? state().logs || [] : [] });
+  const { last: recorded, future, cancel } = bedRemoval({ plantings: earlier, works: pd.works, logs: shared.logs, date: start });
+  if (recorded) {
+    notify(`前の作付に、${shortDay(recorded)} までの記録があります。作業を始める日を ${shortDay(recorded)} 以降にしてください。`);
+    return;
+  }
+  if (future.length) {
+    notify(`${shortDay(start)} より後に始まる作付（${future.map((item) => item.crop_name || "品目なし").join("、")}）があります。その作付のあとに足すか、先にその作付を削除してください。`);
+    return;
+  }
+  if (cancel.length) {
+    const labels = [...new Set(cancel.map((work) => typeLabel(work.work_type)))].join("、");
+    const ok = await confirmAction({
+      message: `${shortDay(start)} から作付を入れます。前の作付の、この日より後の計画の作業 ${cancel.length} 件（${labels}）は、取りやめにします。保存するまでは、キャンセルで戻せます。`,
+      action: "取りやめて追加",
+    });
+    if (!ok || !pd) {
+      return;
+    }
+    const ids = new Set(cancel.map((work) => work.id));
+    pd.works = pd.works.map((work) => (ids.has(work.id) ? { ...work, cancelled_on: start, cancel_note: "次の作付を入れた" } : work));
+  }
+  if (empty) {
+    Object.assign(empty, { crop_id: planting.crop_id, crop_name: planting.crop_name });
+  } else {
     pd.plantings.push(planting);
   }
-  fillPlanting(planting, timing);
+  setWorksOf({ planting_id: planting.id }, works);
   pd.adding.date = null; // 次の作付の日は、また初期値から
+  rerender();
 }
 
 // 写しを書き換えたら true（描き直す）。窓の外の操作は false
@@ -512,7 +528,8 @@ export function processClick(event, rerender) {
     pd.plantings = pd.plantings.filter((item) => item.id !== owner.planting_id);
     pd.works = pd.works.filter((work) => work.planting_id !== owner.planting_id);
   } else if (act === "add-planting") {
-    addPlanting();
+    addPlanting(rerender);
+    return true;
   } else {
     return false;
   }

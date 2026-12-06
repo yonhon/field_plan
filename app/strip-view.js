@@ -23,7 +23,7 @@ const MIN_WIDTH_M = 0.1;
 const DRAG_TOLERANCE_PX = 3;
 
 // ctx = { state, queueSave, cropColor, plantingOn, selection, open, refresh, flagged,
-//         appendBeds, createBeds, renumberBeds, removeBed, deleteBed }
+//         appendBeds, createBeds, renumberBeds, removeBed, deleteBed, plantingStart, assignCrop }
 let ctx = null;
 let view = null; // いま描いている図の寸法 { block, v, min, max, scale, strips }
 let drag = null;
@@ -400,14 +400,20 @@ function toolSizes() {
 // index 番目の隙間（0 は左端、列の数は右端）に畝を 1 列足す。
 // 前の畝（または区画の端）から隙間をあけて置き、後ろの畝は、隙間が足りないぶんだけ右へずらす。
 // 長さと前後の位置は、隣の畝に合わせる
-function insertAt(index) {
+// 品目を選んでいれば、作業を並べ始める日を先に決める（区画の準備と重なるなら尋ね、やめたら畝も作らない）
+async function insertAt(index) {
   const sizes = toolSizes();
   if (!sizes) {
     return;
   }
   const blockId = view.block.id;
+  const cropId = $("stripCrop").value;
+  const from = await ctx.plantingStart(blockId, cropId);
+  if (!from) {
+    return;
+  }
   if (!view.strips.length) {
-    ctx.assignCrop(ctx.appendBeds(blockId, sizes.width * 100, sizes.aisle * 100, 1, $("stripSide").value), $("stripCrop").value);
+    ctx.assignCrop(ctx.appendBeds(blockId, sizes.width * 100, sizes.aisle * 100, 1, $("stripSide").value), cropId, from);
     ctx.refresh();
     return;
   }
@@ -422,7 +428,7 @@ function insertAt(index) {
     change(following.flatMap((strip) => strip.beds), null, short);
   }
   const created = ctx.createBeds(blockId, shapes);
-  ctx.assignCrop(created, $("stripCrop").value);
+  ctx.assignCrop(created, cropId, from);
   const order = [...view.strips.slice(0, index).flatMap((strip) => strip.beds), ...created, ...following.flatMap((strip) => strip.beds)];
   ctx.renumberBeds(order.map((bed) => bed.id));
   ctx.refresh();
@@ -432,10 +438,10 @@ export function initStrip(context) {
   ctx = context;
   const element = root();
 
-  element.addEventListener("click", (event) => {
+  element.addEventListener("click", async (event) => {
     const insert = event.target.closest("[data-insert]");
     if (insert) {
-      insertAt(Number(insert.dataset.insert));
+      await insertAt(Number(insert.dataset.insert));
     }
   });
   element.addEventListener("pointerdown", (event) => {
@@ -500,7 +506,7 @@ export function initStrip(context) {
     }
   });
 
-  $("stripAddBtn").addEventListener("click", () => {
+  $("stripAddBtn").addEventListener("click", async () => {
     const sizes = toolSizes();
     const count = Math.floor(Number($("stripCount").value));
     if (!sizes) {
@@ -510,7 +516,13 @@ export function initStrip(context) {
       notify("本数には 1 以上の数を入れてください。");
       return;
     }
-    ctx.assignCrop(ctx.appendBeds(ctx.selection().blockId, sizes.width * 100, sizes.aisle * 100, count, $("stripSide").value), $("stripCrop").value);
+    const blockId = ctx.selection().blockId;
+    const cropId = $("stripCrop").value;
+    const start = await ctx.plantingStart(blockId, cropId);
+    if (!start) {
+      return;
+    }
+    ctx.assignCrop(ctx.appendBeds(blockId, sizes.width * 100, sizes.aisle * 100, count, $("stripSide").value), cropId, start);
     ctx.refresh();
   });
   // 品目を選ぶと、その品目の畝幅と隙間を入れる

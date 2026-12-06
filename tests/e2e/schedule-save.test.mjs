@@ -105,6 +105,9 @@ test("畝の図: 品目を選んで畝を足すと、保存の返事を待たず
   await page.setValue("#stripCrop", "c1");
   await slowSaves({ delay: 400 });
   await page.click("#stripAddBtn");
+  // 表示日（今日）から並べると、区画の耕うん（10〜12 日後）と重なるので、どうするかを尋ねる。準備のあとから入れる
+  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("区画の作業 ロータリー")`, "準備と重なると尋ねる");
+  await page.click('dialog.notice[open] [data-action="after"]');
 
   // 返事の前: 足した畝の行に、ひな形の作業の帯が出ている。作業はまだ保存していない
   await page.waitFor('document.getElementById("saveStatus").textContent === "保存中…"', "保存の返事を待つ");
@@ -116,5 +119,7 @@ test("畝の図: 品目を選んで畝を足すと、保存の返事を待たず
   const data = await page.saved();
   assert.deepEqual(data.plantings.map((planting) => planting.crop_name), ["試験菜"]);
   assert.ok(data.works.length > 1, "ひな形の作業を保存した");
+  const first = data.works.filter((work) => work.planting_id).map((work) => work.plan_start).sort()[0];
+  assert.equal(first, day(13), "耕うんの次の日から並べる");
   assert.deepEqual(page.errors, []);
 });

@@ -91,6 +91,10 @@
     "reason": "等価: usageTable の並び順（ingredientOrder）と上限・条件の入れ物は、pesticideCounts が数えた成分の名前でしか読まない。空の名前や余分な名前、重なった名前が入っても、表には出ない。条件の文の予備 \"\" を変えても \"(\" を含まない",
     "where": "app/logs.js:450:44 \"\" -> \"Stryker was here!\""
   },
+  "20pyi5u6zax": {
+    "reason": "等価: plantingStartDefault で畝ができる日が表示日と同じなら、どちらを返しても同じ日",
+    "where": "app/schedule.js:293:76 bed.start_date > viewDate -> bed.start_date >= viewDate"
+  },
   "21x3649b7bn": {
     "reason": "等価: pesticideCounts が数えた登録番号は、同じ作付・同じ条件（農薬で登録番号がある）の繰り返しで、必ず productRows にも入る。?. と予備の [] は使われない",
     "where": "app/logs.js:471:40 ?. -> ."

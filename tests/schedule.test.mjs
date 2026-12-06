@@ -10,6 +10,8 @@ import {
   workName,
   TEMPLATES,
   addDays,
+  arrangeAfterPreps,
+  dayRange,
   diffDays,
   dueWorks,
   isPlannable,
@@ -17,6 +19,9 @@ import {
   existsOn,
   harvestEnd,
   planProblems,
+  plantingStartDefault,
+  prepOverlaps,
+  prepWorks,
   scheduleAnchored,
   scheduleBefore,
   scheduleForward,
@@ -222,7 +227,32 @@ test("区画の作業と、畝の最初の作業のつながり", () => {
   assert.equal(early[0].planting_id, "p1");
   assert.match(early[0].message, /区画のすき込み（ロータリー）のあとは 21 日あけるのが目安です（いま 10 日）/);
   const overlapping = planProblems(plan({ ridge: "2027-06-10" }));
-  assert.match(overlapping[0].message, /区画の作業（すき込み（ロータリー）、6\/14 まで）が終わる前に始まっています/);
+  // 重なる準備はまとめて 1 行。重なっているときは、あける日数の指摘は出さない
+  assert.deepEqual(overlapping.map((problem) => problem.message), ["区画の作業（緑肥の伐採（モア） 6/12、堆肥・石灰・基肥 6/13、すき込み（ロータリー） 6/14）と重なっています。"]);
+});
+
+test("区画の準備は、作付と作付の合間に入れてよい。重なれば指摘し、準備のあとの作付は、あける日数を見る", () => {
+  const data = plan(); // 作付 p1 は 7/6 から 8/12（残渣処理）まで
+  const p1 = data.works.filter((work) => work.planting_id === "p1");
+  const p1End = worksRange(p1).end;
+  // 作付 p1 のあとに太陽熱消毒（用意 2 日、消毒 28 日）、そのあとに作付 p2
+  const solar = scheduleForward(worksOf(["solar_prep", "solar"], { block_id: "b1" }), types, addDays(p1End, 1)).map((work, i) => ({ ...work, seq: 10 + i }));
+  data.works.push(...solar);
+  data.plantings.push({ id: "p2", bed_id: "bed1", seq: 2, crop_name: "葉物" });
+  const second = (start) => scheduleForward(worksOf(TEMPLATES.bed.bare.codes, { planting_id: "p2" }), types, start);
+  const run = (works) => planProblems({ ...data, works: [...data.works, ...works] }).map((problem) => `${problem.planting_id}: ${problem.message}`);
+  const solarEnd = solar[1].plan_end;
+  assert.deepEqual(run(second(addDays(solarEnd, 1))), []);
+  // 消毒の途中に始めると、p2 は消毒と重なる。p1 は消毒より前に終わっているので、指摘しない
+  assert.deepEqual(run(second(addDays(solarEnd, -3))), [`p2: 区画の作業（太陽熱消毒 ${dayRange(solar[1])}）と重なっています。`]);
+  // 消毒が作付 p1 の途中に入ると、p1 の指摘になる
+  const early = solar.map((work) => ({ ...work, plan_start: addDays(work.plan_start, -10), plan_end: addDays(work.plan_end, -10) }));
+  const moved = planProblems({ ...data, works: [...data.works.filter((work) => !work.block_id || work.seq < 10), ...early, ...second(addDays(solarEnd, 1))] });
+  assert.deepEqual(moved.map((problem) => problem.planting_id), ["p1"]);
+  // 準備のあとにあける日数は、前の作付が終わったあとの準備で見る（すき込みのあと 21 日。前の作付 p1 の前のすき込みは見ない）
+  const incorporate = { id: "inc2", block_id: "b1", planting_id: null, work_type: "incorporate", seq: 20, plan_start: addDays(p1End, 2), plan_end: addDays(p1End, 2) };
+  const after = planProblems({ ...data, works: [...data.works.filter((work) => !work.block_id || work.seq < 10), incorporate, ...second(addDays(p1End, 13))] });
+  assert.deepEqual(after.map((problem) => `${problem.planting_id}: ${problem.message}`), ["p2: 区画のすき込み（ロータリー）のあとは 21 日あけるのが目安です（いま 10 日）。"]);
 });
 
 test("作付どうしの重なりと、収穫完了予定日が未定の作付", () => {
@@ -378,8 +408,8 @@ function twoBlocks(p1Start = "2027-05-03") {
       job("b2-rotary", "rotary", "2027-05-20", "2027-05-20", { block_id: "b2" }, 1),
       p1[1],
       p1[0],
-      // 区画 2 のロータリー（5/20）が終わる前に始まる
-      job("p2-ridge", "ridge", "2027-05-19", "2027-05-20", { planting_id: "p2" }, 1),
+      // 区画 2 のロータリー（5/20）と重なる
+      job("p2-ridge", "ridge", "2027-05-19", "2027-05-21", { planting_id: "p2" }, 1),
     ],
     workTypes: types,
   };
@@ -387,7 +417,7 @@ function twoBlocks(p1Start = "2027-05-03") {
 
 test("プランの指摘は、区画ごと、畝ごと、作付ごとに、並びの順で見る", () => {
   assert.deepEqual(planProblems(twoBlocks()), [
-    { block_id: null, planting_id: "p2", work_id: "p2-ridge", message: "区画の作業（ロータリー、5/20 まで）が終わる前に始まっています。" },
+    { block_id: null, planting_id: "p2", work_id: "p2-ridge", message: "区画の作業（ロータリー 5/20）と重なっています。" },
   ]);
   // 区画の最後の作業（1 日の堆肥・石灰・基肥、5/2）と同じ日に、畝立てを始めてよい
   assert.equal(planProblems(twoBlocks("2027-05-02")).length, 1);
@@ -507,4 +537,103 @@ test("今週の作業の境目: 7 日目に始まる作業は入り、8 日目�
   // 次の作業は、同じ日に始まる作業をまとめて返す
   const next = dueWorks([...works, job("f", "mulch", "2027-06-25", "2027-06-26")], "2027-06-01");
   assert.deepEqual(next.upcoming.map((work) => work.id), ["e", "f"]);
+});
+
+test("区画の準備の作業: 畝立ての前の種類で、日付のある区画の作業だけ。区画の収穫、管理作業、ほかの区画、作付の作業は入れない", () => {
+  const w = (id, code, owner, start = "2027-05-01") => ({ id, block_id: null, planting_id: null, ...owner, work_type: code, seq: 1, plan_start: start, plan_end: start });
+  const works = [
+    w("solar", "solar", { block_id: "b1" }),
+    w("harvest", "harvest", { block_id: "b1" }),
+    w("water", "water", { block_id: "b1" }),
+    w("other-block", "rotary", { block_id: "b2" }),
+    w("planting", "rotary", { planting_id: "p1" }),
+    w("undated", "rotary", { block_id: "b1" }, null),
+    { ...w("both", "rotary", { block_id: "b1" }), planting_id: "p1" },
+  ];
+  assert.deepEqual(prepWorks(works, "b1", types).map((work) => work.id), ["solar"]);
+  // 種類の表にない作業は、準備として扱う（scope が bed でない）
+  assert.deepEqual(prepWorks([w("custom", "custom_prep", { block_id: "b1" })], "b1", types).map((work) => work.id), ["custom"]);
+});
+
+test("準備との重なり: 期間が重なれば重なる。1 日の作業が同じ日に接するのは重ならない", () => {
+  const w = (id, code, start, end) => ({ id, block_id: null, planting_id: null, work_type: code, seq: 1, plan_start: start, plan_end: end });
+  const own = [w("ridge", "ridge", "2027-05-10", "2027-05-11"), w("plant", "plant", "2027-05-12", "2027-05-14"), w("undated", "harvest", null, null)];
+  const hits = (prep) => prepOverlaps([prep], own, types).map((work) => work.id);
+  assert.deepEqual(hits(w("a", "rotary", "2027-05-09", "2027-05-09")), []); // 前の日に終わる
+  assert.deepEqual(hits(w("b", "rotary", "2027-05-10", "2027-05-10")), []); // 1 日の準備が、始まる日に接する
+  assert.deepEqual(hits(w("c", "solar", "2027-05-01", "2027-05-10")), ["c"]); // 1 日でない準備と、1 日でない畝立てが同じ日にかかる
+  assert.deepEqual(hits(w("d", "rotary", "2027-05-12", "2027-05-12")), ["d"]); // 途中
+  assert.deepEqual(hits(w("e", "rotary", "2027-05-14", "2027-05-14")), []); // 1 日の準備が、終わる日に接する
+  assert.deepEqual(hits(w("f", "solar", "2027-05-14", "2027-05-20")), ["f"]); // 1 日でない準備が、1 日でない定植・播種の終わる日に重なる
+  assert.deepEqual(hits(w("g", "rotary", "2027-05-15", "2027-05-15")), []); // 次の日
+  // 準備のあとにあける日数があれば、同じ日には接しない
+  assert.deepEqual(hits(w("h", "incorporate", "2027-05-10", "2027-05-10")), ["h"]);
+  assert.deepEqual(prepOverlaps([w("i", "rotary", "2027-05-12", "2027-05-12")], [w("x", "ridge", null, null)], types), []);
+});
+
+test("準備と重ならないように並べる: 重なる準備のいちばん遅い終わりと、あける日数のあとから。重ならなくなるまで繰り返す", () => {
+  const prep = (id, code, start, end) => ({ id, block_id: "b1", planting_id: null, work_type: code, seq: 1, plan_start: start, plan_end: end });
+  const arrange = (start) => scheduleForward(worksOf(["ridge", "plant"], { planting_id: "p1" }), types, start); // 畝立て 2 日、定植・播種 3 日
+  const first = (works) => works[0].plan_start;
+  // 重ならなければ、そのまま
+  assert.equal(first(arrangeAfterPreps([prep("a", "solar", "2027-06-01", "2027-06-28")], types, arrange, "2027-05-01")), "2027-05-01");
+  // 太陽熱消毒（〜6/28）と重なれば、その次の日から
+  assert.equal(first(arrangeAfterPreps([prep("a", "solar", "2027-05-03", "2027-05-30")], types, arrange, "2027-05-01")), "2027-05-31");
+  // すき込み（あける日数 21 日）のあとなら、22 日目から。並べ直した先でまた重なれば、さらに後へ
+  const chain = [prep("a", "incorporate", "2027-05-02", "2027-05-02"), prep("b", "solar", "2027-05-24", "2027-06-20")];
+  assert.equal(first(arrangeAfterPreps(chain, types, arrange, "2027-05-01")), "2027-06-21");
+  assert.equal(first(arrangeAfterPreps([], types, arrange, "2027-05-01")), "2027-05-01");
+});
+
+test("新しい作付を並べ始める日の初期値: 表示日と、畝ができる日の遅いほう", () => {
+  assert.equal(plantingStartDefault("2026-12-07", { start_date: null }), "2026-12-07");
+  assert.equal(plantingStartDefault("2026-12-07", { start_date: "2026-12-04" }), "2026-12-07");
+  assert.equal(plantingStartDefault("2026-12-07", { start_date: "2026-12-10" }), "2026-12-10");
+  assert.equal(plantingStartDefault("2026-12-07", null), "2026-12-07");
+  assert.equal(dayRange({ plan_start: "2027-05-01", plan_end: "2027-05-01" }), "5/1");
+  assert.equal(dayRange({ plan_start: "2027-05-01", plan_end: "2027-05-03" }), "5/1〜5/3");
+});
+
+test("準備との重なり: いちばん早く始まる作業と、いちばん遅く終わる作業で、同じ日に接するかを見る（並びの順によらない）", () => {
+  const w = (id, code, start, end) => ({ id, block_id: null, planting_id: null, work_type: code, seq: 1, plan_start: start, plan_end: end });
+  // 並びの先頭は、途中の 1 日でない定植・播種
+  const own = [w("plant", "plant", "2027-05-11", "2027-05-19"), w("residue", "residue", "2027-05-20", "2027-05-20"), w("ridge", "ridge", "2027-05-10", "2027-05-10")];
+  // 1 日でない準備が、1 日の畝立ての日に終わる。1 日の残渣処理の日に始まる
+  assert.deepEqual(prepOverlaps([w("a", "solar", "2027-05-01", "2027-05-10")], own, types), []);
+  assert.deepEqual(prepOverlaps([w("b", "solar", "2027-05-20", "2027-06-16")], own, types), []);
+});
+
+test("準備のあとにあける日数: その作付の前の準備で見る。前の作付の最後の日に始めた準備は次の作付のもの。重なりの指摘は、いちばん早く始まる作業に付ける", () => {
+  const w = (id, owner, code, start, end, seq = 1) => ({ id, block_id: null, planting_id: null, ...owner, work_type: code, seq, plan_start: start, plan_end: end });
+  const B = { block_id: "b1" };
+  const base = {
+    blocks: [{ id: "b1", start_date: null, end_date: null }],
+    beds: [{ id: "bed1", block_id: "b1", seq: 1, start_date: null, removed_on: null }],
+    plantings: [{ id: "p1", bed_id: "bed1", seq: 1 }, { id: "p2", bed_id: "bed1", seq: 2 }],
+    workTypes: types,
+  };
+  // 作付の指摘だけを見る（区画の作業どうしの間隔は、区画の行に出る）
+  const run = (works) => planProblems({ ...base, works }).filter((problem) => problem.planting_id).map((problem) => `${problem.planting_id}: ${problem.message}`);
+  const p1 = [
+    w("p1a", { planting_id: "p1" }, "ridge", "2027-05-01", "2027-05-01"),
+    w("p1h", { planting_id: "p1" }, "harvest", "2027-05-02", "2027-05-09", 2),
+    w("p1b", { planting_id: "p1" }, "residue", "2027-05-10", "2027-05-10", 3),
+  ];
+  const p2 = (start) => [w("p2a", { planting_id: "p2" }, "ridge", start, start)];
+  const gap21 = (n) => `p2: 区画のすき込み（ロータリー）のあとは 21 日あけるのが目安です（いま ${n} 日）。`;
+  // すき込みの次の日に始めると、あけた日は 0 日
+  assert.deepEqual(run([...p1, w("inc", B, "incorporate", "2027-05-12", "2027-05-12"), ...p2("2027-05-13")]), [gap21(0)]);
+  // 前の作付の最後の日（5/10）に始めたすき込みは、次の作付 p2 のための準備
+  assert.deepEqual(run([...p1, w("inc", B, "incorporate", "2027-05-10", "2027-05-10"), ...p2("2027-05-15")]), [gap21(4)]);
+  // 作付 p2 より後の準備（太陽熱消毒）があっても、p2 の前の準備で見る
+  assert.deepEqual(run([...p1, w("inc", B, "incorporate", "2027-05-12", "2027-05-12"), w("solar", B, "solar", "2027-06-10", "2027-07-07", 2), ...p2("2027-05-15")]), [gap21(2)]);
+  // 1 日の準備が、作付の始まる日に接していれば、その準備で見る（その前のすき込みは見ない）
+  assert.deepEqual(run([...p1, w("inc", B, "incorporate", "2027-05-11", "2027-05-11"), w("rot", B, "rotary", "2027-05-20", "2027-05-20", 2), ...p2("2027-05-20")]), []);
+  // 前の作付より前のすき込みは、次の作付 p2 では見ない（p1 では見る）
+  const early = [w("inc", B, "incorporate", "2027-04-25", "2027-04-25"), ...p1, ...p2("2027-05-12")];
+  assert.deepEqual(run(early), ["p1: 区画のすき込み（ロータリー）のあとは 21 日あけるのが目安です（いま 5 日）。"]);
+  // 重なりの指摘は、並びの順ではなく、いちばん早く始まる作業に付ける
+  const reversed = [w("late", { planting_id: "p1" }, "residue", "2027-05-10", "2027-05-10", 1), w("early", { planting_id: "p1" }, "ridge", "2027-05-01", "2027-05-01", 2)];
+  const found = planProblems({ ...base, plantings: [base.plantings[0]], works: [...reversed, w("solar", B, "solar", "2027-05-05", "2027-05-08")] });
+  assert.deepEqual(found.filter((problem) => problem.message.startsWith("区画の作業（")).map((problem) => problem.work_id), ["early"]);
 });
