@@ -1566,6 +1566,45 @@ body.schedule-saving #gantt :is(.gantt-bar, .gantt-actual-bar) {
   vertical-align: bottom;
 }
 
+/* 見出しは押すと並べ替えるボタン（crops-view.js の table）。見た目は見出しの文字のまま、並べ替えている列に ▲（昇順）▼（降順）を付ける */
+.crop-table .sort-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+}
+
+.crop-table .sort-btn:hover {
+  color: var(--text);
+}
+
+.crop-table th[aria-sort] .sort-btn {
+  color: var(--accent);
+}
+
+.crop-table .sort-mark {
+  margin-left: 2px;
+  font-size: 10px;
+}
+
+/* 行の末の「＋」（下に行を足す）と「✕」（行を消す） */
+.crop-table .row-actions {
+  white-space: nowrap;
+}
+
+.crop-table .row-actions .text-btn {
+  display: inline-flex;
+  padding: 4px;
+  vertical-align: middle;
+}
+
+.crop-table .row-actions .icon {
+  width: 16px;
+  height: 16px;
+}
+
 /* 値の文字。スマホとタブレットの縦の幅で、入力欄の代わりに出す（crops-view.js の cell） */
 .crop-table .cell-value {
   display: none;
@@ -1619,13 +1658,7 @@ body.schedule-saving #gantt :is(.gantt-bar, .gantt-actual-bar) {
   border-top-left-radius: 0;
 }
 
-.master-panel .panel-heading {
-  flex-wrap: nowrap;
-  align-items: flex-start;
-}
-
-.master-panel .panel-heading .muted {
-  flex: 1;
+.master-panel > .muted:first-child {
   margin-top: 0;
 }
 

@@ -138,3 +138,95 @@ test("台帳: 品目の表を横に送っても、品目の名前の列は左に
     await page.viewport();
   }
 });
+
+// ---- 品目と肥料の表の並べ替えと、行の「＋」「✕」 ----
+
+const order = (table) => page.run(`[...document.querySelectorAll('#${table} tbody tr[data-id]')].map((row) => row.dataset.id).join()`);
+const names = (table) => page.run(`[...document.querySelectorAll('#${table} tbody tr[data-id] [data-field="name"]')].map((input) => input.value).join()`);
+
+test("台帳: 見出しを押すとその列で並べ替え、もう一度押すと逆の順。肥料の列は銘柄で並ぶ", options, async () => {
+  const data = seed();
+  data.crops = [
+    { id: "c1", name: "あの菜", bed_width_cm: 100, grow_days: 50, fertilizer_id: "fe2" },
+    { id: "c2", name: "いの菜", bed_width_cm: 80, grow_days: null, fertilizer_id: "fe1" },
+    { id: "c3", name: "うの菜", bed_width_cm: 120, grow_days: 30, fertilizer_id: null },
+  ];
+  data.fertilizers = [
+    { id: "fe1", name: "あ肥料", n_pct: 8, p_pct: 0, k_pct: 0 },
+    { id: "fe2", name: "い肥料", n_pct: 15, p_pct: 0, k_pct: 0 },
+  ];
+  await page.loadApp(data);
+  await page.openView("master");
+  await openOn("crops");
+  assert.equal(await order("cropTable"), "c1,c2,c3");
+  await page.click('#cropTable [data-sort="bed_width_cm"]');
+  assert.equal(await order("cropTable"), "c2,c1,c3");
+  assert.equal(await page.run(`document.querySelector('#cropTable [data-sort="bed_width_cm"]').closest("th").getAttribute("aria-sort")`), "ascending");
+  await page.click('#cropTable [data-sort="bed_width_cm"]');
+  assert.equal(await order("cropTable"), "c3,c1,c2");
+  // 空の値は、どちらの向きでも最後
+  await page.click('#cropTable [data-sort="grow_days"]');
+  assert.equal(await order("cropTable"), "c3,c1,c2");
+  await page.click('#cropTable [data-sort="grow_days"]');
+  assert.equal(await order("cropTable"), "c1,c3,c2");
+  assert.equal(await page.run(`document.querySelectorAll('#cropTable th[aria-sort]').length`), 1, "印は並べ替えている列だけ");
+  await page.click('#cropTable [data-sort="fertilizer_id"]');
+  assert.equal(await order("cropTable"), "c2,c1,c3");
+
+  await page.click('[data-mastertab="fertilizers"]');
+  await openOn("fertilizers");
+  await page.click('#fertilizerTable [data-sort="n_pct"]');
+  await page.click('#fertilizerTable [data-sort="n_pct"]');
+  assert.equal(await order("fertilizerTable"), "fe2,fe1");
+  assert.deepEqual(page.errors, []);
+});
+
+test("台帳: 行の「＋」で、その行のすぐ下に新しい行を足して名前の欄を選ぶ。「✕」で確かめてから消す", options, async () => {
+  const data = seed();
+  // 読み込みは名前の順
+  data.crops = ["あの菜", "いの菜", "うの菜"].map((name, i) => ({ id: `c${i + 1}`, name, variety: "", bed_width_cm: 100, aisle_width_cm: 60 }));
+  await page.loadApp(data);
+  await page.openView("master");
+  await openOn("crops");
+  await clearStatus();
+  await page.click('#cropTable tr[data-id="c1"] [data-action="add"]');
+  await saved();
+  assert.equal(await names("cropTable"), "あの菜,新しい品目,いの菜,うの菜");
+  assert.equal(await page.run(`document.activeElement.value`), "新しい品目", "名前の欄を選んでいる");
+  // 足した行の下にも足せる
+  await clearStatus();
+  await page.click('#cropTable tbody tr:nth-child(2) [data-action="add"]');
+  await saved();
+  assert.equal(await names("cropTable"), "あの菜,新しい品目,新しい品目 2,いの菜,うの菜");
+  assert.equal((await page.saved()).crops.length, 5);
+  // 見出しで並べ替えると、足した行も並べ替えた場所に移る
+  await page.click('#cropTable [data-sort="name"]');
+  assert.equal(await names("cropTable"), "あの菜,いの菜,うの菜,新しい品目,新しい品目 2");
+
+  // 「✕」は、キャンセルなら消さない
+  await page.click('#cropTable tr[data-id="c2"] [data-action="delete"]');
+  await page.click('dialog[open] [data-action="cancel"]');
+  assert.equal(await page.run(`document.querySelectorAll('#cropTable tbody tr[data-id]').length`), 5);
+  await clearStatus();
+  await page.click('#cropTable tr[data-id="c2"] [data-action="delete"]');
+  await page.click('dialog[open] [data-action="delete"]');
+  await saved();
+  assert.equal(await page.run(`Boolean(document.querySelector('#cropTable tr[data-id="c2"]'))`), false);
+  assert.equal((await page.saved()).crops.some((crop) => crop.id === "c2"), false);
+  assert.deepEqual(page.errors, []);
+});
+
+test("台帳: 肥料がないときは、表の中の「肥料を追加」で足す", options, async () => {
+  const data = seed();
+  data.fertilizers = [];
+  await page.loadApp(data);
+  await page.openView("master");
+  await page.click('[data-mastertab="fertilizers"]');
+  await openOn("fertilizers");
+  await clearStatus();
+  await page.click('#fertilizerTable [data-action="add"]');
+  await saved();
+  assert.equal(await names("fertilizerTable"), "新しい肥料");
+  assert.equal((await page.saved()).fertilizers.length, 1);
+  assert.deepEqual(page.errors, []);
+});

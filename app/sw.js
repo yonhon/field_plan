@@ -20,6 +20,7 @@ const FILES = [
   "store.js",
   "crops.js",
   "crops-view.js",
+  "table-sort.js",
   "dialog.js",
   "draw.js",
   "journal.js",

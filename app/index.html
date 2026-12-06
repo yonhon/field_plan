@@ -514,10 +514,7 @@
         <button type="button" role="tab" class="master-tab" data-mastertab="fertilizers">肥料</button>
       </div>
       <section class="panel master-panel" data-masterpanel="crops" role="tabpanel">
-        <div class="panel-heading">
-          <p class="muted">品目ごとの設定値です。作付に品目を割り当てると、畝の寸法とこの値から、苗数と肥料の量を計算します。苗数は、定植・播種の実績に株間・条数を記録した作付では、実績の値で計算します。収量（10 a あたりか 1 株あたり）、出荷率、想定単価（税抜き）からは、作付ごとの収量と売上の見込みを出します。1 株あたりは苗数の分かる作付で、10 a あたりより先に使います。出荷率が空なら 100 % とします。想定単価が空なら、市況での品目名を選んでおくと、収穫の時期の市況（卸値）の中央値を使います。作付ごとに違う値は、入力の窓の「収量と単価」のタブで、見直すたびに記録します。空の欄は計算に使いません。すべての圃場とプランで共通です。</p>
-          <button id="addCropBtn" class="chip-btn edit-only">品目を追加</button>
-        </div>
+        <p class="muted">品目ごとの設定値です。作付に品目を割り当てると、畝の寸法とこの値から、苗数と肥料の量を計算します。苗数は、定植・播種の実績に株間・条数を記録した作付では、実績の値で計算します。収量（10 a あたりか 1 株あたり）、出荷率、想定単価（税抜き）からは、作付ごとの収量と売上の見込みを出します。1 株あたりは苗数の分かる作付で、10 a あたりより先に使います。出荷率が空なら 100 % とします。想定単価が空なら、市況での品目名を選んでおくと、収穫の時期の市況（卸値）の中央値を使います。作付ごとに違う値は、入力の窓の「収量と単価」のタブで、見直すたびに記録します。空の欄は計算に使いません。すべての圃場とプランで共通です。見出しを押すと、その列で並べ替えます。</p>
         <div class="table-scroll"><table id="cropTable" class="work-table crop-table"></table></div>
       </section>
       <section class="panel master-panel" data-masterpanel="work-days" role="tabpanel" hidden>
@@ -528,10 +525,7 @@
         </table>
       </section>
       <section class="panel master-panel" data-masterpanel="fertilizers" role="tabpanel" hidden>
-        <div class="panel-heading">
-          <p class="muted">肥料の銘柄と成分です。窒素の成分（%）から、肥料の量を計算します。すべての圃場とプランで共通です。</p>
-          <button id="addFertilizerBtn" class="chip-btn edit-only">肥料を追加</button>
-        </div>
+        <p class="muted">肥料の銘柄と成分です。窒素の成分（%）から、肥料の量を計算します。すべての圃場とプランで共通です。見出しを押すと、その列で並べ替えます。</p>
         <div class="table-scroll"><table id="fertilizerTable" class="work-table crop-table"></table></div>
       </section>
     </main>

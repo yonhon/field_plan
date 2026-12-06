@@ -3471,15 +3471,13 @@ const EDIT_GUARDED = [
   "#strip",
   ".strip-tools",
   "#typeRows :is(input, select, textarea, button)",
-  "#addCropBtn",
-  "#addFertilizerBtn",
   "#cropTable :is(input, select, textarea, button)",
   "#fertilizerTable :is(input, select, textarea, button)",
   ...["#plantingBody", "#blockRecord", "#blockHead"].map(
     (box) => `${box} :is([data-log], [data-plan-edit], [data-uncancel], [data-revert], [data-plan], [data-act="record"], [data-act="reschedule"])`
   ),
 ].join(", ");
-const EDIT_GUARD_FREE = "#strip [data-open], #strip [data-planting]"; // 畝の図の中でも、作付の詳細を開くのは止めない
+const EDIT_GUARD_FREE = "#strip [data-open], #strip [data-planting], #cropTable [data-sort], #fertilizerTable [data-sort]"; // 畝の図の中でも、作付の詳細を開くのは止めない。台帳の表の並べ替えも止めない（保存しない）
 const EDIT_GUARD_TEXT = "図の編集中です。圃場図の上の帯の「保存する」か「閉じる」で、編集を終えてから操作してください。";
 
 // 日程の操作の保存の返事を待つあいだに止める、書き換えの操作。前の変更が保存できなかったのに、その上で次の変更をしないように。

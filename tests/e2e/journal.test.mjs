@@ -122,7 +122,7 @@ test("履歴: 起動は履歴の読み込みを待たず、読んでいるあい
   // （前は 1.5 秒遅らせていたが、PC が忙しいと、履歴を開く前に読み終えて「読み込んでいます」が出ず、落ちることがあった）
   await page.loadApp(seed(), { field_plan_local_test: JSON.stringify({ readHold: true }) });
   await page.openView("master");
-  await page.click("#addCropBtn");
+  await page.click('#cropTable [data-action="add"]');
   await page.waitFor(`document.getElementById("saveStatus").textContent === "保存しました"`, "品目を足す");
   await page.openView("journal");
   assert.match(await page.run('document.getElementById("journalDays").textContent'), /読み込んでいます/);

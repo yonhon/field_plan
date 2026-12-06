@@ -1,11 +1,13 @@
 // 「台帳」の画面。品目ごとの設定値、工程作業日数（作業の種類と目安の日数。描くのは schedule-view.js の renderTypes）、
-// 肥料の銘柄を、サブタブに分けて登録する。どれもすべての圃場とプランで共通。
+// 肥料の銘柄を、サブタブに分けて登録する。どれもすべての圃場とプランで共通。品目と肥料の表は、見出しで並べ替え、行の「＋」で下に行を足す。
 import { confirmDelete, notify, notifySaveFailed } from "./dialog.js";
 import { record } from "./journal.js";
 import { draw } from "./draw.js";
 import { escapeHtml } from "./html.js";
+import { CLOSE_ICON, PLUS_ICON } from "./icons.js";
 import { rankMarketItems } from "./revenue.js";
 import { loadMarket, marketItems } from "./revenue-view.js";
+import { nextSort, orderRows } from "./table-sort.js";
 
 const $ = (id) => document.getElementById(id);
 // [列の名前, 見出し, 入力の種類]。int は整数、number は小数、check はチェック、fertilizer は肥料の選択
@@ -39,6 +41,14 @@ const FERTILIZER_FIELDS = [
 ];
 
 let ctx = null; // { state, setStatus, showView }
+
+// 表ごとの並び。sort は見出しで選んだ並べ替え（null なら DB から読んだ名前の順）、placed は行の「＋」で足した行と、その上の行（table-sort.js）。
+// 並びは DB に持たないので、開いているあいだだけ覚える。見出しを押して並べ替えると、足した行も並べ替えた場所に移る
+const order = {
+  crops: { sort: null, placed: [] },
+  fertilizers: { sort: null, placed: [] },
+};
+const WHAT = { crops: "品目", fertilizers: "肥料" };
 
 // 台帳のサブタブ。URL は #master/サブタブ。最後に開いたサブタブを、ブラウザーに覚える（台帳は圃場によらないので、圃場ごとではない）
 export const MASTER_TABS = ["crops", "work-days", "fertilizers"];
@@ -120,22 +130,43 @@ function cell(row, [key, , kind]) {
   return `<input type="number" min="0"${max} step="${kind === "int" ? 1 : "any"}" data-field="${key}" value="${value ?? ""}" />`;
 }
 
-function table(fields, rows, empty) {
-  const head = fields.map(([, label]) => `<th>${label}</th>`).join("");
+// 並べ替えに使う値。肥料の列は、選んだ肥料の銘柄で並べる
+function sortValue(row, key) {
+  if (key === "fertilizer_id") {
+    return ctx.state.fertilizers.find((item) => item.id === row[key])?.name ?? null;
+  }
+  return row[key];
+}
+
+// 見出しは押すと並べ替えるボタン。行の末に、下に行を足す「＋」と、行を消す「✕」（スマホでは表を見るだけなので出さない）
+function table(storeTable, fields, rows) {
+  const { sort, placed } = order[storeTable];
+  const what = WHAT[storeTable];
+  const head = fields
+    .map(([key, label]) => {
+      const dir = sort?.key === key ? sort.dir : 0;
+      const aria = dir ? ` aria-sort="${dir > 0 ? "ascending" : "descending"}"` : "";
+      const mark = dir ? `<span class="sort-mark" aria-hidden="true">${dir > 0 ? "▲" : "▼"}</span>` : "";
+      return `<th${aria}><button type="button" class="sort-btn" data-sort="${key}">${label}${mark}</button></th>`;
+    })
+    .join("");
+  const actions =
+    `<td class="row-actions edit-only"><button type="button" class="text-btn" data-action="add" title="下に${what}を追加" aria-label="下に${what}を追加">${PLUS_ICON}</button>` +
+    `<button type="button" class="text-btn danger" data-action="delete" title="この${what}を削除" aria-label="この${what}を削除">${CLOSE_ICON}</button></td>`;
   const body = rows.length
-    ? rows
-        .map((row) => `<tr data-id="${row.id}">${fields.map((field) => `<td>${cell(row, field)}</td>`).join("")}<td><button class="text-btn danger" data-action="delete">削除</button></td></tr>`)
+    ? orderRows(rows, { sort, placed, valueFor: sortValue })
+        .map((row) => `<tr data-id="${row.id}">${fields.map((field) => `<td>${cell(row, field)}</td>`).join("")}${actions}</tr>`)
         .join("")
-    : `<tr><td colspan="${fields.length + 1}" class="muted">${empty}</td></tr>`;
-  return `<thead><tr>${head}<th></th></tr></thead><tbody>${body}</tbody>`;
+    : `<tr><td colspan="${fields.length + 1}" class="muted">${what}がまだありません。<button type="button" class="text-btn edit-only" data-action="add">${what}を追加</button></td></tr>`;
+  return `<thead><tr>${head}<th class="edit-only"></th></tr></thead><tbody>${body}</tbody>`;
 }
 
 export function renderCrops() {
   if (!ctx) {
     return;
   }
-  draw($("cropTable"), table(CROP_FIELDS, ctx.state.crops, "品目がまだありません。「品目を追加」で登録してください。"));
-  draw($("fertilizerTable"), table(FERTILIZER_FIELDS, ctx.state.fertilizers, "肥料がまだありません。"));
+  draw($("cropTable"), table("crops", CROP_FIELDS, ctx.state.crops));
+  draw($("fertilizerTable"), table("fertilizers", FERTILIZER_FIELDS, ctx.state.fertilizers));
 }
 
 // 入力欄の値を、列に入れる値にする。数の欄が空なら null
@@ -218,11 +249,61 @@ function bind(tableId, storeTable, fields, rowsOf, afterDelete) {
     saveValue(storeTable, row, field, value);
   });
   $(tableId).addEventListener("click", (event) => {
-    const id = event.target.closest("tr[data-id]")?.dataset.id;
-    if (id && event.target.dataset.action === "delete") {
+    const sortKey = event.target.closest("[data-sort]")?.dataset.sort;
+    if (sortKey) {
+      order[storeTable].sort = nextSort(order[storeTable].sort, sortKey);
+      order[storeTable].placed = [];
+      renderCrops();
+      return;
+    }
+    const action = event.target.closest("[data-action]")?.dataset.action;
+    const id = event.target.closest("tr[data-id]")?.dataset.id ?? null;
+    if (action === "add") {
+      addRow(storeTable, id);
+    } else if (id && action === "delete") {
       afterDelete(rowsOf().find((item) => item.id === id));
     }
   });
+}
+
+// 新しい行の初めの値
+function newRow(storeTable) {
+  const { state } = ctx;
+  if (storeTable === "fertilizers") {
+    return { id: crypto.randomUUID(), name: unusedName(state.fertilizers, "新しい肥料"), n_pct: 0, p_pct: 0, k_pct: 0 };
+  }
+  return {
+    id: crypto.randomUUID(),
+    name: unusedName(state.crops, "新しい品目"),
+    variety: "",
+    bed_width_cm: 70,
+    aisle_width_cm: 60,
+    row_count: null,
+    row_gap_cm: null,
+    plant_gap_cm: null,
+    staggered: false,
+    mulch: false,
+    n_kg_per_10a: null,
+    fertilizer_id: null,
+    grow_days: null,
+    harvest_days: null,
+    note: "",
+  };
+}
+
+// 行を足す。after の行（null なら表の末）のすぐ下に出し、名前の欄を選んでおく（そのまま名前を打てる）
+async function addRow(storeTable, after) {
+  const row = newRow(storeTable);
+  const singular = storeTable === "crops" ? "crop" : "fertilizer";
+  if (after) {
+    order[storeTable].placed.push({ id: row.id, after });
+  }
+  await run(async () => {
+    await ctx.state.store.upsert(storeTable, [row]);
+    ctx.state[storeTable].push(row);
+    record({ kind: `${storeTable}.add`, target: [singular, row.id], plan: false, text: `${WHAT[storeTable]}「${row.name}」を追加` });
+  });
+  document.querySelector(`#${storeTable === "crops" ? "cropTable" : "fertilizerTable"} tr[data-id="${row.id}"] [data-field="name"]`)?.select();
 }
 
 export function initCrops(context) {
@@ -260,38 +341,6 @@ export function initCrops(context) {
     });
   });
 
-  $("addCropBtn").addEventListener("click", () => {
-    const crop = {
-      id: crypto.randomUUID(),
-      name: unusedName(state.crops, "新しい品目"),
-      variety: "",
-      bed_width_cm: 70,
-      aisle_width_cm: 60,
-      row_count: null,
-      row_gap_cm: null,
-      plant_gap_cm: null,
-      staggered: false,
-      mulch: false,
-      n_kg_per_10a: null,
-      fertilizer_id: null,
-      grow_days: null,
-      harvest_days: null,
-      note: "",
-    };
-    run(async () => {
-      await state.store.upsert("crops", [crop]);
-      state.crops.push(crop);
-      record({ kind: "crops.add", target: ["crop", crop.id], plan: false, text: `品目「${crop.name}」を追加` });
-    });
-  });
-  $("addFertilizerBtn").addEventListener("click", () => {
-    const fertilizer = { id: crypto.randomUUID(), name: unusedName(state.fertilizers, "新しい肥料"), n_pct: 0, p_pct: 0, k_pct: 0 };
-    run(async () => {
-      await state.store.upsert("fertilizers", [fertilizer]);
-      state.fertilizers.push(fertilizer);
-      record({ kind: "fertilizers.add", target: ["fertilizer", fertilizer.id], plan: false, text: `肥料「${fertilizer.name}」を追加` });
-    });
-  });
   // サブタブを押したら、そのサブタブの URL で台帳を開き直す（履歴に積む）
   document.querySelector("#masterView .master-tabs").addEventListener("click", (event) => {
     const button = event.target.closest("[data-mastertab]");
