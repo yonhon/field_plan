@@ -44,7 +44,9 @@ export function plantingStart(planting, works, logs = []) {
 // 収穫の計画、収穫量の実績など）でも、それを、その日に区画にある畝の作付の作業・記録として扱う（2026-11-24）。
 // 作付自身の作業・記録と合わせて、どれも有効にする（どちらかを優先しない）。
 
-// その日に、区画の作業・記録を分ける畝の作付を求める関数を作る。その日にある畝（なければ、あとでできる畝）ごとに、
+// その日に、区画の作業・記録を分ける畝の作付を求める関数を作る。その日になくした畝があればその畝（なくす日は片付けの日で、
+// その日の作業・記録は古い畝のもの。同じ日にできた畝より先に見る。2026-12-07）、なければその日にある畝、
+// それもなければあとでできる畝（畝立ての前の準備）。その畝ごとに、
 // その日に畝にある作付（plantingOnDate。その日までに始まった、いちばんあとの作付。まだどれも始まっていなければ次に入る作付）。
 // 作付は、次の作付が始まるまで畝にある（作付自身の最後の作業や記録のあとに、区画で収穫する作付もある。2026-11-24）。作付のない畝は入れない。
 // 返す関数は (区画の ID, 日付) → [{ planting, bed, weight（畝＋通路の面積） }]。作付が始まる日は、作付自身の作業と記録から求める
@@ -59,7 +61,8 @@ export function blockPlantings({ blocks, beds, plantings, works, logs = [] }) {
     let chosen = [];
     if (block && date) {
       const all = beds.filter((bed) => bed.block_id === blockId);
-      let live = all.filter((bed) => existsOn(bed.start_date, bed.removed_on, date));
+      const ended = all.filter((bed) => bed.removed_on === date);
+      let live = ended.length ? ended : all.filter((bed) => existsOn(bed.start_date, bed.removed_on, date));
       if (!live.length) {
         live = all.filter((bed) => bed.start_date && bed.start_date > date);
       }

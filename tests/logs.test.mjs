@@ -111,6 +111,22 @@ test("区画の作業・記録を分ける作付: その日に畝にある作付
   assert.deepEqual(blockPlantings({ blocks: [block], beds: later, plantings, works })("k1", "2026-02-01").map((item) => item.bed.id), ["b1", "b2", "b3"]);
 });
 
+test("区画の作業・記録を分ける作付: 畝をなくした日は、なくした畝の作付（同じ日にできた畝より先）。次の日からは、あとでできる畝", () => {
+  const D = "2026-12-04";
+  const rect = (x0, x1) => [[x0, 0], [x1, 0], [x1, 10], [x0, 10]];
+  const area = { id: "k9", shape: rect(0, 10) };
+  const ids = (beds, date) => blockPlantings({ blocks: [area], beds, plantings: [{ id: "old", bed_id: "o" }, { id: "new", bed_id: "n" }], works: [] })("k9", date).map((item) => item.planting.id);
+  const old = { id: "o", block_id: "k9", shape: rect(1, 2), start_date: null, removed_on: D };
+  // 片付けた区画に、12/7 に畝を置いた（区画2 の大根と葉ネギ）
+  const later = { id: "n", block_id: "k9", shape: rect(1, 3), start_date: "2026-12-07", removed_on: null };
+  assert.deepEqual(ids([old, later], "2026-12-03"), ["old"]);
+  assert.deepEqual(ids([old, later], D), ["old"]);
+  assert.deepEqual(ids([old, later], "2026-12-05"), ["new"]);
+  // 片付けた日に、そのまま畝を立てた
+  assert.deepEqual(ids([old, { ...later, start_date: D }], D), ["old"]);
+  assert.deepEqual(ids([old, { ...later, start_date: D }], "2026-12-05"), ["new"]);
+});
+
 test("区画の作業と、区画を対象にした記録を、その日に区画にある作付にも付ける", () => {
   const harvest = { id: "wh", block_id: "k1", planting_id: null, work_type: "harvest", seq: 9, plan_start: "2026-04-01", plan_end: "2026-04-03" };
   const undated = { id: "wu", block_id: "k1", planting_id: null, work_type: "harvest", seq: 10, plan_start: null, plan_end: null };

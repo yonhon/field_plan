@@ -92,7 +92,7 @@ function context(t = target) {
   }
   const ownWorks = s.works.filter((work) => work.planting_id === planting.id).sort(bySeq);
   // 区画の作業と区画を対象にした記録は、この作付に割り当てた分だけを並べる。割り当ては、農薬の回数や収支と同じ
-  // （logs.js の withBlockShares。その日に畝にある作付、畝立ての前の作業なら次に入る作付）。
+  // （logs.js の withBlockShares。その日に畝にある作付。畝をなくした日ならなくした畝の作付、畝立ての前の作業なら次に入る作付）。
   // 前の畝のときの区画の作業や、日付のない区画の作業は、区画の画面にだけ出す
   const shared = withBlockShares({ ...s, logs: s.logs || [] });
   const mine = new Set(shared.works.filter((work) => work.from_block && work.planting_id === planting.id).map((work) => work.id));
@@ -487,7 +487,7 @@ function workTimeHtml(c) {
     `<tr><td>区画全体の作業から分けた分</td><td class="num">${formatMinutes(time.fromBlock)}</td></tr>` +
     `<tr class="work-time-total"><td>合計</td><td class="num">${formatMinutes(time.direct + time.fromBlock)}</td></tr></tbody></table>` +
     `<p class="muted">${escapeHtml(typesText(time.types, anyTypeLabel))}</p>` +
-    '<p class="muted">区画全体の作業は、その日にある畝の作付に、畝＋通路の面積の比で分けています（畝立ての前の作業は、次に入る作付に分けます）。</p></section>'
+    '<p class="muted">区画全体の作業は、その日にある畝の作付に、畝＋通路の面積の比で分けています（畝をなくした日の作業は、なくした畝の作付に、畝立ての前の作業は、次に入る作付に分けます）。</p></section>'
   );
 }
 
