@@ -404,11 +404,14 @@ function renderOverview() {
 // 確認が必要な点の件数。圃場図の警告と合わせて、「圃場図」のタブに出す
 export const problemTotal = () => problems.length;
 
-// 同じ日の同じ作業は、場所をまとめて 1 行にする
-function weekLines(works) {
+// 同じ日の同じ作業は、場所をまとめて 1 行にする。
+// 実際に使うプランでは、済んだ作業と残りの作業を別の行にする。1 行にすると、あとから同じ日の計画を足したときに、
+// 「完了」が済んだ畝にも実績をもう 1 件入れてしまう（2026-12-07 の畝立て 15 畝）
+function weekLines(works, actuals, today) {
   const lines = new Map();
   for (const work of works) {
-    const key = `${work.plan_start}|${work.plan_end}|${work.work_type}`;
+    const done = isActivePlan() && workStatus(work, actuals, today) === "done";
+    const key = `${work.plan_start}|${work.plan_end}|${work.work_type}|${done}`;
     if (!lines.has(key)) {
       lines.set(key, { work, works: [], places: [] });
     }
@@ -470,18 +473,18 @@ function renderWeek() {
   const { due, upcoming } = dueWorks(live, today);
   const late = isActivePlan() ? lateWorks(live, actuals, today) : [];
   // 遅れている作業のタブ: あるときは、タブの名前に ⚠ と件数を付ける（見落とさないように）
-  const lateCount = weekLines(late).length;
+  const lateCount = weekLines(late, actuals, today).length;
   const running = runningIds();
   $("lateBadge").hidden = !lateCount;
   $("lateBadge").textContent = `⚠${lateCount}`;
   $("lateEmpty").hidden = Boolean(lateCount);
   draw(
     $("lateList"),
-    weekLines(late)
+    weekLines(late, actuals, today)
       .map((line) => weekItem(line, actuals, true, running))
       .join("")
   );
-  const items = weekLines(due.length ? due : upcoming).map((line) => weekItem(line, actuals, false, running));
+  const items = weekLines(due.length ? due : upcoming, actuals, today).map((line) => weekItem(line, actuals, false, running));
   $("weekNote").hidden = Boolean(due.length || !upcoming.length);
   draw($("weekList"), items.length ? items.join("") : '<li class="muted">予定はありません</li>');
 }
@@ -503,8 +506,10 @@ async function onWeekClick(event) {
   if (!works.length) {
     return;
   }
+  // 「始める」「完了」「修正」は、まだ済んでいない作業だけに当てる（済んだ作業に計測や実績をもう 1 件付けない）
+  const open = works.filter((work) => !currentActuals().get(work.id)?.end);
   if (action === "start") {
-    await startWorks(works, button.dataset.label);
+    await startWorks(open.length ? open : works, button.dataset.label);
     return;
   }
   if (action === "done") {
@@ -512,11 +517,14 @@ async function onWeekClick(event) {
     await stopIfRunning(ids);
     // 防除と追肥は、農薬や肥料の量を入れないと実績にならないので、計画の中身を入れた実績の窓を開く
     if (["spray", "topdress"].includes(works[0].work_type)) {
-      openLogEditor(null, { works: works.filter((work) => !currentActuals().get(work.id)?.end) });
+      openLogEditor(null, { works: open });
+      return;
+    }
+    if (!open.length) {
       return;
     }
     button.disabled = true;
-    await completeWorks(works);
+    await completeWorks(open);
   } else if (action === "revert") {
     await revertWorks(works);
   } else if (action === "edit") {
@@ -525,7 +533,7 @@ async function onWeekClick(event) {
     if (going) {
       openLogEditor(going);
     } else {
-      openLogEditor(null, { works: works.filter((work) => !currentActuals().get(work.id)?.end) });
+      openLogEditor(null, { works: open });
     }
   } else {
     const log = logForWork(works[0].id);

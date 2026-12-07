@@ -180,6 +180,26 @@ test("今日: 測っている作業を「完了」にすると、計測も止ま
   assert.deepEqual(page.errors, []);
 });
 
+test("今日: 同じ日の作業の一部が済んでいたら、済んだ行と残りの行に分け、「完了」は残りの畝だけを実績にする", options, async () => {
+  const log = {
+    id: "l1", field_id: "f1", date: today, end_date: null, work_type: "harvest", finishes: true, spec: {}, note: "", created_at: AT,
+    targets: [{ id: "t1", log_id: "l1", planting_id: "pl1", bed_id: "bed1", block_id: null, work_id: "w1", label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 30, spray_l: null }],
+    inputs: [],
+  };
+  await page.loadApp(seed({ workLogs: [log] }));
+  await page.openView("today");
+  await page.click('.wt-tab[data-wtab="week"]');
+  await page.waitFor(`document.querySelectorAll("#weekList li").length === 2`, "済んだ行と残りの行");
+  assert.equal(await page.run(`document.querySelector('#weekList li.is-done [data-week="revert"]')?.dataset.ids`), "w1");
+  assert.equal(await page.run(`document.querySelector('#weekList [data-week="done"]')?.dataset.ids`), "w2");
+  await page.click('#weekList [data-week="done"]');
+  await page.waitFor(`(JSON.parse(localStorage.getItem("field_plan_local")).workLogs || []).length === 2`, "実績が入る");
+  const logs = await page.run(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs`);
+  const added = logs.find((item) => item.id !== "l1");
+  assert.deepEqual(added.targets.map((target) => target.work_id), ["w2"], "済んだ畝には実績を入れない");
+  assert.deepEqual(page.errors, []);
+});
+
 test("今日: 止め忘れて日をまたいだ計測は、止めた時刻を尋ね、入れた時刻で止める", options, async () => {
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
