@@ -292,3 +292,48 @@ test("「計画に戻す」: 実績がほかの畝にも付いていれば範囲
   assert.deepEqual(log.targets.map((target) => target.work_id), ["w-pl2"], "ほかの畝の計画は完了のまま");
   assert.deepEqual(page.errors, []);
 });
+
+test("なくした畝と新しい畝: 欄と前後のリンクは表示日にある畝だけ。区画の作業と記録は、その作付に割り当てた分だけを出す", options, async () => {
+  const data = seed();
+  // 畝1 は 12/4 でなくし、同じ場所に 12/4 から畝3 を置いた。区画の耕うん（9/1）と、区画を対象にした収穫の記録（11/1）は、畝1・畝2 の作付のもの
+  data.beds[0] = { ...data.beds[0], removed_on: "2026-12-04" };
+  data.beds.push({ ...bed(1), id: "bed3", seq: 3, start_date: "2026-12-04" });
+  data.plantings.push({ id: "pl3", plan_id: "p1", bed_id: "bed3", seq: 1, crop_id: "c1", crop_name: "新菜" });
+  data.works.push(
+    { id: "wb", plan_id: "p1", block_id: "b1", planting_id: null, work_type: "rotary", seq: 1, plan_start: "2026-09-01", plan_end: "2026-09-01", note: "" },
+    { id: "w-pl3", plan_id: "p1", block_id: null, planting_id: "pl3", work_type: "ridge", seq: 1, plan_start: "2026-12-10", plan_end: "2026-12-10", note: "" }
+  );
+  data.workLogs.push({
+    id: "lb", field_id: "f1", date: "2026-11-01", end_date: null, work_type: "harvest", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+    targets: [{ id: "lbt", log_id: "lb", planting_id: null, bed_id: null, block_id: "b1", work_id: null, label: "A", crop_name: "", area_m2: 100 }],
+  });
+  await page.loadApp(data);
+  await page.setValue("#viewDate", "2026-12-07");
+  // 計画と実績を両方出す（表示は工程表と共有）
+  const open = async (planting) => {
+    await page.run(`location.hash = "#detail/planting/${planting}"`);
+    await page.waitFor(`location.hash === "#detail/planting/${planting}" && !document.getElementById("plantingView").hidden && document.getElementById("schedulePicker").value !== ""`, `${planting} の詳細`);
+  };
+  const pickerBeds = () => page.run(`[...document.getElementById("schedulePicker").options].map((option) => option.value).filter((value) => value.startsWith("bed:")).sort().join()`);
+  const laneNames = () => page.run(`[...document.querySelectorAll("#plantingBody .tl-label")].map((label) => label.textContent).filter(Boolean).join()`);
+  const goLinks = () => page.run(`[...document.querySelectorAll("#plantingBody .detail-go")].map((button) => button.dataset.id).join()`);
+  const tableText = () => page.run(`document.querySelector("#plantingBody table")?.textContent || ""`);
+
+  await open("pl3");
+  await page.click('#plantingBody [data-gantt-mode="both"]');
+  await page.waitFor(`document.querySelector('#plantingBody [data-gantt-mode="both"]').classList.contains("is-on") || document.querySelector('#plantingBody [data-gantt-mode="both"]').getAttribute("aria-pressed") === "true"`, "計画と実績");
+  // 新しい畝の作付: 欄と前後のリンクに畝1（12/4 でなくした）は出ない。前の作付の区画の作業と記録は出ない
+  await open("pl3");
+  assert.equal(await pickerBeds(), "bed:bed2,bed:bed3");
+  assert.equal(await goLinks(), "pl2");
+  assert.equal(await laneNames(), "畝立て");
+  assert.doesNotMatch(await tableText(), /ロータリー|収穫/);
+
+  // なくした畝の作付: 開いている畝は欄に残す。区画の耕うんと収穫の記録は、この作付のものとして出る
+  await open("pl1");
+  assert.equal(await pickerBeds(), "bed:bed1,bed:bed2,bed:bed3");
+  assert.match(await laneNames(), /^区画の作業/);
+  assert.match(await tableText(), /ロータリー/);
+  assert.match(await tableText(), /収穫/);
+  assert.deepEqual(page.errors, []);
+});

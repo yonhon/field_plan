@@ -5,6 +5,7 @@ import {
   addDays,
   diffDays,
   dueWorks,
+  existsOn,
   GANTT_RANGES,
   dayWidth,
   ganttWindow,
@@ -265,6 +266,11 @@ export function placePicker(view) {
   }
 }
 
+// 表示日にある区画と畝。区画・畝の欄と、作付の詳細の前後のリンクには、これだけを出す（図と同じ）。
+// なくした畝や、作り直す前の区画は、表示日をその前の日にすると出る
+export const blockOnView = (block) => existsOn(block.start_date, block.end_date, state().viewDate);
+export const bedOnView = (bed) => existsOn(bed.start_date, bed.removed_on, state().viewDate) && blockOnView(state().blocks.find((block) => block.id === bed.block_id) || {});
+
 // 畝を選んだときに開く作付。今日その畝にある作付、なければ最後の作付
 const bedPlantingNow = (bedId) => {
   const plantings = bedPlantings(bedId);
@@ -284,12 +290,18 @@ export function renderPicker(view) {
   }
   const blockOfProblem = (problem) => problem.block_id || state().beds.find((bed) => bed.id === problemBed(problem))?.block_id;
   const mark = (on) => (on ? " ⚠" : "");
+  // 表示日にある区画と畝だけを並べる。いま選んでいる区画と、開いている作付の畝は、表示日になくても残す（欄が空にならないように）
+  const target = view === "planting" ? ctx.plantingTarget() : null;
+  const openBed = target ? state().beds.find((bed) => bed.id === state().plantings.find((planting) => planting.id === target.id)?.bed_id) : null;
+  const keepBlock = view === "planting" ? openBed?.block_id : sel.whole ? null : sel.blockId;
   draw(
     $("schedulePicker"),
     `<option value="all" class="picker-block">${escapeHtml(`全体${mark(problems.length > 0)}`)}</option>` +
     blocks
+      .filter((block) => blockOnView(block) || block.id === keepBlock)
       .map((block) => {
         const beds = blockBeds(block.id)
+          .filter((bed) => bedOnView(bed) || bed === openBed)
           .map((bed) => {
             const crops = bedPlantings(bed.id).map((planting) => planting.crop_name).filter(Boolean).join(" → ");
             const flagged = problems.some((problem) => problemBed(problem) === bed.id);
@@ -303,9 +315,7 @@ export function renderPicker(view) {
       .join("")
   );
   if (view === "planting") {
-    const target = ctx.plantingTarget();
-    const bedId = state().plantings.find((planting) => planting.id === target.id)?.bed_id;
-    $("schedulePicker").value = bedId ? `bed:${bedId}` : "";
+    $("schedulePicker").value = openBed ? `bed:${openBed.id}` : "";
   } else {
     $("schedulePicker").value = sel.whole ? "all" : `block:${sel.blockId}`;
   }

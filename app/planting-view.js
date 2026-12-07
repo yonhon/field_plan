@@ -14,7 +14,9 @@ import { officeForecast, weatherSettings } from "./weather-view.js";
 import {
   actualSpans,
   anyTypeLabel,
+  bedOnView,
   bedTarget,
+  blockOnView,
   blockTarget,
   currentActuals,
   ganttMode,
@@ -89,21 +91,31 @@ function context(t = target) {
     return null;
   }
   const ownWorks = s.works.filter((work) => work.planting_id === planting.id).sort(bySeq);
-  const blockWorks = s.works.filter((work) => work.block_id === block.id).sort(bySeq);
-  // 区画の作業も、この作付の前の作業として並べる
+  // 区画の作業と区画を対象にした記録は、この作付に割り当てた分だけを並べる。割り当ては、農薬の回数や収支と同じ
+  // （logs.js の withBlockShares。その日に畝にある作付、畝立ての前の作業なら次に入る作付）。
+  // 前の畝のときの区画の作業や、日付のない区画の作業は、区画の画面にだけ出す
+  const shared = withBlockShares({ ...s, logs: s.logs || [] });
+  const mine = new Set(shared.works.filter((work) => work.from_block && work.planting_id === planting.id).map((work) => work.id));
+  const blockWorks = s.works.filter((work) => work.block_id === block.id && mine.has(work.id)).sort(bySeq);
+  // 写しの記録も、対象は元の記録と同じものを持つので、区画の対象そのもので見分ける
+  const blockTargets = new Set(
+    shared.logs.filter((log) => log.targets.some((item) => item.from_block && item.planting_id === planting.id)).flatMap((log) => log.targets.filter(blockTarget(block.id)))
+  );
+  const blockMatches = (item) => blockTargets.has(item);
   const matchesBed = (item) => item.planting_id === planting.id;
-  return { block, bed, planting, works: [...blockWorks, ...ownWorks], ownWorks, blockWorks, matches: (item) => matchesBed(item) || blockTarget(block.id)(item) };
+  return { block, bed, planting, works: [...blockWorks, ...ownWorks], ownWorks, blockWorks, blockMatches, matches: (item) => matchesBed(item) || blockMatches(item) };
 }
 
-// 前後に移る相手。作付なら工程表の並び（区画ごと、畝の順、作付の順）、区画なら区画の並び
+// 前後に移る相手。作付なら工程表の並び（区画ごと、畝の順、作付の順）、区画なら区画の並び。
+// 表示日にある区画と畝だけを並べる（区画・畝の欄と同じ）。開いている相手は、表示日になくても並びに入れる
 function neighbours(c) {
   const s = state();
   const list =
     !c.planting
-      ? s.blocks.map((block) => ({ kind: "block", id: block.id, label: block.name }))
+      ? s.blocks.filter((block) => blockOnView(block) || block === c.block).map((block) => ({ kind: "block", id: block.id, label: block.name }))
       : s.blocks.flatMap((block) =>
           s.beds
-            .filter((bed) => bed.block_id === block.id)
+            .filter((bed) => bed.block_id === block.id && (bedOnView(bed) || bed === c.bed))
             .sort(bySeq)
             .flatMap((bed) =>
               s.plantings
@@ -751,7 +763,7 @@ function timelineHtml(c, mode, actuals) {
       .forEach((work) => add(laneOf(work), { type: work.work_type, start: work.plan_start, end: work.plan_end, plan: true, cancelled: Boolean(work.cancelled_on) }));
   }
   if (showActual) {
-    const blockSpans = c.blockWorks || c.planting ? actualSpans(c.blockWorks || [], blockTarget(c.block.id), actuals) : [];
+    const blockSpans = c.blockWorks || c.planting ? actualSpans(c.blockWorks || [], c.blockMatches, actuals) : [];
     const ownSpans = c.planting
       ? actualSpans(c.ownWorks, (item) => item.planting_id === c.planting.id, actuals)
       : actualSpans(c.works, blockTarget(c.block.id), actuals);
