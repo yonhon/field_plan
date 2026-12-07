@@ -862,7 +862,9 @@ function treeRows(outside, beds) {
     add(zone.id, base, ZONE_KINDS[zone.kind].color, zoneLabel(zone), `${polygonArea(zone.shape).toFixed(1)} ㎡`);
     for (const block of state.blocks.filter((item) => item.zone_id === zone.id)) {
       const active = blockActive(block);
-      const own = beds.filter((bed) => bed.block_id === block.id).sort((p, q) => p.seq - q.seq);
+      // 畝は、番号ではなく、視点から見て左から順（日程の区画・畝の欄と同じ。番号は振り直さないので、位置の順とずれる）
+      const mine = beds.filter((bed) => bed.block_id === block.id);
+      const own = leftToRight(mine.map((bed) => bed.shape), state.field.view_dirs).map((index) => mine[index]);
       const open = own.length > 0 && (openBlocks.has(block.id) || own.some((bed) => bed.id === state.selected));
       add(block.id, base + 1, BLOCK_COLOR, block.name, active ? `${polygonArea(block.shape).toFixed(1)} ㎡${own.length ? ` / 畝 ${own.length} 本` : ""}` : `表示日にはない（${blockPeriod(block)}）`, {
         away: !active,

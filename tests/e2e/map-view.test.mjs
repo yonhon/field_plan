@@ -232,3 +232,17 @@ test("ふだんの図: 指 1 本では図を動かさず、指 2 本で動かし
 
   assert.deepEqual(page.errors, []);
 });
+
+test("右の一覧の畝は、番号ではなく、視点から見て左から順に並ぶ", options, async () => {
+  // 左から畝1、畝3（あとで足した）、畝2。番号は振り直さない
+  const data = seed();
+  const bedAt = (id, seq, x) => ({ id, plan_id: "p1", block_id: "b1", seq, shape: [[x, 2], [x + 1, 2], [x + 1, 18], [x, 18]], start_date: null, removed_on: null });
+  data.beds = [bedAt("bed1", 1, 3), bedAt("bed2", 2, 9), bedAt("bed3", 3, 6)];
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="map"]');
+  await page.click('#shapeTree [data-toggle="b1"]');
+  await page.waitFor(`document.querySelectorAll('#shapeTree li[data-shape^="bed"]').length === 3`, "区画の畝を開く");
+  const order = await page.run(`[...document.querySelectorAll('#shapeTree li[data-shape^="bed"]')].map((li) => li.dataset.shape).join()`);
+  assert.equal(order, "bed1,bed3,bed2");
+  assert.deepEqual(page.errors, []);
+});
