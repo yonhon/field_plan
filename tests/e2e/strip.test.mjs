@@ -4,7 +4,7 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { findChrome, openBrowser } from "./browser.mjs";
-import { AT, CANCEL, CONFIRM, seed, stripTools } from "./strip-tools.mjs";
+import { AT, CANCEL, CONFIRM, bed, seed, stripTools } from "./strip-tools.mjs";
 
 const options = { skip: findChrome() ? false : "Chrome が見つかりません" };
 let page;
@@ -172,6 +172,59 @@ test("記録と計画のある畝を表示日でなくす: その日の記録は
   const saved = await page.saved();
   assert.equal(saved.beds.find((item) => item.id === "bed1").removed_on, DAY);
   assert.equal(saved.beds.find((item) => item.id === "bed2").removed_on, null);
+  assert.deepEqual(page.errors, []);
+});
+
+test("選んだ畝の入れ替わる日を変える: 前へは古い計画を取りやめ、後ろへは新しい計画をずらせる。新しい側の記録より後へは動かせない", options, async () => {
+  const DAY = "2026-03-10";
+  const data = seed(1);
+  data.fields[0].active_plan_id = "p1";
+  // 畝 1 を DAY になくし、同じ場所に畝 2 が DAY にできる
+  data.beds[0].removed_on = DAY;
+  data.beds.push({ ...bed(2), shape: [[3, 2], [5, 2], [5, 18], [3, 18]], start_date: DAY });
+  data.plantings = ["bed1", "bed2"].map((bedId, i) => ({ id: `pl${i + 1}`, plan_id: "p1", bed_id: bedId, seq: 1, crop_id: "c1", crop_name: "試験菜", note: "" }));
+  const work = (id, planting, type, start, end) => ({ id, plan_id: "p1", block_id: null, planting_id: planting, work_type: type, seq: 1, plan_start: start, plan_end: end, note: "", cancelled_on: null, detail: {} });
+  data.works = [work("w1", "pl1", "harvest", "2026-03-01", "2026-03-09"), work("w2", "pl2", "ridge", "2026-03-11", "2026-03-11")];
+  data.workLogs = [{
+    id: "l1", field_id: "f1", date: "2026-03-12", end_date: null, work_type: "spray", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+    targets: [{ id: "l1-t", log_id: "l1", planting_id: "pl2", bed_id: "bed2", block_id: "b1", work_id: null, label: "A 畝2 試験菜", crop_name: "試験菜", area_m2: 10, spray_l: null }],
+  }];
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="schedule"]');
+  await page.setValue("#stripDate", "2026-03-05");
+  await waitBeds("bed1");
+  const changeTo = async (date) => {
+    await chooseBed("bed1");
+    await page.click("#stripHandoverBtn");
+    await page.waitFor(`Boolean(document.querySelector('dialog.notice[open] input[name="date"]'))`, "日を選ぶ窓が開く");
+    assert.equal(await page.run(`document.querySelector('dialog.notice[open] input[name="date"]').value`), (await page.saved()).beds.find((item) => item.id === "bed1").removed_on, "今の日が入っている");
+    await page.setValue('dialog.notice[open] input[name="date"]', date);
+    await page.click('dialog.notice[open] [data-action="ok"]');
+  };
+  const saved = async () => {
+    const all = await page.saved();
+    return [all.beds.map((item) => item.removed_on || item.start_date).join(), all.works.map((item) => `${item.plan_start}~${item.plan_end}${item.cancelled_on ? "x" : ""}`).join()];
+  };
+
+  // 前へ: 古い収穫の計画（〜3/9）は取りやめにする。新しい計画はそのまま
+  await changeTo("2026-03-08");
+  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("計画の作業 1 件（収穫）は、取りやめにします")`, "取りやめる計画を知らせ、ずらすかを尋ねる");
+  await page.click('dialog.notice[open] [data-action="keep"]');
+  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).beds[0].removed_on === "2026-03-08"`, "保存する");
+  assert.deepEqual(await saved(), ["2026-03-08,2026-03-08", "2026-03-01~2026-03-09x,2026-03-11~2026-03-11"]);
+  await waitNoDialog();
+
+  // 新しい作付の 3/12 の記録より後へは動かせない
+  await changeTo("2026-03-13");
+  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("3/12 の記録があります")`, "新しい側の記録とぶつかる");
+  await page.click('dialog.notice[open] [data-action="close"]');
+  await page.waitFor(`!document.querySelector("dialog.notice[open]")`, "窓が閉じる");
+
+  // 後ろへ: 新しい計画も 2 日ずらす。取りやめた古い計画は、取りやめのまま
+  await changeTo("2026-03-10");
+  await page.click('dialog.notice[open] [data-action="shift"]');
+  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).beds[0].removed_on === "2026-03-10"`, "保存する");
+  assert.deepEqual(await saved(), ["2026-03-10,2026-03-10", "2026-03-01~2026-03-09x,2026-03-13~2026-03-13"]);
   assert.deepEqual(page.errors, []);
 });
 

@@ -1,5 +1,5 @@
 // お知らせの窓。ブラウザー標準の alert は文を選んでコピーできないので、ページの中の窓で出す。
-// 文はマウスで選べて、「文をコピー」でもコピーできる。入力は、標準の窓のまま。
+// 文はマウスで選べて、「文をコピー」でもコピーできる。文字の入力は、標準の窓のまま。日の入力は、日付の欄のある窓（askDate）。
 // 消す操作の確認も、ページの中の窓で出す（confirmDelete）。
 import { draw } from "./draw.js";
 import { escapeHtml } from "./html.js";
@@ -126,5 +126,44 @@ export function confirmAction({ message, name = "", action, cancel = "キャン�
     });
     dialog.showModal();
     dialog.querySelector('[data-action="cancel"]').focus();
+  });
+}
+
+// 日を 1 つ選ぶ窓。value は初めに入れておく日（YYYY-MM-DD）。返り値は、選んだ日。キャンセルか Esc で閉じたとき、日が空のときは null
+export function askDate({ message, name = "", value, action, cancel = "キャンセル" }) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "notice";
+  draw(
+    dialog,
+    '<p class="notice-text"></p><p class="notice-target"></p>' +
+      '<p><input type="date" name="date" /></p>' +
+      '<div class="row"><button class="text-btn" data-action="cancel"></button>' +
+      '<button class="primary-btn" data-action="ok"></button></div>'
+  );
+  dialog.querySelector(".notice-text").textContent = message;
+  dialog.querySelector(".notice-target").textContent = name;
+  dialog.querySelector(".notice-target").hidden = !name;
+  dialog.querySelector('[data-action="cancel"]').textContent = cancel;
+  dialog.querySelector('[data-action="ok"]').textContent = action;
+  const input = dialog.querySelector('input[name="date"]');
+  input.value = value || "";
+  document.body.append(dialog);
+  return new Promise((resolve) => {
+    let chosen = null;
+    dialog.addEventListener("click", (event) => {
+      const pressed = event.target.dataset.action;
+      if (pressed === "ok") {
+        chosen = input.value || null;
+        dialog.close();
+      } else if (pressed === "cancel") {
+        dialog.close();
+      }
+    });
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(chosen);
+    });
+    dialog.showModal();
+    input.focus();
   });
 }

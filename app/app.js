@@ -46,13 +46,13 @@ import { clearFieldCache, readFieldCache, writeFieldCache } from "./field-cache.
 import { syncTimerNotice } from "./timer-notice.js";
 import { initFieldPlans, openFieldPlans, refreshFieldPlans } from "./field-plans.js";
 import { initToasts } from "./toast.js";
-import { confirmAction, confirmDelete, notify, notifySaveFailed } from "./dialog.js";
+import { askDate, chooseAction, confirmAction, confirmDelete, notify, notifySaveFailed } from "./dialog.js";
 import { UNDO_APPLY, historyState, initHistory, markSettingsOperation, redo as redoStep, renderHistoryButtons, resetHistory, undo as undoStep } from "./history.js";
 import { showUndoPad } from "./undo-pad.js";
 import { decorateIcons } from "./icons.js";
 import { holdRecords, initJournal, record, releaseRecords, renderJournal, saveJournalNow } from "./journal.js";
 import { handleLogDialogPop, initLogs, renderLogs } from "./log-view.js";
-import { areaChanges, bedRemoval, plantingOnDate, reareaTargets, withBlockShares } from "./logs.js";
+import { areaChanges, bedRemoval, handoverChange, plantingOnDate, reareaTargets, withBlockShares } from "./logs.js";
 import { initProcessEditor } from "./process-editor.js";
 import { initForecastEditor } from "./forecast-editor.js";
 import { initPlantingView, openPlantingDetail, plantingTarget, renderBlockRecord, renderPlantingDetail, renderWholeHead } from "./planting-view.js";
@@ -2771,6 +2771,99 @@ async function removeBlockBeds(blockId) {
   }
 }
 
+// 畝が入れ替わる日（古い畝をなくし、新しい畝ができる日）を変える。古い畝・新しい畝・区画の引き直しを、まとめて動かす。
+// 前へ動かすときは、なくすときと同じく、古い作付の残る計画を取りやめにする。新しい側の計画の作業は、ずらすかを尋ねる
+// （ずらさなければ、日程の指摘が出るだけ）。それまでに取りやめにした古い作業は、取りやめのまま
+async function changeHandover(id) {
+  const bed = state.beds.find((item) => item.id === id);
+  if (!bed?.removed_on && !bed?.start_date) {
+    return;
+  }
+  const from = bed.removed_on || bed.start_date;
+  const date = await askDate({
+    message: `古い畝をなくし、新しい畝ができる日を変えます。今は ${formatDate(from)} です。同じ日に入れ替わる畝と区画も、まとめて動かします。`,
+    name: shapeName(id),
+    value: from,
+    action: "この日に変える",
+  });
+  if (!date || !state.beds.includes(bed)) {
+    return;
+  }
+  const change = handoverChange({ ...state, bed, date, logs: withBlockShares({ ...state, logs: state.logs || [] }).logs });
+  const { group, days, problem, cancel, shift } = change;
+  if (problem) {
+    notify(handoverProblemText(problem, date));
+    return;
+  }
+  if (!days) {
+    return;
+  }
+  const what = `${formatDate(from)} を ${formatDate(date)} に変えます（なくす畝 ${group.oldBeds.length} 本、できる畝 ${group.newBeds.length} 本）。${cancelText(cancel).replace("表示日", "その日")}`;
+  const way = `${Math.abs(days)} 日${days > 0 ? "後ろ" : "前"}`;
+  const answer = shift.length
+    ? await chooseAction({
+        message: `${what}新しい畝の計画の作業 ${shift.length} 件も、${way}へずらしますか。ずらさなければ、計画はそのままで、日程に指摘が出ることがあります。`,
+        choices: [
+          { action: "shift", label: `計画も${way}へずらす` },
+          { action: "keep", label: "計画はそのまま" },
+          { action: "cancel", label: "キャンセル" },
+        ],
+      })
+    : (await confirmAction({ message: what, name: shapeName(id), action: "この日に変える" })) && "keep";
+  if ((answer !== "shift" && answer !== "keep") || !state.beds.includes(bed)) {
+    return;
+  }
+  applyHandover(change, date, answer === "shift");
+  render();
+}
+
+function handoverProblemText(problem, date) {
+  if (problem.kind === "order") {
+    return problem.side === "old"
+      ? `なくす畝か区画ができたのが ${formatDate(problem.limit)} です。それより後の日にしてください。`
+      : `新しい畝か区画を ${formatDate(problem.limit)} になくします。それより前の日にしてください。`;
+  }
+  if (problem.kind === "new-log") {
+    return `新しい畝の作付に、${formatDate(problem.date)} の記録があります。${formatDate(problem.date)} より後にはできません。`;
+  }
+  if (problem.kind === "old-log") {
+    return `なくす畝の作付に、${formatDate(problem.date)} までの記録があります。${formatDate(problem.date)} より前にはできません。`;
+  }
+  const crops = problem.plantings.map((planting) => planting.crop_name || "品目なし").join("、");
+  return `なくす畝に、${formatDate(date)} より後に始まる作付（${crops}）があります。先にその作付を削除してください。`;
+}
+
+function applyHandover({ group, cancel, shift }, date, shifted) {
+  const from = group.date;
+  group.oldBeds.forEach((bed) => (bed.removed_on = date));
+  group.newBeds.forEach((bed) => (bed.start_date = date));
+  group.oldBlocks.forEach((block) => (block.end_date = date));
+  group.newBlocks.forEach((block) => (block.start_date = date));
+  const cancelled = cancel.map((work) => ({ ...work, cancelled_on: date, cancel_note: "畝をなくした" }));
+  const moved = shifted ? shift : [];
+  for (const row of [...cancelled, ...moved]) {
+    Object.assign(state.works.find((work) => work.id === row.id), row);
+  }
+  const blockNames = [...new Set([...group.oldBeds, ...group.newBeds].map((bed) => blockOf(bed)?.name || "区画"))].join("・");
+  record({
+    kind: "bed.handover",
+    target: ["block", (group.oldBeds[0] || group.newBeds[0]).block_id],
+    text: `${blockNames}の畝が入れ替わる日を変えた${cancelled.length ? `（古い計画の作業 ${cancelled.length} 件を取りやめ）` : ""}${moved.length ? `（新しい計画の作業 ${moved.length} 件をずらした）` : ""}`,
+    before: formatDate(from),
+    after: formatDate(date),
+  });
+  const blocks = [...group.oldBlocks, ...group.newBlocks];
+  const works = [...cancelled, ...moved];
+  // 畝・区画・作業の書き込みを、どれもこの操作の中で送る（await のあとに回すと、次の操作の ID で記録されることがある）
+  persist(() =>
+    Promise.all([
+      state.store.upsert("beds", [...group.oldBeds, ...group.newBeds]),
+      ...(blocks.length ? [state.store.upsert("blocks", blocks)] : []),
+      ...(works.length ? [state.store.upsert("works", works)] : []),
+    ])
+  );
+}
+
 // ---- 圃場とプラン ----
 // 圃場はいくつも持てる。外形、下絵、プランは圃場ごと。品目、肥料、作業の種類、開発日誌のメモは共通。
 // 圃場の中では、外形と下絵はすべてのプランで共通で、区域・区画・畝と日程をプランごとに持つ
@@ -4681,6 +4774,7 @@ async function startApp(user = "local") {
     renumberBeds,
     removeBed,
     removeBlockBeds,
+    changeHandover,
     deleteBed: (id) => {
       state.selected = id;
       return deleteSelectedShape();

@@ -5,6 +5,8 @@ import {
   areaStandard,
   bedAreas,
   bedRemoval,
+  handoverChange,
+  handoverGroup,
   compressedAxis,
   dayGap,
   defaultDilution,
@@ -1096,4 +1098,171 @@ test("畝をなくせるか: 記録の対象のどれかがこの畝の作付な
     { id: "l2", date: "2026-12-20", end_date: null },
   ];
   assert.equal(bedRemoval({ plantings, works: [], logs, date: "2026-12-04" }).last, "2026-12-10");
+});
+
+// 畝が入れ替わる日（古い畝をなくし、新しい畝ができる日）を 12/4 として、区画 A の畝 1・2 を、区画を引き直した区画 B の畝 3 に替える
+const handover = () => {
+  const rect = (x0, x1) => [[x0, 0], [x1, 0], [x1, 10], [x0, 10]];
+  const D = "2026-12-04";
+  return {
+    D,
+    blocks: [
+      { id: "A", shape: rect(0, 10), start_date: null, end_date: D },
+      { id: "B", shape: rect(0, 10), start_date: D, end_date: null },
+      { id: "C", shape: rect(20, 30), start_date: D, end_date: null }, // 同じ日に始まるが、離れた区画
+    ],
+    beds: [
+      { id: "b1", block_id: "A", seq: 1, shape: rect(1, 2), start_date: null, removed_on: D },
+      { id: "b2", block_id: "A", seq: 2, shape: rect(5, 6), start_date: null, removed_on: D },
+      { id: "b3", block_id: "B", seq: 1, shape: rect(1, 3), start_date: D, removed_on: null },
+      { id: "b9", block_id: "C", seq: 1, shape: rect(21, 22), start_date: D, removed_on: null },
+    ],
+    plantings: [
+      { id: "old", bed_id: "b1", seq: 1 },
+      { id: "new", bed_id: "b3", seq: 1 },
+      { id: "far", bed_id: "b9", seq: 1 },
+    ],
+  };
+};
+const ids = (items) => items.map((item) => item.id).sort();
+
+test("入れ替わる日: 古い畝からも新しい畝からも、同じ日に入れ替わる畝と区画をまとめる。離れた区画は入れない", () => {
+  const data = handover();
+  for (const bed of ["b1", "b2", "b3"]) {
+    const group = handoverGroup({ ...data, bed: data.beds.find((item) => item.id === bed) });
+    assert.equal(group.date, data.D);
+    assert.deepEqual([ids(group.oldBeds), ids(group.newBeds), ids(group.oldBlocks), ids(group.newBlocks)], [["b1", "b2"], ["b3"], ["A"], ["B"]], bed);
+  }
+  // 区画を引き直さず、なくした畝だけ（新しい畝はない）
+  const alone = { ...data, blocks: [{ ...data.blocks[0], end_date: null }], beds: data.beds.slice(0, 2) };
+  const group = handoverGroup({ ...alone, bed: alone.beds[0] });
+  assert.deepEqual([ids(group.oldBeds), group.newBeds, group.oldBlocks, group.newBlocks], [["b1", "b2"], [], [], []]);
+});
+
+test("入れ替わる日を後ろへ: 新しい側に新しい日より前の記録があれば変えられない。新しい側の計画をずらした写しを返す", () => {
+  const data = handover();
+  const work = (id, planting_id, start, end, extra = {}) => ({ id, planting_id, block_id: null, work_type: "ridge", seq: 1, plan_start: start, plan_end: end, cancelled_on: null, ...extra });
+  const works = [
+    work("ridge", "new", "2026-12-05", "2026-12-05"),
+    work("harvest", "new", "2026-12-20", "2026-12-31"),
+    work("gone", "new", "2026-12-06", "2026-12-06", { cancelled_on: "2026-12-01" }),
+    work("done", "new", "2026-12-04", "2026-12-04"),
+    work("undated", "new", null, null),
+    { ...work("till", null, "2026-12-04", "2026-12-04"), block_id: "B" }, // 新しい区画の作業
+    { ...work("far", "far", "2026-12-05", "2026-12-05") },
+    work("oldwork", "old", "2026-12-01", "2026-12-01"),
+  ];
+  const done = { id: "l1", date: "2026-12-04", end_date: null, targets: [{ planting_id: "new", work_id: "done", finishes: true }] };
+  const change = (date, logs = []) => handoverChange({ ...data, works, logs, bed: data.beds[0], date });
+  // 12/4 の記録（終えた作業）は、12/10 へ動かすとぶつかる
+  assert.deepEqual(change("2026-12-10", [done]).problem, { kind: "new-log", date: "2026-12-04" });
+  // 区画 B を対象にした記録もぶつかる。離れた区画の記録は見ない
+  const blockLog = (block_id) => ({ id: `l${block_id}`, date: "2026-12-06", end_date: null, targets: [{ block_id, label: block_id }] });
+  assert.deepEqual(change("2026-12-10", [blockLog("B")]).problem, { kind: "new-log", date: "2026-12-06" });
+  assert.equal(change("2026-12-10", [blockLog("C")]).problem, null);
+  // 新しい日と同じ日の記録は、新しい側のものとして認める
+  assert.equal(change("2026-12-06", [{ ...blockLog("B") }]).problem, null);
+  const result = change("2026-12-10");
+  assert.equal(result.days, 6);
+  assert.deepEqual(result.cancel, []);
+  assert.deepEqual(
+    result.shift.map((item) => [item.id, item.plan_start, item.plan_end]).sort(),
+    [
+      ["done", "2026-12-10", "2026-12-10"],
+      ["harvest", "2026-12-26", "2027-01-06"],
+      ["ridge", "2026-12-11", "2026-12-11"],
+      ["till", "2026-12-10", "2026-12-10"],
+    ]
+  );
+  // 同じ日なら何もしない
+  assert.deepEqual(change(data.D), { group: result.group, days: 0, problem: null, cancel: [], shift: [] });
+});
+
+test("入れ替わる日を前へ: 古い側の記録と後の作付があれば変えられない。古い計画の作業は取りやめにする", () => {
+  const data = handover();
+  const works = [
+    { id: "harvest", planting_id: "old", block_id: null, work_type: "harvest", seq: 1, plan_start: "2026-11-20", plan_end: "2026-12-03", cancelled_on: null },
+    { id: "ridge", planting_id: "new", block_id: null, work_type: "ridge", seq: 1, plan_start: "2026-12-05", plan_end: "2026-12-05", cancelled_on: null },
+  ];
+  const change = (date, logs = [], more = []) => handoverChange({ ...data, works: [...works, ...more], logs, bed: data.beds[2], date });
+  const result = change("2026-12-01");
+  assert.equal(result.problem, null);
+  assert.equal(result.days, -3);
+  assert.deepEqual(ids(result.cancel), ["harvest"]);
+  assert.deepEqual(result.shift.map((item) => item.plan_start), ["2026-12-02"]);
+  // 古い作付に 12/2 の記録があれば、12/1 へは動かせない。12/2 へは動かせる
+  const log = { id: "l1", date: "2026-12-02", end_date: null, targets: [{ planting_id: "old", work_id: null }] };
+  assert.deepEqual(change("2026-12-01", [log]).problem, { kind: "old-log", date: "2026-12-02" });
+  assert.equal(change("2026-12-02", [log]).problem, null);
+  // 古い畝（畝 2）に、新しい日より後に始まる作付がある
+  const late = { id: "late", planting_id: "late", block_id: null, work_type: "sow", seq: 1, plan_start: "2026-12-02", plan_end: "2026-12-02", cancelled_on: null };
+  const withLate = { ...data, plantings: [...data.plantings, { id: "late", bed_id: "b2", seq: 1 }], works: [...works, late], logs: [], bed: data.beds[0], date: "2026-12-01" };
+  assert.deepEqual(handoverChange(withLate).problem, { kind: "future", plantings: [withLate.plantings[3]] });
+});
+
+test("入れ替わる日: 古い畝ができる日より前、新しい畝をなくす日より後へは動かせない", () => {
+  const data = handover();
+  data.beds[1].start_date = "2026-10-01";
+  data.blocks[1].end_date = "2027-03-01";
+  const change = (date) => handoverChange({ ...data, works: [], logs: [], bed: data.beds[0], date }).problem;
+  assert.deepEqual(change("2026-10-01"), { kind: "order", side: "old", limit: "2026-10-01" });
+  assert.equal(change("2026-10-02"), null);
+  assert.deepEqual(change("2027-03-01"), { kind: "order", side: "new", limit: "2027-03-01" });
+  assert.equal(change("2027-02-28"), null);
+});
+
+test("入れ替わる日: 足した畝から、また足せる畝をたどる。古い区画は古い畝のある区画、新しい区画は新しい畝のある区画か古い区画と重なる区画", () => {
+  const rect = (x0, x1, y0 = 0, y1 = 10) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const D = "2026-12-04";
+  const blocks = [
+    { id: "A", shape: rect(0, 10), start_date: null, end_date: D },
+    { id: "A2", shape: rect(0, 10, 20, 30), start_date: null, end_date: D },
+    { id: "E", shape: rect(50, 60), start_date: null, end_date: D }, // 同じ日に終えるが、入れ替わる畝がない
+    { id: "B", shape: rect(0, 10, 5, 25), start_date: D, end_date: null },
+    { id: "B2", shape: rect(0, 10, -5, 3), start_date: D, end_date: null }, // 畝はまだないが、A と重なる
+    { id: "F", shape: rect(70, 80), start_date: D, end_date: null }, // 同じ日に始まるが、離れている
+  ];
+  // 並びの先にある畝は、あとの畝を足してから足せる（o3 は o2 と同じ区画、n2 は n1 と同じ区画）
+  const beds = [
+    { id: "o3", block_id: "A2", shape: rect(8, 9, 26, 29), start_date: null, removed_on: D },
+    { id: "n2", block_id: "B", shape: rect(5, 6, 11, 14), start_date: D, removed_on: null },
+    { id: "b1", block_id: "A", shape: rect(1, 2, 6, 9), start_date: null, removed_on: D },
+    { id: "n1", block_id: "B", shape: rect(1, 2, 8, 22), start_date: D, removed_on: null },
+    { id: "o2", block_id: "A2", shape: rect(1, 2, 21, 24), start_date: null, removed_on: D },
+    { id: "e1", block_id: "E", shape: rect(51, 52), start_date: null, removed_on: D },
+  ];
+  const group = handoverGroup({ blocks, beds, bed: beds[2] });
+  assert.deepEqual([ids(group.oldBeds), ids(group.newBeds), ids(group.oldBlocks), ids(group.newBlocks)], [["b1", "o2", "o3"], ["n1", "n2"], ["A", "A2"], ["B", "B2"]]);
+  // 古い区画が続くとき（区画を引き直していない）も、新しい畝のある新しい区画は入れる
+  const B3 = { id: "B3", shape: rect(0, 10, 0, 7), start_date: D, end_date: null };
+  const n3 = { id: "n3", block_id: "B3", shape: rect(1, 2, 2, 7), start_date: D, removed_on: null };
+  const kept = handoverGroup({ blocks: [{ ...blocks[0], end_date: null }, blocks[3], B3], beds: [...beds.slice(2, 4), n3], bed: beds[2] });
+  assert.deepEqual([ids(kept.newBeds), ids(kept.oldBlocks), ids(kept.newBlocks)], [["n1", "n3"], [], ["B", "B3"]]);
+});
+
+test("入れ替わる日: 動かせない区切りと記録は、いちばん近い日を返す。記録の対象のどれかが新しい側なら見る", () => {
+  const data = handover();
+  const beds = [...data.beds, { id: "b4", block_id: "A", seq: 4, shape: [[7, 0], [8, 0], [8, 10], [7, 10]], start_date: "2026-11-01", removed_on: data.D }];
+  data.beds[1].start_date = "2026-11-20";
+  data.blocks[1].end_date = "2027-01-10";
+  const later = { id: "b5", block_id: "B", seq: 5, shape: [[1, 0], [2, 0], [2, 10], [1, 10]], start_date: data.D, removed_on: "2027-02-01" };
+  const change = (date, logs = []) => handoverChange({ ...data, beds: [...beds, later], works: [], logs, bed: data.beds[0], date }).problem;
+  assert.deepEqual(change("2026-10-01"), { kind: "order", side: "old", limit: "2026-11-20" });
+  assert.deepEqual(change("2027-03-01"), { kind: "order", side: "new", limit: "2027-01-10" });
+  const log = (date, targets) => ({ id: `l${date}`, date, end_date: null, targets });
+  const logs = [
+    log("2026-12-08", [{ planting_id: "old" }, { planting_id: "new" }]),
+    log("2026-12-06", [{ planting_id: "far" }, { planting_id: "new" }]),
+    log("2026-12-05", [{ planting_id: "old" }]),
+    { id: "empty", date: "2026-12-05", end_date: null },
+  ];
+  assert.deepEqual(change("2026-12-10", logs), { kind: "new-log", date: "2026-12-06" });
+});
+
+test("入れ替わる日: ずらすのは新しい畝の作付と新しい区画の作業だけ。古い区画の作業はずらさない", () => {
+  const data = handover();
+  const work = (id, planting_id, block_id) => ({ id, planting_id, block_id, work_type: "rotary", seq: 1, plan_start: "2026-12-05", plan_end: "2026-12-05", cancelled_on: null });
+  const works = [work("new", "new", null), work("B", null, "B"), work("A", null, "A"), work("C", null, "C")];
+  const result = handoverChange({ ...data, works, logs: [], bed: data.beds[0], date: "2026-12-06" });
+  assert.deepEqual(ids(result.shift), ["B", "new"]);
 });

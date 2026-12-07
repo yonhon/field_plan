@@ -23,7 +23,7 @@ const MIN_WIDTH_M = 0.1;
 const DRAG_TOLERANCE_PX = 3;
 
 // ctx = { state, queueSave, cropColor, plantingOn, selection, open, refresh, flagged,
-//         appendBeds, createBeds, renumberBeds, removeBed, deleteBed, plantingStart, assignCrop }
+//         appendBeds, createBeds, renumberBeds, removeBed, deleteBed, changeHandover, plantingStart, assignCrop }
 let ctx = null;
 let view = null; // いま描いている図の寸法 { block, v, min, max, scale, strips }
 let drag = null;
@@ -142,6 +142,9 @@ export function renderStrip() {
   const onBed = sel.target !== "block" && state.beds.some((bed) => bed.id === sel.target);
   $("stripRemoveBtn").disabled = !onBed;
   $("stripDeleteBtn").disabled = !onBed;
+  // 入れ替わる日を変えるのは、なくす日かできる日のある畝を選んでいるときだけ
+  const picked = onBed && state.beds.find((bed) => bed.id === sel.target);
+  $("stripHandoverBtn").disabled = !(picked && (picked.removed_on || picked.start_date));
   if (!block) {
     draw(root(), "");
     return;
@@ -538,6 +541,10 @@ export function initStrip(context) {
   // 確認の答えを待ってから描き直す
   $("stripRemoveBtn").addEventListener("click", async () => {
     await ctx.removeBed(ctx.selection().target);
+    ctx.refresh();
+  });
+  $("stripHandoverBtn").addEventListener("click", async () => {
+    await ctx.changeHandover(ctx.selection().target);
     ctx.refresh();
   });
   $("stripDeleteBtn").addEventListener("click", async () => {

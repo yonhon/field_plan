@@ -1,6 +1,6 @@
 // 作業の記録の計算。画面（log-view.js）とテストから使う。
 // 記録はプランではなく圃場に付け、実際に使うプランの区画・畝・作付・作業へは ID でつなぐ。
-import { bedAngle, centroid, crossRange, polygonArea, rectSize } from "./geometry.js";
+import { bedAngle, centroid, crossRange, polygonArea, polygonsOverlap, rectSize } from "./geometry.js";
 import { addDays, diffDays, existsOn, isManagement, worksRange } from "./schedule.js";
 
 const bySeq = (a, b) => a.seq - b.seq;
@@ -353,6 +353,94 @@ export function bedRemoval({ plantings, works, logs, date }) {
     .filter((work) => work.plan_end && work.plan_end > date && !actuals.get(work.id)?.end)
     .map((work) => own.find((item) => item.id === work.id));
   return { last, future, cancel };
+}
+
+// 畝が入れ替わる日に、まとめて入れ替わる畝と区画。bed は、入れ替わる日をなくす日（removed_on）か、できる日（start_date）に
+// 持つ畝（どちらもあれば、なくす日）。古い畝は、その日になくす畝のうち、古い畝と同じ区画か、新しい畝と重なるもの。
+// 新しい畝は、その日にできる畝のうち、新しい畝と同じ区画か、古い畝と重なるもの。古い区画は、その日に終える区画のうち
+// 古い畝のあるもの。新しい区画は、その日に始まる区画のうち、新しい畝のあるものか、古い区画と重なるもの
+export function handoverGroup({ blocks, beds, bed }) {
+  const date = bed.removed_on || bed.start_date;
+  const olds = new Set(bed.removed_on ? [bed] : []);
+  const news = new Set(bed.removed_on ? [] : [bed]);
+  const joins = (item, same, other) =>
+    [...same].some((member) => member.block_id === item.block_id) || [...other].some((member) => polygonsOverlap(member.shape, item.shape));
+  // 足した畝から、また足せる畝が出るので、増えなくなるまで繰り返す
+  for (let size = 0; size !== olds.size + news.size; ) {
+    size = olds.size + news.size;
+    for (const item of beds) {
+      if (item.removed_on === date && joins(item, olds, news)) {
+        olds.add(item);
+      }
+      if (item.start_date === date && joins(item, news, olds)) {
+        news.add(item);
+      }
+    }
+  }
+  const oldBlocks = blocks.filter((block) => block.end_date === date && [...olds].some((item) => item.block_id === block.id));
+  const newBlocks = blocks.filter(
+    (block) =>
+      block.start_date === date &&
+      ([...news].some((item) => item.block_id === block.id) || oldBlocks.some((old) => polygonsOverlap(old.shape, block.shape)))
+  );
+  return { date, oldBeds: [...olds], newBeds: [...news], oldBlocks, newBlocks };
+}
+
+// 畝が入れ替わる日を to に変えられるか。logs は区画の記録を作付に付けた写し（withBlockShares の logs）。
+// 返り値は { group, days, problem, cancel, shift }。group は handoverGroup、days は動かす日数（後ろが正）。
+// problem は変えられない理由（なければ null）:
+//   { kind: "order", side, limit } 古い畝・区画ができる日より前（side は "old"）か、新しい畝・区画をなくす日より後
+//                                  （side は "new"）になる。limit はその日
+//   { kind: "new-log", date } 後ろへ動かすとき、新しい側に to より前の記録がある（date はいちばん早い日）
+//   { kind: "old-log", date } 前へ動かすとき、古い側に to より後まで続く記録がある（date はいちばん遅い日。bedRemoval の last）
+//   { kind: "future", plantings } 前へ動かすとき、古い畝に to より後に始まる作付がある（bedRemoval の future）
+// cancel は、前へ動かすときに取りやめにする古い作付の計画の作業（bedRemoval の cancel）。
+// shift は、新しい側の計画の作業（新しい畝の作付と新しい区画の作業。取りやめ・終えたもの・日付のないものを除く）を days 日ずらしたもの
+export function handoverChange({ blocks, beds, plantings, works, logs, bed, date }) {
+  const group = handoverGroup({ blocks, beds, bed });
+  const from = group.date;
+  const days = diffDays(from, date);
+  const result = { group, days, problem: null, cancel: [], shift: [] };
+  if (!days) {
+    return result;
+  }
+  // 日のない畝・区画（初めからある、なくさない）は、日付と比べると偽になるので入らない
+  const early = [...group.oldBeds, ...group.oldBlocks].map((item) => item.start_date).filter((start) => start >= date).sort().at(-1);
+  const late = [...group.newBeds, ...group.newBlocks].map((item) => item.removed_on || item.end_date).filter((end) => end <= date).sort()[0];
+  if (early) {
+    return { ...result, problem: { kind: "order", side: "old", limit: early } };
+  }
+  if (late) {
+    return { ...result, problem: { kind: "order", side: "new", limit: late } };
+  }
+  const newBedIds = new Set(group.newBeds.map((item) => item.id));
+  const newIds = new Set(plantings.filter((planting) => newBedIds.has(planting.bed_id)).map((planting) => planting.id));
+  const newBlockIds = new Set(group.newBlocks.map((block) => block.id));
+  if (days > 0) {
+    const first = logs
+      .filter((log) => log.date < date && (log.targets || []).some((target) => newIds.has(target.planting_id) || (isBlockTarget(target) && newBlockIds.has(target.block_id))))
+      .map((log) => log.date)
+      .sort()[0];
+    if (first) {
+      return { ...result, problem: { kind: "new-log", date: first } };
+    }
+  } else {
+    const oldBedIds = new Set(group.oldBeds.map((item) => item.id));
+    const removal = bedRemoval({ plantings: plantings.filter((planting) => oldBedIds.has(planting.bed_id)), works, logs, date });
+    if (removal.last) {
+      return { ...result, problem: { kind: "old-log", date: removal.last } };
+    }
+    if (removal.future.length) {
+      return { ...result, problem: { kind: "future", plantings: removal.future } };
+    }
+    result.cancel = removal.cancel;
+  }
+  const actuals = workActuals(logs);
+  result.shift = works
+    .filter((work) => !work.from_block && !work.cancelled_on && work.plan_start && !actuals.get(work.id)?.end)
+    .filter((work) => newIds.has(work.planting_id) || (!work.planting_id && newBlockIds.has(work.block_id)))
+    .map((work) => ({ ...work, plan_start: addDays(work.plan_start, days), plan_end: work.plan_end && addDays(work.plan_end, days) }));
+  return result;
 }
 
 // 定植・播種の仕様のうち、計画と実績で違うもの。planned は作付の値（なければ品目の値）

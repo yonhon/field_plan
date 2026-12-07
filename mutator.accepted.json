@@ -7,9 +7,17 @@
     "reason": "等価: usageTable の並び順（ingredientOrder）と上限・条件の入れ物は、pesticideCounts が数えた成分の名前でしか読まない。空の名前や余分な名前、重なった名前が入っても、表には出ない。条件の文の予備 \"\" を変えても \"(\" を含まない",
     "where": "app/logs.js:444:32 [] -> [\"Stryker was here!\"]"
   },
+  "14i7rf4ro1h": {
+    "reason": "A log without targets: a placeholder string as target has no planting_id and is not a block target, so it matches nothing, like an empty list",
+    "where": "app/logs.js:421:59 [] -> [\"Stryker was here!\"]"
+  },
   "1694o6i3ff4": {
     "reason": "等価: 使用量の形は単位を 1 つしか持てないので、リットルが 2 つある文は、全部を L にしても 1 つ目だけにしても形に合わず null になる",
     "where": "app/logs.js:695:14 /リットル/g -> /リットル/"
+  },
+  "17ciubct9sy": {
+    "reason": "handoverChange returns early when days is 0, so days > 0 and days >= 0 take the same branch",
+    "where": "app/logs.js:419:7 days > 0 -> days >= 0"
   },
   "17j9wblipz": {
     "reason": "等価: created_at がないときの予備。DB の記録はいつも created_at を持つ",
