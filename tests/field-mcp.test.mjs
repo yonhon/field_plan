@@ -188,12 +188,13 @@ test("get_plan: 配置、作付、苗数と肥料、集計", async () => {
   assert.deepEqual(data.other_plans, ["案 B"]);
   assert.deepEqual(data.zones.map((zone) => `${zone.name}/${zone.kind}`), ["有効圃場1/有効圃場", "物置/物置"]);
   const block = data.blocks[0];
-  assert.deepEqual([block.name, block.zone, block.area_sqm], ["区画1", "有効圃場1", 288]);
+  assert.deepEqual([block.block_id, block.name, block.zone, block.area_sqm], ["b1", "区画1", "有効圃場1", 288]);
   assert.deepEqual(block.works_before_ridging.map((item) => item.work), ["心土破砕", "ロータリー"]);
   const [bed1, bed2] = block.beds;
   assert.deepEqual([bed1.no, bed1.width_cm, bed1.length_m], [1, 70, 24]);
   // 24 m ÷ 0.15 m = 160 株 × 3 条。16.8 ㎡ × 12 kg ÷ 1,000 ÷ 15%
   const planting = bed1.plantings[0];
+  assert.equal(planting.planting_id, "p1");
   assert.deepEqual([planting.crop, planting.seedlings, planting.nitrogen_kg, planting.fertilizer, planting.fertilizer_kg], ["葉ネギ", 480, 0.2, "化成 15", 1.34]);
   assert.equal(planting.harvest_end, "2027-06-10");
   assert.deepEqual(planting.works.map((item) => `${item.work} ${item.start}`), ["畝立て 2027-04-10", "定植・播種 2027-04-12", "収穫 2027-05-20"]);
@@ -275,7 +276,8 @@ test("get_records: 記録を新しい順に、絞り込みと、取りやめた�
   const ridge = all.records[2];
   assert.equal(ridge.completes_planned_work, true);
   assert.equal(ridge.spec, "実畦の幅 70cm・畝の高さ 20cm");
-  assert.deepEqual(ridge.places, [{ place: "区画1 畝1 葉ネギ", crop: "葉ネギ", area_sqm: 31.2, planned: { start: "2027-04-10", end: "2027-04-11" } }]);
+  // 畝の対象は、作付の ID を返す（日記の MCP とは ID でやりとりする）
+  assert.deepEqual(ridge.places, [{ place: "区画1 畝1 葉ネギ", planting_id: "p1", crop: "葉ネギ", area_sqm: 31.2, planned: { start: "2027-04-10", end: "2027-04-11" } }]);
   // 防除は、資材と散布した液の量
   const spray = all.records[1];
   assert.deepEqual(spray.inputs, [{ kind: "農薬", text: "テスト乳剤 2000 倍 散布", amount: 3.1, unit: "mL" }]);
@@ -296,6 +298,10 @@ test("get_records: 記録を新しい順に、絞り込みと、取りやめた�
   assert.deepEqual((await inField("get_records", { place: "畝2" })).data.records.map((item) => item.date), ["2027-04-25", "2027-04-20"]);
   assert.deepEqual((await inField("get_records", { from: "2027-04-12", to: "2027-04-24" })).data.records.map((item) => item.date), ["2027-04-20"]);
   assert.match((await inField("get_records", { from: "4/1" })).text, /YYYY-MM-DD/);
+  // 区画を対象にした記録は、区画の ID を返す
+  const blockLog = { ...DATA.workLogs[2], id: "lb", targets: [{ id: "xb", log_id: "lb", planting_id: null, bed_id: null, block_id: "b1", work_id: null, label: "区画1", crop_name: "", area_m2: 288, spray_l: null }] };
+  const withBlock = setup({ data: { ...DATA, workLogs: [blockLog] } });
+  assert.deepEqual((await withBlock.inField("get_records")).data.records[0].places, [{ place: "区画1", block_id: "b1", area_sqm: 288 }]);
   // 記録のない圃場
   assert.deepEqual((await call("get_records", { field: "別の圃場" })).data.records, []);
 });
@@ -347,7 +353,7 @@ test("管理作業: 計画に management の印、株の手入れは中身を名
 test("get_pesticide_usage: 作付ごとの使用回数と上限", async () => {
   const { inField, call } = setup();
   const usage = (await inField("get_pesticide_usage")).data;
-  assert.deepEqual(usage.plantings.map((item) => [item.place, item.crop]), [["区画1 畝1", "葉ネギ"], ["区画1 畝2", "名前だけの品目"]]);
+  assert.deepEqual(usage.plantings.map((item) => [item.planting_id, item.place, item.crop]), [["p1", "区画1 畝1", "葉ネギ"], ["p2", "区画1 畝2", "名前だけの品目"]]);
   const negi = usage.plantings[0];
   assert.deepEqual(negi.sprays, [{ date: "2027-04-20", products: ["テスト乳剤 2000 倍 散布"] }]);
   assert.deepEqual(negi.ingredients, [{ name: "成分A", count: 1, max: 3, condition: "3回以内(植付前は1回以内)" }]);

@@ -4,7 +4,7 @@
 // SUPABASE_DB_URL、SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY は Edge Functions の実行環境に自動で設定される。
 // diary スキーマは API に公開していないので、DB に直接つないで読む。
 import postgres from "npm:postgres@3.4.5";
-import { createDataSource } from "./data.js";
+import { createDataSource, withTargets } from "./data.js";
 import { createMcpHandler } from "./mcp.js";
 import { createPhotoStore } from "./photos.js";
 
@@ -27,7 +27,23 @@ const data = createDataSource({
              '{}'::jsonb as labels, null as tag_source, body, '{}'::text[] as images,
              '{}'::jsonb as photo_meta
       from diary.messages`;
-    return [...sections, ...messages];
+    // 日記の対象の、今の名前と圃場（作付は「区画 畝 品目」。field_plan の画面と同じ形）
+    const places = await sql`
+      select p.id::text as id, 'planting' as kind, f.name as field, b.id::text as block_id,
+             trim(b.name || ' 畝' || bd.seq || ' ' || coalesce(p.crop_name, '')) as name
+      from field.plantings p
+      join field.beds bd on bd.id = p.bed_id
+      join field.blocks b on b.id = bd.block_id
+      join field.plans pl on pl.id = p.plan_id
+      join field.fields f on f.id = pl.field_id
+      union all
+      select b.id::text, 'block', f.name, b.id::text, b.name
+      from field.blocks b
+      join field.plans pl on pl.id = b.plan_id
+      join field.fields f on f.id = pl.field_id`;
+    // deno-lint-ignore no-explicit-any
+    const byId = new Map(places.map((row: any) => [row.id, { kind: row.kind, field: row.field, name: row.name, block_id: row.block_id }]));
+    return [...withTargets(sections, byId), ...messages];
   },
 });
 

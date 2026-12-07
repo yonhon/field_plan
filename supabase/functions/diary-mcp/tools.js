@@ -21,16 +21,19 @@ const PHOTO_KINDS = [
 ];
 const TAG_STATUS = { manual: "本人が直した", claude: "推定" };
 
-// 記録のタグ。日記の節は labels から、LINE は crops と work から。targets（対象）は表示名の並び
+// 記録のタグ。日記の節は labels から、LINE は crops と work から。対象（targets）は targetsOf
 export function tagsOf(r, kind) {
-  if (kind === "targets") {
-    return (r.labels?.targets || []).map((t) => t.label);
-  }
   if (r.labels && Object.keys(r.labels).length) {
     return r.labels[kind] || [];
   }
   return (kind === "crops" ? r.crops : kind === "work" ? r.work : null) || [];
 }
+
+// 日記の節の対象（field_plan の作付か区画）。id で field-mcp とやりとりし、name（今の名前）と field（圃場）は人に見せるため。
+// 名前は、data.js の withTargets が ID から引いた今の名前（プランから消えたものは、付けたときの名前）
+export const targetsOf = (r) =>
+  (r.labels?.targets || []).map((t) => ({ id: t.id, kind: t.kind, ...(t.field ? { field: t.field } : {}), name: t.name ?? t.label, block_id: t.block_id }));
+const targetView = ({ block_id, ...rest }) => rest;
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const SOURCES = ["日記", "LINE"];
@@ -111,25 +114,14 @@ function resolveName(names, query, label) {
 
 const resolveTag = (records, kind, query, label) => resolveName([...new Set(records.flatMap((r) => tagsOf(r, kind)))], query, label);
 
-// 対象（作付か区画）。表示名（「区画1 畝12 トマト」）の一部で探し、当たった表示名をすべて返す
-function resolveTargets(records, query) {
-  if (query == null || query === "") {
-    return null;
+// 対象（作付か区画）の ID で探す。区画の ID なら、その区画の中の作付を指す節も合う（アプリの日記の絞り込みと同じ）
+function targetArg(args) {
+  if (args.target != null && args.target !== "") {
+    throw new ToolInputError(
+      "対象は名前では探せません（畝の番号は振り直されることがあり、ほかの圃場にも同じ名前があります）。field-mcp の get_plan などで作付か区画の id を確かめ、target_id に渡してください。list_topics の targets にも、日記の対象の id と今の名前があります。",
+    );
   }
-  const names = [...new Set(records.flatMap((r) => tagsOf(r, "targets")))];
-  // 空白で区切った語が、表示名の語とすべて一致するものを先に探す（「区画1 畝1」が畝12 に当たらないように）。
-  // 当たらなければ、空白を除いた部分一致で探す（「区画1畝12」「トマ」）
-  const words = normalize(query).split(/\s+/).filter(Boolean);
-  const exact = names.filter((n) => {
-    const own = normalize(n).split(/\s+/);
-    return words.every((w) => own.includes(w));
-  });
-  const q = words.join("");
-  const hits = exact.length ? exact : names.filter((n) => normalize(n).replace(/\s+/g, "").includes(q));
-  if (!hits.length) {
-    throw new ToolInputError(`対象「${query}」は記録にありません。指定できるのは: ${names.join("、") || "（なし）"}`);
-  }
-  return hits;
+  return args.target_id == null || args.target_id === "" ? null : String(args.target_id);
 }
 
 function inRange(records, args) {
@@ -170,7 +162,7 @@ function view(r) {
     issues: listOrUndefined(tagsOf(r, "issues")),
     stage: listOrUndefined(tagsOf(r, "stage")),
     topic: listOrUndefined(tagsOf(r, "topic")),
-    targets: listOrUndefined(tagsOf(r, "targets")),
+    targets: listOrUndefined(targetsOf(r).map(targetView)),
     tags: TAG_STATUS[r.tag_source] ?? "まだ付いていない",
     body: r.body,
     image_count: r.images.length,
@@ -180,6 +172,20 @@ function view(r) {
 }
 
 const listOrUndefined = (list) => (list.length ? list : undefined);
+
+function countTargets(records) {
+  const map = new Map();
+  for (const r of records) {
+    for (const target of targetsOf(r)) {
+      const e = map.get(target.id) || { ...targetView(target), records: 0, first_date: r.date, last_date: r.date };
+      e.records += 1;
+      if (r.date < e.first_date) e.first_date = r.date;
+      if (r.date > e.last_date) e.last_date = r.date;
+      map.set(target.id, e);
+    }
+  }
+  return [...map.values()].sort((a, b) => b.records - a.records);
+}
 
 function countBy(records, names) {
   const map = new Map();
@@ -229,7 +235,8 @@ export const TOOLS = [
       return {
         sources: countBy(records, (r) => [r.source]),
         ...Object.fromEntries(KINDS.map(([kind]) => [kind, countBy(records, (r) => tagsOf(r, kind))])),
-        targets: countBy(diary, (r) => tagsOf(r, "targets")),
+        // 対象は ID ごとに数える（同じ名前でも、圃場や時期が違えば別の作付）
+        targets: countTargets(diary),
         diary_tags: countBy(diary, (r) => [TAG_STATUS[r.tag_source] ?? "まだ付いていない"]),
         photo_tags: Object.fromEntries([...PHOTO_KINDS.map(([kind]) => kind), "use"].map((kind) => [kind, photoCount(kind)])),
         line_groups: countBy(line, (r) => [r.group_name]),
@@ -241,7 +248,7 @@ export const TOOLS = [
     name: "search_diary",
     title: "記録を検索",
     description:
-      "条件に合う記録（日記の節と LINE のメッセージ）を新しい順に返します。query は空白区切りのキーワードで、すべてを含む記録だけが対象です（ひらがな・カタカナ、全角・半角の違いは無視）。crop・work・place・issue・stage・topic は list_topics にある名前で、target は作付か区画の表示名の一部で絞り込みます。作物と作業のほかのタグは日記の節にだけあります。条件はどれも省略できます。image_count が 1 以上の節の写真は、get_photos で見られます。",
+      "条件に合う記録（日記の節と LINE のメッセージ）を新しい順に返します。query は空白区切りのキーワードで、すべてを含む記録だけが対象です（ひらがな・カタカナ、全角・半角の違いは無視）。crop・work・place・issue・stage・topic は list_topics にある名前で、target_id は作付か区画の ID（field-mcp が返す planting_id か block_id）で絞り込みます。区画の ID なら、その区画の作付を対象にした節も入ります。作物と作業のほかのタグは日記の節にだけあります。条件はどれも省略できます。image_count が 1 以上の節の写真は、get_photos で見られます。",
     inputSchema: {
       type: "object",
       properties: {
@@ -252,7 +259,7 @@ export const TOOLS = [
         issue: { type: "string", description: "症状・病害虫。例: 「カメムシ」「萎れ・立枯れ」" },
         stage: { type: "string", description: "生育段階。例: 「発芽」「収穫期」" },
         topic: { type: "string", description: "話題。例: 「講義・研修」「販売・出荷先」" },
-        target: { type: "string", description: "対象の作付か区画（field_plan の表示名の一部）。例: 「区画1 畝12」「トマト」" },
+        target_id: { type: "string", description: "対象の作付か区画の ID。field-mcp の get_plan などが返す planting_id か block_id、または list_topics の targets の id" },
         source: { type: "string", enum: SOURCES, description: "「日記」か「LINE」のどちらかだけを探すとき" },
         sender: { type: "string", description: "LINE の送信者（名前の一部でよい）。指定すると LINE だけが対象になる" },
         ...RANGE_PROPS,
@@ -262,7 +269,7 @@ export const TOOLS = [
     run(records, args) {
       const limit = intArg(args.limit, { def: 20, min: 1, max: 50, name: "limit" });
       const picked = KINDS.map(([kind, arg, label]) => [kind, arg, resolveTag(records, kind, args[arg], label)]).filter(([, , name]) => name);
-      const targets = resolveTargets(records, args.target);
+      const targetId = targetArg(args);
       const sender = normalize(args.sender).trim();
       const source = sender ? "LINE" : sourceArg(args.source);
       const terms = normalize(args.query).split(/\s+/).filter(Boolean);
@@ -270,7 +277,7 @@ export const TOOLS = [
         .filter((r) => !source || r.source === source)
         .filter((r) => !sender || normalize(r.sender).includes(sender))
         .filter((r) => picked.every(([kind, , name]) => tagsOf(r, kind).includes(name)))
-        .filter((r) => !targets || tagsOf(r, "targets").some((t) => targets.includes(t)))
+        .filter((r) => !targetId || targetsOf(r).some((t) => t.id === targetId || t.block_id === targetId))
         .filter((r) => {
           const text = haystack(r);
           return terms.every((t) => text.includes(t));
@@ -280,7 +287,7 @@ export const TOOLS = [
         conditions: {
           query: terms.join(" ") || undefined,
           ...Object.fromEntries(picked.map(([, arg, name]) => [arg, name])),
-          target: targets ?? undefined,
+          target_id: targetId ?? undefined,
           source: source ?? undefined,
           sender: sender || undefined,
         },

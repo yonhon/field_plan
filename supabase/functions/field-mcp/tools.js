@@ -243,6 +243,7 @@ export const TOOLS = [
         other_plans: data.plans.filter((plan) => plan.id !== part.plan.id).map((plan) => plan.name),
         zones: part.zones.map((zone) => ({ name: part.zoneName(zone), kind: ZONE_KINDS[zone.kind], area_sqm: round(polygonArea(zone.shape)) })),
         blocks: blocks.map((block) => ({
+          block_id: block.id,
           name: block.name,
           zone: part.zoneName(part.zones.find((zone) => zone.id === block.zone_id)),
           area_sqm: round(polygonArea(block.shape)),
@@ -268,6 +269,7 @@ export const TOOLS = [
                     const fertilizer = crop ? data.fertilizers.find((item) => item.id === crop.fertilizer_id) || null : null;
                     const numbers = plantingNumbers(bed.shape, crop, fertilizer, plantingSpec(planting, crop, data.workLogs || []));
                     return {
+                      planting_id: planting.id,
                       no: planting.seq,
                       crop: crop ? cropLabel(crop) : planting.crop_name || "品目なし",
                       ...(numbers.seedlings !== null ? { seedlings: numbers.seedlings } : {}),
@@ -495,6 +497,8 @@ export const TOOLS = [
                 const planned = plannedOf(target);
                 return {
                   place: target.label,
+                  // 畝の対象は作付の ID、区画を対象にした記録は区画の ID（畝の対象も区画の ID を持つが、返さない）
+                  ...(target.planting_id ? { planting_id: target.planting_id } : target.block_id ? { block_id: target.block_id } : {}),
                   ...(target.crop_name ? { crop: target.crop_name } : {}),
                   ...(target.area_m2 != null ? { area_sqm: round(Number(target.area_m2)) } : {}),
                   ...(target.spray_l != null ? { spray_liters: round(Number(target.spray_l), 2) } : {}),
@@ -521,7 +525,7 @@ export const TOOLS = [
         ...(records.length > shown.length ? { more_records: records.length - shown.length, hint: "from と to で期間を絞ると、残りの記録を読めます。" } : {}),
         cancelled_works: cancelled,
         note:
-          "places の place は、記録した時点の名前です。planned は、その畝で、この記録がつながる計画の作業の予定日です（計画にない作業にはありません）。completes_planned_work が true なら、つながる計画の作業をこの記録で終えています。other_places は、同じ記録のうち、絞り込みに合わなかった畝の数です。何日かかかった作業は 1 件の記録で、date が始めた日、end_date が終えた日（days は日数）です。completes_planned_work が false で end_date がある記録は、作業の途中で、end_date まで進んだことを表します。以前は日ごとに 1 件ずつ記録していたので、古い記録には同じ作業が日ごとに並ぶことがあります。cancelled_works は、取りやめた計画の作業です。",
+          "places の place は、記録した時点の名前です（畝の番号は、あとで振り直されることがあります）。今の作付・区画は planting_id と block_id で照らしてください。planned は、その畝で、この記録がつながる計画の作業の予定日です（計画にない作業にはありません）。completes_planned_work が true なら、つながる計画の作業をこの記録で終えています。other_places は、同じ記録のうち、絞り込みに合わなかった畝の数です。何日かかかった作業は 1 件の記録で、date が始めた日、end_date が終えた日（days は日数）です。completes_planned_work が false で end_date がある記録は、作業の途中で、end_date まで進んだことを表します。以前は日ごとに 1 件ずつ記録していたので、古い記録には同じ作業が日ごとに並ぶことがあります。cancelled_works は、取りやめた計画の作業です。",
       };
     },
   },
@@ -563,6 +567,7 @@ export const TOOLS = [
           const table = usageTable(logs, planting.id, planting.crop_name);
           const harvestFrom = firstHarvestDay(logs, planting.id, planting.crop_name);
           return {
+            planting_id: planting.id,
             place,
             crop: planting.crop_name || "品目なし",
             sprays: [...sprays]

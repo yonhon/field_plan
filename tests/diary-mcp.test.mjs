@@ -2,7 +2,7 @@
 // 本物の日記は使わない。日も見出しも言葉も、ここで作ったもの。
 import { test } from "./test-api.mjs";
 import assert from "node:assert/strict";
-import { createDataSource } from "../supabase/functions/diary-mcp/data.js";
+import { createDataSource, withTargets } from "../supabase/functions/diary-mcp/data.js";
 import { createMcpHandler } from "../supabase/functions/diary-mcp/mcp.js";
 import { createPhotoStore } from "../supabase/functions/diary-mcp/photos.js";
 import { photoPath } from "../supabase/functions/diary-mcp/tools.js";
@@ -272,9 +272,10 @@ test("search_diary は、場所・症状・生育段階などのタグと、作�
   assert.equal(place.data.records[0].tags, "本人が直した");
   assert.deepEqual(place.data.records[0].issues, ["萎れ・立枯れ"]);
 
-  const target = await call("search_diary", { target: "区画1畝12" });
+  const target = await call("search_diary", { target_id: "p10" });
   assert.deepEqual(ids(target.data.records), ["2026-10-15-01"]);
-  assert.deepEqual(target.data.records[0].targets, ["区画1 畝12 トマト"]);
+  assert.deepEqual(target.data.records[0].targets, [{ id: "p10", kind: "planting", name: "区画1 畝12 トマト" }]);
+  assert.equal(target.data.conditions.target_id, "p10");
   assert.equal(target.data.records[0].tags, "推定");
 
   const both = await call("search_diary", { crop: "トマト", stage: "発芽" });
@@ -289,14 +290,18 @@ test("search_diary は、場所・症状・生育段階などのタグと、作�
   const wrong = await call("search_diary", { issue: "うどんこ病" });
   assert.ok(wrong.isError);
   assert.match(wrong.text, /萎れ・立枯れ/);
-  assert.ok((await call("search_diary", { target: "区画9" })).isError);
+  // 対象のない ID は 0 件。名前では探せない（field-mcp の ID を使うよう知らせる）
+  assert.equal((await call("search_diary", { target_id: "p99" })).data.total, 0);
+  const byName = await call("search_diary", { target: "区画1 畝12" });
+  assert.ok(byName.isError);
+  assert.match(byName.text, /target_id/);
 });
 
 test("list_topics は、タグごとの件数と、写真のタグごとの枚数を返す", async () => {
   const { call } = setup({ records: TAGGED });
   const t = (await call("list_topics")).data;
   assert.deepEqual(t.place.map((e) => e.name), ["露地A", "ハウスA"]);
-  assert.deepEqual(t.targets.map((e) => e.name), ["区画1 畝12 トマト"]);
+  assert.deepEqual(t.targets.map(({ id, name, records }) => [id, name, records]), [["p10", "区画1 畝12 トマト", 1]]);
   assert.deepEqual(t.diary_tags.map((e) => [e.name, e.records]), [["推定", 1], ["本人が直した", 1], ["まだ付いていない", 1]]);
   assert.deepEqual(t.photo_tags.use, [{ name: "記事向き", photos: 1 }, { name: "記録向き", photos: 1 }]);
   assert.deepEqual(t.crops.map((e) => e.name), ["トマト", "レタス", "ジャガイモ"]);
@@ -324,10 +329,42 @@ test("get_photos は写真のタグも返す", async () => {
   assert.deepEqual(summary.photos[0].tags, { crops: ["トマト"], stage: ["発芽"], subject: ["芽・苗"], use: "記事向き" });
 });
 
-test("対象は、語が一致する作付を先に探す（「区画1 畝1」は畝12 に当たらない）", async () => {
-  const at = (id, label) => diary(id, ["x"], [], [], "x", { tag_source: "claude", labels: { targets: [{ kind: "planting", id, label }] } });
-  const { call } = setup({ records: [at("2026-10-01-01", "区画1 畝1 セロリ"), at("2026-10-02-01", "区画1 畝12 トマト")] });
-  assert.deepEqual(ids((await call("search_diary", { target: "区画1 畝1" })).data.records), ["2026-10-01-01"]);
-  assert.deepEqual(ids((await call("search_diary", { target: "区画1畝12" })).data.records), ["2026-10-02-01"]);
-  assert.deepEqual(ids((await call("search_diary", { target: "トマ" })).data.records), ["2026-10-02-01"]);
+test("対象は ID で探し、今の名前と圃場を返す。区画の ID なら、区画の中の作付を指す節も合う。同じ名前でも ID が違えば別の対象", async () => {
+  const at = (id, targets) => diary(id, ["x"], [], [], "x", { tag_source: "claude", labels: { targets } });
+  // 付けたときは畝13 だったキャベツが、振り直しで畝15 になった。当間にも同じ名前の区画1 がある
+  const places = new Map([
+    ["cab", { kind: "planting", field: "農大露地", name: "区画2 畝15 キャベツ", block_id: "k2" }],
+    ["new", { kind: "planting", field: "農大露地", name: "区画2 畝13", block_id: "k2" }],
+    ["k2", { kind: "block", field: "農大露地", name: "区画2", block_id: "k2" }],
+    ["tom1", { kind: "planting", field: "農大露地", name: "区画1 畝3 トマト", block_id: "k1" }],
+    ["tom2", { kind: "planting", field: "当間", name: "区画1 畝3 トマト", block_id: "t1" }],
+  ]);
+  const records = withTargets(
+    [
+      at("2026-11-01-01", [{ kind: "planting", id: "cab", label: "区画2 畝13 キャベツ" }]),
+      at("2026-12-07-01", [{ kind: "planting", id: "new", label: "区画2 畝13" }]),
+      at("2026-11-02-01", [{ kind: "block", id: "k2", label: "区画2" }]),
+      at("2026-11-03-01", [{ kind: "planting", id: "tom1", label: "区画1 畝3 トマト" }]),
+      at("2026-11-04-01", [{ kind: "planting", id: "tom2", label: "区画1 畝3 トマト" }]),
+      at("2026-11-05-01", [{ kind: "planting", id: "gone", label: "区画9 畝1 ナス" }]), // プランから消えた作付
+    ],
+    places
+  );
+  const { call } = setup({ records });
+  const find = async (id) => ids((await call("search_diary", { target_id: id })).data.records);
+  // 付けたときの名前が同じ「区画2 畝13」でも、キャベツと新しい畝は別
+  assert.deepEqual(await find("cab"), ["2026-11-01-01"]);
+  assert.deepEqual(await find("new"), ["2026-12-07-01"]);
+  assert.deepEqual((await call("search_diary", { target_id: "cab" })).data.records[0].targets, [{ id: "cab", kind: "planting", field: "農大露地", name: "区画2 畝15 キャベツ" }]);
+  // 区画の ID は、区画を指す節と、区画の中の作付を指す節
+  assert.deepEqual(await find("k2"), ["2026-12-07-01", "2026-11-02-01", "2026-11-01-01"]);
+  // 同じ名前でも、圃場が違えば別
+  assert.deepEqual(await find("tom2"), ["2026-11-04-01"]);
+  const topics = (await call("list_topics")).data.targets;
+  assert.deepEqual(
+    topics.filter((e) => e.name === "区画1 畝3 トマト").map((e) => [e.id, e.field]),
+    [["tom1", "農大露地"], ["tom2", "当間"]]
+  );
+  // プランから消えた作付は、付けたときの名前のまま
+  assert.deepEqual(topics.find((e) => e.id === "gone"), { id: "gone", kind: "planting", name: "区画9 畝1 ナス", records: 1, first_date: "2026-11-05", last_date: "2026-11-05" });
 });
