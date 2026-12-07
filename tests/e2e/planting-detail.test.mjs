@@ -343,11 +343,9 @@ test("なくした畝と新しい畝: 欄と前後のリンクは表示日にあ
   await page.waitFor(`document.querySelector("#plantingBody .view-date-input").value === "2026-12-04" && document.getElementById("viewDate").value === "2026-12-04"`, "表示日が変わる");
   const pickerLabels = () => page.run(`[...document.getElementById("schedulePicker").options].filter((option) => option.value.startsWith("bed:")).map((option) => option.textContent).join("/")`);
   await page.waitFor(`document.getElementById("schedulePicker").textContent.includes("でなくした")`, "なくした畝が欄に出る");
-  // 畝の番号は、位置で振り直してある（畝3 の場所は、なくした畝1 のとなり）
-  assert.equal(await pickerLabels(), "A 畝2 新菜/A 畝3 試験菜/A 畝1 試験菜（12/4 でなくした）");
-  assert.equal(await goLinks(), "pl2");
-  await open("pl2");
-  assert.equal(await goLinks(), "pl3,pl1");
+  // 畝の番号は振り直さない（畝3 は、なくした畝1 の場所でも 3 のまま）
+  assert.equal(await pickerLabels(), "A 畝2 試験菜/A 畝3 新菜/A 畝1 試験菜（12/4 でなくした）");
+  assert.equal(await goLinks(), "pl2,pl1");
   // 欄から開いて日程の画面に戻ると、図にない畝1 ではなく区画を選び、畝のボタンは使えない
   await page.setValue("#schedulePicker", "bed:bed1");
   await page.waitFor(`location.hash === "#detail/planting/pl1"`, "畝1 の作付を開く");
@@ -355,5 +353,13 @@ test("なくした畝と新しい畝: 欄と前後のリンクは表示日にあ
   await page.waitFor(`document.querySelectorAll("#strip .strip-bed").length === 2`, "図は表示日にある畝だけ");
   assert.equal(await page.run(`document.querySelector("#strip .strip-bed.is-selected")`), null);
   assert.equal(await page.run(`document.getElementById("stripRemoveBtn").disabled && document.getElementById("stripDeleteBtn").disabled`), true);
+  // 工程表の畝も欄と同じ: 表示日にある畝と、表示日になくした畝だけ
+  await page.setValue("#schedulePicker", "all");
+  const ganttBeds = () => page.run(`[...document.querySelectorAll("#gantt .gantt-row[data-bed]")].map((row) => row.dataset.bed).join()`);
+  await page.waitFor(`document.querySelectorAll("#gantt .gantt-row[data-bed]").length === 3`, "12/4 は畝1 も出る");
+  assert.equal(await ganttBeds(), "bed2,bed3,bed1");
+  await page.setValue("#ganttDate .view-date-input", "2026-12-07");
+  await page.waitFor(`document.querySelectorAll("#gantt .gantt-row[data-bed]").length === 2`, "12/7 は前になくした畝1 を出さない");
+  assert.equal(await ganttBeds(), "bed2,bed3");
   assert.deepEqual(page.errors, []);
 });

@@ -39,7 +39,7 @@ test("選んだ畝を完全に削除: キャンセルなら残り、削除する
   await page.click("#stripDeleteBtn");
   await page.click(CONFIRM);
   await waitBeds("bed2,bed3");
-  assert.equal(await labels(), "1/2", "番号は左から振り直す");
+  assert.equal(await labels(), "2/3", "残った畝の番号は変えない");
   assert.equal(await page.run(`document.getElementById("stripDeleteBtn").disabled`), true);
   await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).beds.length === 2`, "削除の保存");
   assert.deepEqual(page.errors, []);
@@ -258,7 +258,9 @@ test("品目を選んで図の＋で足す: 畝と作付が保存される", opt
   const data = await page.saved();
   assert.equal(data.beds.length, 3);
   assert.equal(data.plantings[0].crop_name, "試験菜");
-  await page.waitFor(`document.querySelector("#strip").textContent.includes("2 試験菜")`, "足した畝が左から 2 本目になる");
+  // 足した畝は左から 2 本目だが、番号は区画の続きの 3（今ある畝の番号は変えない）
+  assert.equal(await shownBeds(), `bed1,${data.beds.find((bed) => bed.seq === 3).id},bed2`);
+  await page.waitFor(`document.querySelector("#strip").textContent.includes("3 試験菜")`, "足した畝は畝3");
   assert.deepEqual(page.errors, []);
 });
 

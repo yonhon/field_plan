@@ -389,11 +389,10 @@ function setViewEdge(k, part, index) {
   dirs[k] = Math.round((((edgeOutward(points, index) + 180) % 360) + 360) % 360 * 100) / 100;
   state.field.view_dirs = dirs;
   queueSave("field");
-  state.blocks.forEach((block) => renumberBlock(block.id));
   record({
     kind: "field.view",
     plan: false,
-    text: `視点 ${k + 1} を、圃場の${edgeName(part, index)}（${edgeSide(points, index)}）に変更。畝の番号は、視点から見て左から順`,
+    text: `視点 ${k + 1} を、圃場の${edgeName(part, index)}（${edgeSide(points, index)}）に変更（畝の番号は変えない）`,
   });
   render();
   renderSchedule();
@@ -1040,7 +1039,7 @@ function renderSelection() {
     });
     const square = turnGap(viewDirs()[0], viewDirs()[1]);
     $("viewNote").textContent =
-      "その辺の外に立って、圃場を見ます。図に矢印が出ます。畝の長い辺が視点 1 の見る向きに近ければ視点 1 から、直角に近ければ視点 2 から見ます。日程の「区画と畝」の図の左右、畝の手前と奥、畝の番号（左から順）が、この視点で決まります。" +
+      "その辺の外に立って、圃場を見ます。図に矢印が出ます。畝の長い辺が視点 1 の見る向きに近ければ視点 1 から、直角に近ければ視点 2 から見ます。日程の「区画と畝」の図の左右、畝の手前と奥、新しく足す畝の番号の順（左から順）が、この視点で決まります。" +
       (state.field.outline.length > 1 ? " 外形が離れた部分に分かれているときは、どの部分の辺でも選べ、2 つの視点がすべての部分の畝の並びを決めます。" : "") +
       (square < 45 || square > 135 ? " いまの 2 つの視点は向きが近すぎます。視点 2 には、視点 1 と直角の辺を選んでください。" : "");
   } else if (kind === "zone") {
@@ -2264,7 +2263,6 @@ async function deleteSelectedShape() {
     forgetBlocks([id]);
   } else {
     forgetBeds([id]);
-    renumberBlock(item.block_id);
   }
   // 消した畝の分は、上で記録に当てはめたので、あとで尋ねない（消したあとの形を、前の形にする）
   resetAreaBase();
@@ -2588,20 +2586,22 @@ function addBedsToBlock(block, options) {
   return created;
 }
 
-// 形の決まった畝を区画に足す。番号は、いまある畝の続き。足した畝を返す
+// 形の決まった畝を区画に足す。足した畝を、shapes の順に返す。
+// 番号は、その区画で使ったいちばん大きい番号（なくした畝の番号も入れる）の続きを、足す畝の左から順に振る。
+// 今ある畝の番号は変えない。一度使った番号は欠番にし、同じ区画で同じ名前の畝を 2 度作らない（2026-12-07。docs/decisions.md）
 function createBeds(blockId, shapes) {
   const mine = state.beds.filter((bed) => bed.block_id === blockId);
   // 前に畝があった場所に置くときは、表示日からの畝にする
   const former = mine.filter((bed) => !bedExists(bed));
-  let seq = Math.max(0, ...mine.map((bed) => bed.seq));
+  const last = Math.max(0, ...mine.map((bed) => bed.seq));
+  const seqs = new Map(leftToRight(shapes).map((index, rank) => [index, last + rank + 1]));
   const now = new Date().toISOString();
-  const beds = shapes.map((shape) => {
-    seq += 1;
+  const beds = shapes.map((shape, index) => {
     return {
       id: crypto.randomUUID(),
       plan_id: state.plan.id,
       block_id: blockId,
-      seq,
+      seq: seqs.get(index),
       shape,
       start_date: former.some((bed) => polygonsOverlap(bed.shape, shape)) ? state.viewDate : null,
       removed_on: null,
@@ -2619,40 +2619,17 @@ function createBeds(blockId, shapes) {
   return beds;
 }
 
-// 畝の番号を、渡された順（左から順）に振り直す。
-// なくす日の決まっている畝は、一定の期間あった畝なので番号を変えない。その番号は欠番として、ほかの畝にも使わない
-function renumberBeds(ids) {
-  const beds = ids.map((id) => state.beds.find((item) => item.id === id));
-  if (!beds.length) {
-    return;
-  }
-  const retired = new Set(state.beds.filter((bed) => bed.block_id === beds[0].block_id && bed.removed_on).map((bed) => bed.seq));
-  let seq = 0;
-  for (const bed of beds.filter((item) => !item.removed_on)) {
-    do {
-      seq += 1;
-    } while (retired.has(seq));
-    if (bed.seq !== seq) {
-      bed.seq = seq;
-      queueSave(`bed:${bed.id}`);
-    }
-  }
-}
-
-// 区画の畝の番号を、視点から見て左から順（同じ列の中は手前から順）に振り直す
-function renumberBlock(blockId) {
-  const beds = state.beds.filter((bed) => bed.block_id === blockId);
-  if (!beds.length) {
-    return;
-  }
-  const { d, v } = viewAxes(bedAngle(beds[0].shape), state.field.view_dirs);
-  const low = (bed, axis) => Math.min(...bed.shape.map((point) => point[0] * axis[0] + point[1] * axis[1]));
-  const place = new Map(beds.map((bed) => [bed.id, [low(bed, v), low(bed, d)]]));
-  beds.sort((a, b) => {
-    const [across, depth] = place.get(a.id).map((value, i) => value - place.get(b.id)[i]);
-    return Math.abs(across) > 0.01 ? across : depth;
-  });
-  renumberBeds(beds.map((bed) => bed.id));
+// 畝の形を、視点から見て左から順（同じ列の中は手前から順）に並べた順番。新しい畝の番号を振る順に使う
+function leftToRight(shapes) {
+  const { d, v } = viewAxes(bedAngle(shapes[0]), state.field.view_dirs);
+  const low = (shape, axis) => Math.min(...shape.map((point) => point[0] * axis[0] + point[1] * axis[1]));
+  const place = shapes.map((shape) => [low(shape, v), low(shape, d)]);
+  return shapes
+    .map((_, i) => i)
+    .sort((a, b) => {
+      const [across, depth] = place[a].map((value, k) => value - place[b][k]);
+      return Math.abs(across) > 0.01 ? across : depth;
+    });
 }
 
 // 日程の画面から畝を足す。向き、長さ、前後の隙間は、いまある最後の畝に合わせる。
@@ -3096,9 +3073,6 @@ function setPlanData(plan, tables) {
   // 読み終えてから、プランと中身を一度に入れ替える。読み込みの途中で「元に戻す」の写しを取られると、
   // 新しいプランに前のプランの中身（空のことがある）が付いた写しができ、それに戻すと中身が消える
   Object.assign(state, { plan }, tables);
-  // 畝の番号を、決まりどおり（左から順、なくした畝の番号は欠番）に揃える。
-  // 番号を詰め直す仕組みを入れる前に削除した畝の跡も、ここで詰まる
-  state.blocks.forEach((block) => renumberBlock(block.id));
   // 読み込んだ形を、記録の面積を確かめるときの「前の形」にする
   resetAreaBase();
 }
@@ -4771,7 +4745,6 @@ async function startApp(user = "local") {
     plantingOn,
     appendBeds,
     createBeds,
-    renumberBeds,
     removeBed,
     removeBlockBeds,
     changeHandover,

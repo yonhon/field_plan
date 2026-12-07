@@ -23,7 +23,7 @@ const MIN_WIDTH_M = 0.1;
 const DRAG_TOLERANCE_PX = 3;
 
 // ctx = { state, queueSave, cropColor, plantingOn, selection, open, refresh, flagged,
-//         appendBeds, createBeds, renumberBeds, removeBed, deleteBed, changeHandover, plantingStart, assignCrop }
+//         appendBeds, createBeds, removeBed, deleteBed, changeHandover, plantingStart, assignCrop }
 let ctx = null;
 let view = null; // いま描いている図の寸法 { block, v, min, max, scale, strips }
 let drag = null;
@@ -431,8 +431,6 @@ async function insertAt(index) {
   }
   const created = ctx.createBeds(blockId, shapes);
   ctx.assignCrop(created, cropId, from);
-  const order = [...view.strips.slice(0, index).flatMap((strip) => strip.beds), ...created, ...following.flatMap((strip) => strip.beds)];
-  ctx.renumberBeds(order.map((bed) => bed.id));
   ctx.refresh();
 }
 

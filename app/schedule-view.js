@@ -647,7 +647,8 @@ export const blockTarget = (blockId) => (target) => isBlockTarget(target) && tar
 // その畝（の作付）の記録か
 export const bedTarget = (bed, plantingIds) => (target) => target.bed_id === bed.id || plantingIds.includes(target.planting_id);
 
-// 工程表は日程の画面にある。全体ではすべての区画と畝、区画を選んだときはその区画だけを描く
+// 工程表は日程の画面にある。全体ではすべての区画と畝、区画を選んだときはその区画だけを描く。
+// 描く区画と畝は、区画・畝の欄と同じ（表示日にあるものと、表示日になくした畝。bedsForPicker）。前の作付は、表示日を戻すと出る
 const ganttShown = () => $("ganttPanel").offsetParent !== null;
 // 工程表に描く区画。null はすべての区画
 const ganttBlockId = () => (sel.whole ? null : sel.blockId);
@@ -657,7 +658,10 @@ export const ganttTakesKey = (event) => ganttShown() && canEdit() && !["INPUT", 
 // fit を渡すと（PDF 出力）、表示期間を「全体」にして、その幅（px）に収める
 function renderGantt(fit = null) {
   const scopeId = ganttBlockId();
-  const blocks = scopeId ? state().blocks.filter((block) => block.id === scopeId) : state().blocks;
+  const blocks = scopeId
+    ? state().blocks.filter((block) => block.id === scopeId)
+    : state().blocks.filter((block) => blockOnView(block) || blockBeds(block.id).some(bedEndedOnView));
+  const shownBeds = (blockId) => bedsForPicker(blockId);
   // 範囲が変わったら、見えなくなった帯を選んだままにしない（見えない作業を Delete で消さないように）
   const scopeKey = scopeId || "all";
   if (ganttScopeKey !== scopeKey) {
@@ -682,14 +686,14 @@ function renderGantt(fit = null) {
   const actuals = currentActuals();
   const isDated = (work) => work.plan_start && work.plan_end && work.plan_end >= work.plan_start;
   // 描く区画の作業だけ（区画の作業と、その区画の畝の作付の作業）
-  const inScope = new Set(blocks.flatMap((block) => [...blockWorks(block.id), ...blockBeds(block.id).flatMap((bed) => bedPlantings(bed.id).flatMap((planting) => plantingWorks(planting.id)))]).map((work) => work.id));
+  const inScope = new Set(blocks.flatMap((block) => [...blockWorks(block.id), ...shownBeds(block.id).flatMap((bed) => bedPlantings(bed.id).flatMap((planting) => plantingWorks(planting.id)))]).map((work) => work.id));
   const dated = state().works.filter((work) => inScope.has(work.id) && isDated(work));
   // 区画と畝ごとの実績の帯を、先に集めておく（表示の範囲を決めるのにも使う）
   const spansOf = new Map();
   if (showActual) {
     for (const block of blocks) {
       spansOf.set(block.id, actualSpans(blockWorks(block.id), blockTarget(block.id), actuals));
-      for (const bed of blockBeds(block.id)) {
+      for (const bed of shownBeds(block.id)) {
         const plantings = bedPlantings(bed.id);
         spansOf.set(
           bed.id,
@@ -806,7 +810,7 @@ function renderGantt(fit = null) {
   for (const block of blocks) {
     const content = (showPlan ? bars(blockWorks(block.id).map((work) => ({ work }))) : "") + (showActual ? actualBars(spansOf.get(block.id)) : "");
     rows.push(row("block", `block:${block.id}`, `data-block="${block.id}" data-actual-block="${block.id}" data-name="${escapeHtml(block.name)}"`, link("block", block.id, block.name), content));
-    for (const bed of blockBeds(block.id)) {
+    for (const bed of shownBeds(block.id)) {
       const plantings = bedPlantings(bed.id);
       // 畝の番号は、今日その畝にある作付の詳細へ。品目の名前は、それぞれの作付の詳細へ
       const current = plantingOnDate(plantings, state().works, today, state().logs || []);
