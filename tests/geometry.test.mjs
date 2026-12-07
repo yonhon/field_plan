@@ -5,6 +5,7 @@ import {
   bedAngle,
   boundingBox,
   viewAxes,
+  leftToRight,
   centroid,
   crossRange,
   cutSegment,
@@ -415,4 +416,20 @@ test("いちばん近い辺の向きは、離れた部分の辺からも探す",
   near(nearestEdgeAngleOf([1, 25], [rect, tilted]), -Math.PI / 2); // rect の西の辺（北から南へ）
   near(nearestEdgeAngleOf([106, 4], [rect, tilted]), Math.PI / 4);
   near(nearestEdgeAngleOf([1, 25], []), 0);
+});
+
+test("leftToRight: 視点から見て左から順、同じ列の中は手前から順の添え字を返す", () => {
+  // 南北に長い畝（幅 1 m、長さ 10 m）。南から見ると、左は西（x の小さい方）、手前は南（y の小さい方）
+  const bed = (x, y) => [[x, y], [x + 1, y], [x + 1, y + 10], [x, y + 10]];
+  const shapes = [bed(4, 0), bed(0, 12), bed(2, 0), bed(0, 0)];
+  assert.deepEqual(leftToRight(shapes, [90, 0]), [3, 1, 2, 0]);
+  // 北から見ると、左右も手前・奥も逆になる
+  assert.deepEqual(leftToRight(shapes, [270, 0]), [0, 2, 1, 3]);
+  // 1 cm より小さい左右の差は同じ列として、手前から並べる
+  assert.deepEqual(leftToRight([bed(0.005, 12), bed(0, 0)], [90, 0]), [1, 0]);
+  assert.deepEqual(leftToRight([], [90, 0]), []);
+  // 列の位置は左の端で比べる（幅 3 m の畝の左の端は、幅 1 m の畝より左）
+  assert.deepEqual(leftToRight([[[1, 0], [2, 0], [2, 10], [1, 10]], [[0, 0], [3, 0], [3, 10], [0, 10]]], [90, 0]), [1, 0]);
+  // 畝と視点を同じだけ（左回りに 30 度）回しても、順番は変わらない
+  assert.deepEqual(leftToRight(shapes.map((shape) => rotatePoints(shape, -30)), [120, 30]), [3, 1, 2, 0]);
 });

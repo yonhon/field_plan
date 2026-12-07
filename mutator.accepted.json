@@ -35,6 +35,10 @@
     "reason": "対象のない記録の既定値の空の並びを、文字を 1 つ入れた並びにしても、文字には planting_id がないので、結果は同じ",
     "where": "app/logs.js:114:36 [] -> [\"Stryker was here!\"]"
   },
+  "1b77m5hseda": {
+    "reason": "左右の軸は畝の向きの cos と sin から作るので、左右の差がちょうど 0.01 m になることは実際にはなく、1 cm の境目を含めても含めなくても並びは同じ",
+    "where": "app/geometry.js:453:14 Math.abs(across) > 0.01 -> Math.abs(across) >= 0.01"
+  },
   "1d0s72jmbf0": {
     "reason": "等価: 使った量が 0 以下なら、基準の上限（0 以上）を超えることはなく、どちらでも指摘は出ない",
     "where": "app/logs.js:617:54 used.value <= 0 -> false"

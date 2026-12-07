@@ -437,6 +437,23 @@ export function viewAxes(angle, viewDirs) {
   return { d, v: [d[1], -d[0]] };
 }
 
+// 畝の形を、視点から見て左から順（同じ列の中は手前から順）に並べた添え字の順番。
+// 新しい畝の番号を振る順と、区画・畝の欄と工程表で畝を並べる順に使う
+export function leftToRight(shapes, viewDirs) {
+  if (!shapes.length) {
+    return [];
+  }
+  const { d, v } = viewAxes(bedAngle(shapes[0]), viewDirs);
+  const low = (shape, axis) => Math.min(...shape.map((point) => point[0] * axis[0] + point[1] * axis[1]));
+  const place = shapes.map((shape) => [low(shape, v), low(shape, d)]);
+  return shapes
+    .map((_, i) => i)
+    .sort((a, b) => {
+      const [across, depth] = place[a].map((value, k) => value - place[b][k]);
+      return Math.abs(across) > 0.01 ? across : depth;
+    });
+}
+
 // 四角形の畝の、長い辺と短い辺の長さ
 export function rectSize(points) {
   const lengths = edgeLengths(points);

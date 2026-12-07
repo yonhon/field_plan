@@ -264,6 +264,26 @@ test("品目を選んで図の＋で足す: 畝と作付が保存される", opt
   assert.deepEqual(page.errors, []);
 });
 
+test("右端に足す: 番号のいちばん大きい畝が途中にあっても、長さはいちばん右の畝に合わせる", options, async () => {
+  // 左から畝1、畝3（短い。あとで足した）、畝2。番号は振り直さないので、畝3 は右端ではない
+  const data = seed(0);
+  data.beds = [
+    { ...bed(1), shape: [[3, 2], [4, 2], [4, 18], [3, 18]] },
+    { ...bed(3), shape: [[6, 2], [7, 2], [7, 10], [6, 10]] },
+    { ...bed(2), shape: [[9, 2], [10, 2], [10, 18], [9, 18]] },
+  ];
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="schedule"]');
+  await page.waitFor(`document.querySelectorAll("#strip .strip-bed").length === 3`, "図に 3 本");
+  await page.click("#stripAddBtn");
+  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).beds.length === 4`, "畝の保存");
+  const added = (await page.saved()).beds.find((item) => item.seq === 4);
+  const ys = added.shape.map((point) => point[1]);
+  assert.deepEqual([Math.min(...ys), Math.max(...ys)], [2, 18], "畝2 と同じ長さと前後の位置");
+  assert.ok(Math.min(...added.shape.map((point) => point[0])) > 10, "畝2 の右");
+  assert.deepEqual(page.errors, []);
+});
+
 test("品目を決めずに足す: 畝だけが保存される", options, async () => {
   await openStrip(1);
   await page.click("#stripAddBtn");

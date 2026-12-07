@@ -23,6 +23,7 @@ import {
   worksRange,
 } from "./schedule.js";
 import { summarize } from "./crops.js";
+import { leftToRight } from "./geometry.js";
 import { formatKg, formatYen, revenueByCrop } from "./revenue-view.js";
 import { chooseAction, confirmDelete, notify } from "./dialog.js";
 import { record } from "./journal.js";
@@ -276,10 +277,12 @@ export const bedOnView = (bed) => existsOn(bed.start_date, bed.removed_on, state
 // 区画・畝の欄と前後のリンクでは、区画の最後に印を付けて出す（endedMark）。図には出さない（新しい畝と重なる）
 export const bedEndedOnView = (bed) => bed.removed_on === state().viewDate && state().plantings.some((planting) => planting.bed_id === bed.id);
 export const endedMark = (bed) => `（${Number(bed.removed_on.slice(5, 7))}/${Number(bed.removed_on.slice(8, 10))} でなくした）`;
-// 区画の畝を、欄と前後のリンクに出す順に並べる。表示日にある畝（と keep の畝）、そのあとに表示日になくした畝
+// 区画の畝を、欄と工程表と前後のリンクに出す順に並べる。表示日にある畝（と keep の畝）、そのあとに表示日になくした畝。
+// それぞれの中は、番号ではなく、視点から見て左から順（同じ列の中は手前から順）。番号は振り直さないので、位置の順とずれる
+const byPlace = (beds) => leftToRight(beds.map((bed) => bed.shape), state().field?.view_dirs).map((index) => beds[index]);
 export const bedsForPicker = (blockId, keep = null) => {
   const beds = blockBeds(blockId);
-  return [...beds.filter((bed) => (bedOnView(bed) || bed === keep) && !bedEndedOnView(bed)), ...beds.filter(bedEndedOnView)];
+  return [...byPlace(beds.filter((bed) => (bedOnView(bed) || bed === keep) && !bedEndedOnView(bed))), ...byPlace(beds.filter(bedEndedOnView))];
 };
 
 // 畝を選んだときに開く作付。今日その畝にある作付、なければ最後の作付

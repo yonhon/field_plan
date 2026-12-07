@@ -5,6 +5,7 @@ import {
   alignBackdrop,
   anchorBackdrop,
   bedAngle,
+  leftToRight,
   viewAxes,
   boundingBox,
   centroid,
@@ -2594,7 +2595,7 @@ function createBeds(blockId, shapes) {
   // 前に畝があった場所に置くときは、表示日からの畝にする
   const former = mine.filter((bed) => !bedExists(bed));
   const last = Math.max(0, ...mine.map((bed) => bed.seq));
-  const seqs = new Map(leftToRight(shapes).map((index, rank) => [index, last + rank + 1]));
+  const seqs = new Map(leftToRight(shapes, state.field.view_dirs).map((index, rank) => [index, last + rank + 1]));
   const now = new Date().toISOString();
   const beds = shapes.map((shape, index) => {
     return {
@@ -2619,24 +2620,13 @@ function createBeds(blockId, shapes) {
   return beds;
 }
 
-// 畝の形を、視点から見て左から順（同じ列の中は手前から順）に並べた順番。新しい畝の番号を振る順に使う
-function leftToRight(shapes) {
-  const { d, v } = viewAxes(bedAngle(shapes[0]), state.field.view_dirs);
-  const low = (shape, axis) => Math.min(...shape.map((point) => point[0] * axis[0] + point[1] * axis[1]));
-  const place = shapes.map((shape) => [low(shape, v), low(shape, d)]);
-  return shapes
-    .map((_, i) => i)
-    .sort((a, b) => {
-      const [across, depth] = place[a].map((value, k) => value - place[b][k]);
-      return Math.abs(across) > 0.01 ? across : depth;
-    });
-}
-
-// 日程の画面から畝を足す。向き、長さ、前後の隙間は、いまある最後の畝に合わせる。
+// 日程の画面から畝を足す。向き、長さ、前後の隙間は、いまある最後の畝（視点から見ていちばん右）に合わせる。
+// 番号は振り直さないので、番号のいちばん大きい畝が右端とは限らない。
 // 畝がまだない区画では、side（long か short）の辺に沿って、入るだけの長さで並べる
 function appendBeds(blockId, widthCm, aisleCm, count, side = "long") {
   const block = state.blocks.find((item) => item.id === blockId);
-  const last = state.beds.filter((bed) => bed.block_id === blockId && bedExists(bed)).sort((a, b) => a.seq - b.seq).at(-1);
+  const live = state.beds.filter((bed) => bed.block_id === blockId && bedExists(bed));
+  const last = live[leftToRight(live.map((bed) => bed.shape), state.field.view_dirs).at(-1)];
   const sizes = { width: widthCm / 100, aisle: aisleCm / 100, count };
   // 視点から見て右へ足していく向きにする（並べる向きは、長い辺の向きの左手側）
   const { d } = viewAxes(last ? bedAngle(last.shape) : edgeAngles(block.shape)[side], state.field.view_dirs);
