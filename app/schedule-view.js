@@ -183,7 +183,9 @@ function keepSelection() {
     Object.assign(sel, WHOLE);
     return;
   }
-  if (sel.target !== "block" && !blockBeds(sel.blockId).some((bed) => bed.id === sel.target)) {
+  // 図に出ていない畝（表示日にない畝。表示日になくした畝を欄から開いて戻ったときなど）は選ばず、区画を選ぶ。
+  // 見えない畝のまま、畝をなくす・消すボタンが使えないように
+  if (sel.target !== "block" && !blockBeds(sel.blockId).some((bed) => bed.id === sel.target && bedOnView(bed))) {
     sel.target = "block";
   }
   if (sel.target === "block") {
@@ -270,6 +272,15 @@ export function placePicker(view) {
 // なくした畝や、作り直す前の区画は、表示日をその前の日にすると出る
 export const blockOnView = (block) => existsOn(block.start_date, block.end_date, state().viewDate);
 export const bedOnView = (bed) => existsOn(bed.start_date, bed.removed_on, state().viewDate) && blockOnView(state().blocks.find((block) => block.id === bed.block_id) || {});
+// 表示日になくした畝のうち、作付のあるもの。その日の区画の作業と記録はこの畝の作付の分（logs.js の blockPlantings）なので、
+// 区画・畝の欄と前後のリンクでは、区画の最後に印を付けて出す（endedMark）。図には出さない（新しい畝と重なる）
+export const bedEndedOnView = (bed) => bed.removed_on === state().viewDate && state().plantings.some((planting) => planting.bed_id === bed.id);
+export const endedMark = (bed) => `（${Number(bed.removed_on.slice(5, 7))}/${Number(bed.removed_on.slice(8, 10))} でなくした）`;
+// 区画の畝を、欄と前後のリンクに出す順に並べる。表示日にある畝（と keep の畝）、そのあとに表示日になくした畝
+export const bedsForPicker = (blockId, keep = null) => {
+  const beds = blockBeds(blockId);
+  return [...beds.filter((bed) => (bedOnView(bed) || bed === keep) && !bedEndedOnView(bed)), ...beds.filter(bedEndedOnView)];
+};
 
 // 畝を選んだときに開く作付。今日その畝にある作付、なければ最後の作付
 const bedPlantingNow = (bedId) => {
@@ -290,7 +301,8 @@ export function renderPicker(view) {
   }
   const blockOfProblem = (problem) => problem.block_id || state().beds.find((bed) => bed.id === problemBed(problem))?.block_id;
   const mark = (on) => (on ? " ⚠" : "");
-  // 表示日にある区画と畝だけを並べる。いま選んでいる区画と、開いている作付の畝は、表示日になくても残す（欄が空にならないように）
+  // 表示日にある区画と畝だけを並べる。いま選んでいる区画と、開いている作付の畝は、表示日になくても残す（欄が空にならないように）。
+  // 表示日になくした畝（作付のあるもの）も、区画の最後に出す。その畝の区画も表示日に終えていれば、区画の行は選べない見出しにする
   const target = view === "planting" ? ctx.plantingTarget() : null;
   const openBed = target ? state().beds.find((bed) => bed.id === state().plantings.find((planting) => planting.id === target.id)?.bed_id) : null;
   const keepBlock = view === "planting" ? openBed?.block_id : sel.whole ? null : sel.blockId;
@@ -298,19 +310,20 @@ export function renderPicker(view) {
     $("schedulePicker"),
     `<option value="all" class="picker-block">${escapeHtml(`全体${mark(problems.length > 0)}`)}</option>` +
     blocks
-      .filter((block) => blockOnView(block) || block.id === keepBlock)
+      .filter((block) => blockOnView(block) || block.id === keepBlock || blockBeds(block.id).some(bedEndedOnView))
       .map((block) => {
-        const beds = blockBeds(block.id)
-          .filter((bed) => bedOnView(bed) || bed === openBed)
+        const beds = bedsForPicker(block.id, openBed)
           .map((bed) => {
             const crops = bedPlantings(bed.id).map((planting) => planting.crop_name).filter(Boolean).join(" → ");
             const flagged = problems.some((problem) => problemBed(problem) === bed.id);
-            return `<option value="bed:${bed.id}">${escapeHtml(`${block.name} 畝${bed.seq}${crops ? ` ${crops}` : ""}${mark(flagged)}`)}</option>`;
+            const ended = bedEndedOnView(bed) ? endedMark(bed) : "";
+            return `<option value="bed:${bed.id}">${escapeHtml(`${block.name} 畝${bed.seq}${crops ? ` ${crops}` : ""}${ended}${mark(flagged)}`)}</option>`;
           })
           .join("");
         // 区画の行は太字にして、その下に畝の行を並べる（区画の行も選べる）
         const flagged = problems.some((problem) => blockOfProblem(problem) === block.id);
-        return `<option value="block:${block.id}" class="picker-block">${escapeHtml(`${block.name}${mark(flagged)}`)}</option>${beds}`;
+        const heading = blockOnView(block) || block.id === keepBlock ? "" : " disabled";
+        return `<option value="block:${block.id}" class="picker-block"${heading}>${escapeHtml(`${block.name}${mark(flagged)}`)}</option>${beds}`;
       })
       .join("")
   );

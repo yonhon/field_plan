@@ -335,5 +335,23 @@ test("なくした畝と新しい畝: 欄と前後のリンクは表示日にあ
   assert.match(await laneNames(), /^区画の作業/);
   assert.match(await tableText(), /ロータリー/);
   assert.match(await tableText(), /収穫/);
+
+  // 表示日がなくした日（12/4）: 畝1 は、区画の最後に印を付けて欄と前後のリンクに出る（その日の区画の作業は畝1 の作付の分）
+  await page.setValue("#viewDate", "2026-12-04");
+  await open("pl3");
+  const pickerLabels = () => page.run(`[...document.getElementById("schedulePicker").options].filter((option) => option.value.startsWith("bed:")).map((option) => option.textContent).join("/")`);
+  await page.waitFor(`document.getElementById("schedulePicker").textContent.includes("でなくした")`, "なくした畝が欄に出る");
+  // 畝の番号は、位置で振り直してある（畝3 の場所は、なくした畝1 のとなり）
+  assert.equal(await pickerLabels(), "A 畝2 新菜/A 畝3 試験菜/A 畝1 試験菜（12/4 でなくした）");
+  assert.equal(await goLinks(), "pl2");
+  await open("pl2");
+  assert.equal(await goLinks(), "pl3,pl1");
+  // 欄から開いて日程の画面に戻ると、図にない畝1 ではなく区画を選び、畝のボタンは使えない
+  await page.setValue("#schedulePicker", "bed:bed1");
+  await page.waitFor(`location.hash === "#detail/planting/pl1"`, "畝1 の作付を開く");
+  await page.click('.tab-btn[data-view="schedule"]');
+  await page.waitFor(`document.querySelectorAll("#strip .strip-bed").length === 2`, "図は表示日にある畝だけ");
+  assert.equal(await page.run(`document.querySelector("#strip .strip-bed.is-selected")`), null);
+  assert.equal(await page.run(`document.getElementById("stripRemoveBtn").disabled && document.getElementById("stripDeleteBtn").disabled`), true);
   assert.deepEqual(page.errors, []);
 });

@@ -14,8 +14,8 @@ import { officeForecast, weatherSettings } from "./weather-view.js";
 import {
   actualSpans,
   anyTypeLabel,
-  bedOnView,
   bedTarget,
+  bedsForPicker,
   blockOnView,
   blockTarget,
   currentActuals,
@@ -114,9 +114,8 @@ function neighbours(c) {
     !c.planting
       ? s.blocks.filter((block) => blockOnView(block) || block === c.block).map((block) => ({ kind: "block", id: block.id, label: block.name }))
       : s.blocks.flatMap((block) =>
-          s.beds
-            .filter((bed) => bed.block_id === block.id && (bedOnView(bed) || bed === c.bed))
-            .sort(bySeq)
+          // 欄と同じ並び（表示日にある畝、そのあとに表示日になくした畝）
+          bedsForPicker(block.id, c.bed)
             .flatMap((bed) =>
               s.plantings
                 .filter((planting) => planting.bed_id === bed.id)
