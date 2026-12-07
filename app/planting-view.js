@@ -27,6 +27,7 @@ import {
   renderSummary,
   scopeProblemsHtml,
   setGanttMode,
+  viewDateHtml,
 } from "./schedule-view.js";
 import { draw } from "./draw.js";
 import { openDiaryTarget } from "./diary-view.js";
@@ -207,7 +208,7 @@ export function renderPlantingDetail() {
   draw(
     $("plantingBody"),
     headHtml(c, active) +
-    `<div class="row detail-modes">${active ? `<div class="seg" role="group" aria-label="表示">${modeButtons(mode)}</div>` : ""}` +
+    `<div class="row detail-modes">${viewDateHtml()}${active ? `<div class="seg" role="group" aria-label="表示">${modeButtons(mode)}</div>` : ""}` +
     `${active ? "" : '<span class="muted">実績は、実際に使うプランを開くと出せます。</span>'}</div>` +
     scopeProblemsHtml("bed", c.bed.id) +
     `<div class="detail-layout"><div class="detail-main">` +
@@ -242,7 +243,7 @@ export function renderBlockRecord(blockId) {
   draw(
     $("blockHead"),
     headHtml(c, active, "blockHead") +
-    `<div class="row detail-modes">${active ? `<div class="seg" role="group" aria-label="表示">${modeButtons(mode)}</div>` : ""}` +
+    `<div class="row detail-modes">${viewDateHtml()}${active ? `<div class="seg" role="group" aria-label="表示">${modeButtons(mode)}</div>` : ""}` +
     `${active ? "" : '<span class="muted">実績は、実際に使うプランを開くと出せます。</span>'}</div>` +
     scopeProblemsHtml("block", c.block.id)
   );

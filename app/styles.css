@@ -3116,6 +3116,7 @@ body.schedule-saving #gantt :is(.gantt-bar, .gantt-actual-bar) {
 .map-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
@@ -3124,13 +3125,43 @@ body.schedule-saving #gantt :is(.gantt-bar, .gantt-actual-bar) {
   align-items: center;
   gap: 4px;
   margin: 0;
-  padding: 3px 10px;
+  padding: 6px 12px; /* 表示日の欄と、ほかのチップと同じ高さ */
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface);
   color: var(--text);
   font-size: 13px;
   white-space: nowrap;
+}
+
+/* 表示日の欄。「計画／実績／計画と実績」（.seg の中の .chip-btn）と同じ枠・高さ・文字にし、見出しと日付を線で分ける。
+   圃場図・日程・作付の詳細で同じ形（docs/design-rules.md の「選ぶものと操作」） */
+.view-date {
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
+  margin: 0;
+  font-size: 13px;
+}
+
+.view-date > span {
+  display: flex;
+  align-items: center;
+  padding: 6px 12px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.view-date > input[type="date"] {
+  width: auto;
+  min-height: 0;
+  padding: 0 12px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
 }
 
 .map-chip input[type="date"] {

@@ -337,8 +337,10 @@ test("なくした畝と新しい畝: 欄と前後のリンクは表示日にあ
   assert.match(await tableText(), /収穫/);
 
   // 表示日がなくした日（12/4）: 畝1 は、区画の最後に印を付けて欄と前後のリンクに出る（その日の区画の作業は畝1 の作付の分）
-  await page.setValue("#viewDate", "2026-12-04");
+  // 表示日は、作付の詳細の「計画／実績／計画と実績」の左隣の欄で変える
   await open("pl3");
+  await page.setValue("#plantingBody .view-date-input", "2026-12-04");
+  await page.waitFor(`document.querySelector("#plantingBody .view-date-input").value === "2026-12-04" && document.getElementById("viewDate").value === "2026-12-04"`, "表示日が変わる");
   const pickerLabels = () => page.run(`[...document.getElementById("schedulePicker").options].filter((option) => option.value.startsWith("bed:")).map((option) => option.textContent).join("/")`);
   await page.waitFor(`document.getElementById("schedulePicker").textContent.includes("でなくした")`, "なくした畝が欄に出る");
   // 畝の番号は、位置で振り直してある（畝3 の場所は、なくした畝1 のとなり）

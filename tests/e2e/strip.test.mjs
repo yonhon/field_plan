@@ -154,7 +154,7 @@ test("記録と計画のある畝を表示日でなくす: その日の記録は
   await page.loadApp(data);
   await page.click('.tab-btn[data-view="schedule"]');
   await page.waitFor(`document.querySelectorAll("#strip .strip-bed").length === 2`, "図に畝が 2 本出る");
-  await page.setValue("#stripDate", DAY);
+  await page.setValue("#blockHead .view-date-input", DAY);
 
   await chooseBed("bed2");
   await page.click("#stripRemoveBtn");
@@ -191,7 +191,7 @@ test("選んだ畝の入れ替わる日を変える: 前へは古い計画を取
   }];
   await page.loadApp(data);
   await page.click('.tab-btn[data-view="schedule"]');
-  await page.setValue("#stripDate", "2026-03-05");
+  await page.setValue("#blockHead .view-date-input", "2026-03-05");
   await waitBeds("bed1");
   const changeTo = async (date) => {
     await chooseBed("bed1");

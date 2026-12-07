@@ -601,6 +601,11 @@ export function setGanttMode(mode) {
 }
 
 // 表示の切り替えのボタン（工程表と作付の詳細で同じ形）
+// 日程の画面と作付の詳細の、表示日の欄。「計画／実績／計画と実績」の左隣に置き、見た目もそれにそろえる（圃場図の表示日も同じ形）。
+// 変えると、圃場図の表示日（#viewDate）を通して、すべての画面の表示日を変える（app.js）
+export const viewDateHtml = () =>
+  `<label class="seg view-date"><span>表示日</span><input class="view-date-input" type="date" value="${escapeHtml(state().viewDate)}" /></label>`;
+
 export function modeButtons(mode) {
   return Object.entries(GANTT_MODES)
     .map(([key, label]) => `<button type="button" class="chip-btn${key === mode ? " is-on" : ""}" data-gantt-mode="${key}" aria-pressed="${key === mode}">${label}</button>`)
@@ -660,6 +665,7 @@ function renderGantt(fit = null) {
     picked.clear();
   }
   const mode = ganttMode();
+  draw($("ganttDate"), scopeId ? "" : viewDateHtml());
   $("ganttModes").hidden = !isActivePlan();
   draw($("ganttModes"), modeButtons(mode));
   draw($("ganttRanges"), rangeButtons(ganttRange()));

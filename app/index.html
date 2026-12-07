@@ -164,7 +164,7 @@
             <div class="map-top-row">
               <!-- 表示日と下絵の切り替え（スマホでも出す）。下絵の切り替えは、圃場の設定の窓の中のものと同じ -->
               <div class="map-view-tools">
-                <label class="map-chip">表示日<input id="viewDate" type="date" /></label>
+                <label class="seg view-date"><span>表示日</span><input id="viewDate" class="view-date-input" type="date" /></label>
                 <label class="map-chip backdrop-toggle"><input class="backdrop-visible" type="checkbox" checked />下絵</label>
               </div>
               <div class="map-actions">
@@ -279,7 +279,6 @@
         <section id="stripPanel" class="panel">
           <div class="panel-heading">
             <h2>区画と畝</h2>
-            <label class="inline-field">表示日<input id="stripDate" type="date" /></label>
           </div>
           <details class="strip-detail edit-only">
             <summary>操作の説明</summary>
@@ -327,6 +326,8 @@
           <div class="panel-heading">
             <h2>工程表</h2>
             <div class="row">
+              <!-- 「全体」の表示日（区画では、区画の頭の表示日の欄を使う） -->
+              <span id="ganttDate"></span>
               <div id="ganttModes" class="seg" role="group" aria-label="工程表の表示" hidden></div>
               <div id="ganttRanges" class="seg" role="group" aria-label="工程表の表示期間"></div>
               <button id="ganttPdfBtn" class="chip-btn" title="工程表の全体を PDF にします">PDF出力</button>

@@ -130,7 +130,6 @@ export function renderStrip() {
   const { state } = ctx;
   const sel = ctx.selection();
   const block = state.blocks.find((item) => item.id === sel.blockId);
-  $("stripDate").value = state.viewDate;
   const chosen = $("stripCrop").value;
   draw(
     $("stripCrop"),
@@ -557,12 +556,4 @@ export function initStrip(context) {
   });
   $("stripPlaceBtn").addEventListener("click", () => placeBeds(false));
   $("stripPlaceAllBtn").addEventListener("click", () => placeBeds(true));
-
-  $("stripDate").addEventListener("change", (event) => {
-    // 表示日は圃場図と共通。圃場図の側の入力欄を通して変える
-    const input = $("viewDate");
-    input.value = event.target.value;
-    input.dispatchEvent(new Event("change"));
-    ctx.refresh();
-  });
 }

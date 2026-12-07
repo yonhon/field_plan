@@ -4802,6 +4802,15 @@ async function startApp(user = "local") {
     refreshDiaryWorks();
     renderRevenue();
   };
+  // 日程の画面と作付の詳細の表示日の欄（schedule-view.js の viewDateHtml）。圃場図の表示日を通して変え、日程を描き直す
+  document.addEventListener("change", (event) => {
+    if (!event.target.matches?.(".view-date-input") || event.target.id === "viewDate") {
+      return;
+    }
+    $("viewDate").value = event.target.value;
+    $("viewDate").dispatchEvent(new Event("change"));
+    refreshRecords();
+  });
   initLogs({ state, activePlanData, setStatus, onLogsChanged: () => (refreshRecords(), renderToday()), selectedTarget: mapSelectionPreset });
   initToday({
     state,
