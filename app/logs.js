@@ -1,9 +1,12 @@
 // 作業の記録の計算。画面（log-view.js）とテストから使う。
 // 記録はプランではなく圃場に付け、実際に使うプランの区画・畝・作付・作業へは ID でつなぐ。
 import { bedAngle, centroid, crossRange, polygonArea, polygonsOverlap, rectSize } from "./geometry.js";
-import { addDays, diffDays, existsOn, isManagement, worksRange } from "./schedule.js";
+import { addDays, bedRange, diffDays, existsOn, isManagement, isOffBed, occupiesBed } from "./schedule.js";
 
 const bySeq = (a, b) => a.seq - b.seq;
+
+// 畝を出た作付を、出荷調整などの対象に出す日数。畝を出た日（次の作付が畝に入った日、または畝・区画をなくした日）から数える
+export const AFTER_BED_DAYS = 60;
 
 // 畝＋通路の面積（㎡）。畝の長さ ×（畝幅＋両隣との隙間の半分ずつ）。
 // 端の畝は、区画の端までの隙間を全部持つ。こうすると、区画の中の畝の面積を足すと区画の面積とほぼ同じになる。
@@ -29,15 +32,38 @@ export function bedAreas(block, beds) {
   return areas;
 }
 
-// 作付が始まった日。計画と実績の両方があれば実績を優先し、記録があれば最初の記録の日、なければ計画の最初の作業の日。
-// どちらもなければ null
+// 作付が始まった日（畝に入った日）。計画と実績の両方があれば実績を優先し、記録があれば最初の記録の日、なければ計画の最初の作業の日。
+// 計画は、畝を使う作業（schedule.js の occupiesBed）だけで見る。記録は marksBed で見る（育苗の播種など畝の外の作業は数えず、
+// 管理作業は、育苗をする作付では数えない）。区画の作業・記録を作付に付けた写し（from_block）も数えない。どちらもなければ null
 export function plantingStart(planting, works, logs = []) {
+  const nursery = hasOffBed(planting, works, logs);
   const recorded = logs
-    .filter((log) => (log.targets || []).some((target) => target.planting_id === planting.id))
+    .filter((log) => marksBed(log, nursery) && (log.targets || []).some((target) => target.planting_id === planting.id && !target.from_block))
     .map((log) => log.date)
     .sort()[0];
-  return recorded || worksRange(works.filter((work) => work.planting_id === planting.id && !isManagement(work.work_type)))?.start || null;
+  return recorded || bedRange(works.filter((work) => work.planting_id === planting.id && !work.from_block))?.start || null;
 }
+
+// 作付に、日付のある作業か記録が 1 つでもあるか（畝の外の作業と管理作業も含めて）
+const hasDates = (planting, works, logs) =>
+  works.some((work) => work.planting_id === planting.id && work.plan_start) ||
+  logs.some((log) => (log.targets || []).some((target) => target.planting_id === planting.id));
+
+// 作付が育苗をするか。畝の外の作業（育苗の播種など）の計画か記録があればする
+const hasOffBed = (planting, works, logs) =>
+  works.some((work) => work.planting_id === planting.id && isOffBed(work.work_type)) ||
+  logs.some((log) => isOffBed(log.work_type) && (log.targets || []).some((target) => target.planting_id === planting.id));
+
+// 記録が、作付が畝に入ったことを示すか。畝を使う作業の記録は示す。畝の外の作業の記録は示さない。
+// 管理作業（防除など）の記録は、育苗をしない作付（nursery が偽）なら示す。育苗をする作付では、畝に入る前の管理作業は育苗中のものなので示さない
+const marksBed = (log, nursery) => occupiesBed(log.work_type) || (isManagement(log.work_type) && !nursery);
+
+// 作付が畝に入った日と、育苗をするか。畝をなくすときに、記録が畝とぶつかるか、作付が畝に入ったかを見るのに使う（bedRemoval）
+const bedState = (planting, works, logs) => ({ start: plantingStart(planting, works, logs), nursery: hasOffBed(planting, works, logs) });
+
+// 記録が、畝でした作業か。start は、記録の対象の作付が畝に入った日（plantingStart。区画の対象なら null）。
+// 畝の外の作業は畝でない。管理作業は、畝に入る前なら畝でない（育苗中。育苗をしない作付では、管理作業の記録も畝に入った日を決めるので、前にはならない）
+const onBedLog = (log, start) => !isOffBed(log.work_type) && (!isManagement(log.work_type) || !start || log.date >= start);
 
 // ---- 区画の作業と、区画を対象にした記録 ----
 // 作付の画面には、その区画の作業と、区画を対象にした記録も出す。作付ごとの計算（農薬の使用回数、収穫前日数の指摘、
@@ -163,51 +189,94 @@ export function areaChanges(logs, before, after) {
 // 計画に収穫が入っていない作付（計画を作りかけの作付）も、次の作付が始まるまでは、その畝の作付として扱う
 export function plantingOnDate(plantings, works, date, logs = []) {
   const sorted = [...plantings].sort(bySeq);
-  const started = sorted.filter((planting) => {
-    const start = plantingStart(planting, works, logs);
-    return !start || start <= date;
-  });
-  return started.at(-1) || sorted[0] || null;
+  return sorted.filter((planting) => hasStarted(planting, works, logs, date)).at(-1) || sorted[0] || null;
+}
+
+// 作付が、その日までに畝に入ったか。畝に入る日が決まらない作付のうち、日付のある作業も記録もないもの（作りかけの作付）は、
+// 入った扱い。畝の外の作業や管理作業だけがある作付（育苗だけを入れた作付など）は、まだ入っていない扱い
+function hasStarted(planting, works, logs, date) {
+  const start = plantingStart(planting, works, logs);
+  return start ? start <= date : !hasDates(planting, works, logs);
+}
+
+// 作付の畝＋通路の面積（㎡）。作付が始まる日（date）に区画にある畝で分ける（bedAreas）。
+// その日に畝がまだない（またはもうない）ときは、畝ができる日（start_date）にある畝で分ける。それでも決まらなければ、その畝だけで求める。
+// beds は同じ区画のすべての畝。今日の畝で分けると、これから作る畝やなくした畝の作付が、区画の端までの隙間を全部持って大きく出た（2026-11-24）
+export function plantingBedArea(block, beds, bed, date) {
+  const on = (day) => beds.filter((item) => existsOn(item.start_date, item.removed_on, day));
+  let live = on(date);
+  if (!live.some((item) => item.id === bed.id) && bed.start_date) {
+    live = on(bed.start_date);
+  }
+  if (!live.some((item) => item.id === bed.id)) {
+    live = [bed];
+  }
+  return bedAreas(block, live).get(bed.id) ?? null;
 }
 
 const cropMulch = (planting, crops) => planting.mulch ?? crops.find((crop) => crop.id === planting.crop_id)?.mulch ?? false;
 
-// 記録の対象にできるもの。その日にある畝の作付を、品目ごとにまとめる（同じ品目でも、マルチの有無で分ける）。
-// 区画の作業のために、その日にある区画も返す
-export function targetChoices({ blocks, beds, plantings, works, crops = [], logs = [] }, date) {
+// 記録の対象にできるもの。その日にある畝の作付（when: "now"）を、品目ごとにまとめる（同じ品目でも、マルチの有無で分ける）。
+// 区画の作業のために、その日にある区画も返す。
+// workType が畝を使わない作業（畝の外の作業と管理作業。schedule.js の occupiesBed が偽）なら、その日に畝にいない作付も出す。
+// 畝ごとに、次に畝に入る作付（when: "next"。育苗の播種や、育苗中の防除など）と、その日の前に畝を出た作付（when: "past"。
+// 出てから AFTER_BED_DAYS 日まで。収穫のあとの出荷調整など）。その日にない畝（これからできる畝、なくした畝）の作付も入る。
+// 品目のまとまりは now、next、past の順で、when ごとに分ける。面積は、その作付が畝に入る日の畝＋通路の面積（plantingBedArea）
+export function targetChoices({ blocks, beds, plantings, works, crops = [], logs = [] }, date, workType) {
+  const outside = Boolean(workType) && !occupiesBed(workType);
   const liveBlocks = blocks.filter((block) => existsOn(block.start_date, block.end_date, date));
   const groups = new Map();
-  for (const block of liveBlocks) {
-    const live = beds.filter((bed) => bed.block_id === block.id && existsOn(bed.start_date, bed.removed_on, date)).sort(bySeq);
+  const add = (when, block, bed, planting, area) => {
+    const cropName = planting.crop_name || "（品目なし）";
+    const mulch = cropMulch(planting, crops);
+    const key = `${when === "now" ? "" : `${when}|`}${cropName}|${mulch ? 1 : 0}`;
+    if (!groups.has(key)) {
+      groups.set(key, { key, when, name: cropName, mulch, items: [] });
+    }
+    groups.get(key).items.push({
+      planting_id: planting.id,
+      bed_id: bed.id,
+      block_id: block.id,
+      label: `${block.name} 畝${bed.seq} ${planting.crop_name}`.trim(),
+      crop_name: planting.crop_name,
+      area_m2: area,
+      when,
+    });
+  };
+  for (const block of blocks) {
+    const all = beds.filter((bed) => bed.block_id === block.id).sort(bySeq);
+    const live = liveBlocks.includes(block) ? all.filter((bed) => existsOn(bed.start_date, bed.removed_on, date)) : [];
     const areas = bedAreas(block, live);
-    for (const bed of live) {
-      const planting = plantingOnDate(
-        plantings.filter((item) => item.bed_id === bed.id),
-        works,
-        date,
-        logs
-      );
-      if (!planting) {
+    for (const bed of all) {
+      const own = plantings.filter((item) => item.bed_id === bed.id).sort(bySeq);
+      const current = live.includes(bed) ? plantingOnDate(own, works, date, logs) : null;
+      if (current) {
+        add("now", block, bed, current, areas.get(bed.id));
+      }
+      if (!outside) {
         continue;
       }
-      const cropName = planting.crop_name || "（品目なし）";
-      const mulch = cropMulch(planting, crops);
-      const key = `${cropName}|${mulch ? 1 : 0}`;
-      if (!groups.has(key)) {
-        groups.set(key, { key, name: cropName, mulch, items: [] });
+      const started = own.filter((planting) => hasStarted(planting, works, logs, date));
+      const startOf = (planting) => plantingStart(planting, works, logs);
+      const removed = bed.removed_on || block.end_date;
+      const gone = Boolean(removed) && removed <= date;
+      // 次に畝に入る作付: まだ畝に入っていない最初の作付（日付のある作業か記録のあるもの）。まだどれも入っていない畝では、
+      // いまの作付（plantingOnDate が返す、次に来る作付）は除く。なくした畝にはない
+      const next = gone ? null : own.find((planting) => planting !== current && !started.includes(planting) && hasDates(planting, works, logs));
+      if (next) {
+        add("next", block, bed, next, plantingBedArea(block, all, bed, startOf(next) || date));
       }
-      groups.get(key).items.push({
-        planting_id: planting.id,
-        bed_id: bed.id,
-        block_id: block.id,
-        label: `${block.name} 畝${bed.seq} ${planting.crop_name}`.trim(),
-        crop_name: planting.crop_name,
-        area_m2: areas.get(bed.id),
-      });
+      // 畝を出た作付: 畝があれば、いまの作付の前の作付（出た日は、いまの作付が畝に入った日）。
+      // 畝か区画をもうなくしていれば、最後に畝に入った作付（出た日は、なくした日）
+      const [past, left] = gone ? [started.at(-1), removed] : [started[started.indexOf(current) - 1], current && startOf(current)];
+      if (past && left && diffDays(left, date) <= AFTER_BED_DAYS) {
+        add("past", block, bed, past, plantingBedArea(block, all, bed, startOf(past) || left));
+      }
     }
   }
+  const order = { now: 0, next: 1, past: 2 };
   return {
-    crops: [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, "ja") || a.mulch - b.mulch),
+    crops: [...groups.values()].sort((a, b) => order[a.when] - order[b.when] || a.name.localeCompare(b.name, "ja") || a.mulch - b.mulch),
     blocks: liveBlocks.map((block) => ({
       block_id: block.id,
       label: block.name,
@@ -340,15 +409,23 @@ export function shiftAfterActual(works, actuals) {
 // last: date より後まで続く記録の、いちばん遅い終えた日（なければ null）。あればなくせない（行った作業とぶつかる）。
 // future: date より後に始まる作付（記録がなく、日付のある作業がすべて date より後）。あればなくせない（その作付ごとなくなる）。
 // cancel: なくすときに取りやめにする、作付自身の計画の作業。終えておらず、date より後まで続くもの（実績のある作業は実績の日で見る）。
-// 区画の作業はほかの畝にも掛かるので、取りやめにしない
+// 区画の作業はほかの畝にも掛かるので、取りやめにしない。
+// 畝の外の作業（育苗の播種など）と、作付が畝に入る前の管理作業（育苗中の防除など）は、畝とぶつからないので見ない
 export function bedRemoval({ plantings, works, logs, date }) {
   const ids = new Set(plantings.map((planting) => planting.id));
-  const mine = logs.filter((log) => (log.targets || []).some((target) => ids.has(target.planting_id)));
+  const states = new Map(plantings.map((planting) => [planting.id, bedState(planting, works, logs)]));
+  const mine = logs.filter((log) => (log.targets || []).some((target) => ids.has(target.planting_id) && onBedLog(log, states.get(target.planting_id).start)));
   const last = mine.map(logEnd).filter((end) => end > date).sort().at(-1) || null;
-  const recorded = new Set(mine.filter((log) => log.date <= date).flatMap((log) => log.targets.map((target) => target.planting_id)));
-  const own = works.filter((work) => ids.has(work.planting_id) && !work.from_block && !work.cancelled_on);
+  // D までに畝に入った作付（その印になる記録のある作付。plantingStart と同じ見方）
+  const recorded = new Set(
+    mine
+      .filter((log) => log.date <= date)
+      .flatMap((log) => log.targets.filter((target) => ids.has(target.planting_id) && marksBed(log, states.get(target.planting_id).nursery)))
+      .map((target) => target.planting_id)
+  );
+  const own = works.filter((work) => ids.has(work.planting_id) && !work.from_block && !work.cancelled_on && !isOffBed(work.work_type));
   const future = plantings.filter((planting) => {
-    const dated = own.filter((work) => work.planting_id === planting.id && work.plan_start);
+    const dated = own.filter((work) => work.planting_id === planting.id && work.plan_start && occupiesBed(work.work_type));
     return !recorded.has(planting.id) && dated.length > 0 && dated.every((work) => work.plan_start > date);
   });
   const actuals = workActuals(logs);
@@ -420,8 +497,18 @@ export function handoverChange({ blocks, beds, plantings, works, logs, bed, date
   const newIds = new Set(plantings.filter((planting) => newBedIds.has(planting.bed_id)).map((planting) => planting.id));
   const newBlockIds = new Set(group.newBlocks.map((block) => block.id));
   if (days > 0) {
+    // 畝の外の作業と、作付が畝に入る前の管理作業の記録は、新しい畝ができる前でもよい
+    const starts = new Map(plantings.map((planting) => [planting.id, plantingStart(planting, works, logs)]));
     const first = logs
-      .filter((log) => log.date < date && (log.targets || []).some((target) => newIds.has(target.planting_id) || (isBlockTarget(target) && newBlockIds.has(target.block_id))))
+      .filter(
+        (log) =>
+          log.date < date &&
+          (log.targets || []).some(
+            (target) =>
+              (newIds.has(target.planting_id) && onBedLog(log, starts.get(target.planting_id))) ||
+              (isBlockTarget(target) && newBlockIds.has(target.block_id) && onBedLog(log, null))
+          )
+      )
       .map((log) => log.date)
       .sort()[0];
     if (first) {

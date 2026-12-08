@@ -2,7 +2,7 @@
 // 数字は、すべて説明のために作った値
 import { test } from "./test-api.mjs";
 import assert from "node:assert/strict";
-import { bedAreas } from "../app/logs.js";
+import { bedAreas, plantingBedArea } from "../app/logs.js";
 import {
   MARKET_MIN_DAYS,
   daysOf,
@@ -12,7 +12,6 @@ import {
   harvestActual,
   harvestWindow,
   marketEstimate,
-  plantingBedArea,
   rankMarketItems,
   resolvePrice,
   resolveRate,

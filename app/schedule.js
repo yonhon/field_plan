@@ -35,6 +35,13 @@ export const isPlannable = (type) => type.plannable !== false;
 export const MANAGEMENT_TYPES = ["spray", "topdress", "weed", "water", "care", "other"];
 export const isManagement = (code) => MANAGEMENT_TYPES.includes(code);
 
+// 畝の外でする工程の作業（育苗の播種など）。作付の作業として計画と実績を入れるが、作付が畝にある期間には数えない。
+// 作業の種類を足すときは、畝を使わない種類ならここに入れる
+export const OFF_BED_TYPES = ["nursery_sow"];
+export const isOffBed = (code) => OFF_BED_TYPES.includes(code);
+// 作付が畝にある期間を決める作業か。管理作業（育苗中にもする）と、畝の外の作業は決めない
+export const occupiesBed = (code) => !isManagement(code) && !isOffBed(code);
+
 // 株の手入れとその他の中身（複数選べる）。その他の「その他」は、何をしたかを文字で入れる
 export const WORK_ITEMS = {
   // 抜き取りは病気などの株を選んで抜くこと（密度を整える間引きとは分ける）。
@@ -120,6 +127,9 @@ export function worksRange(works) {
     end: dated.map((work) => work.plan_end).sort().at(-1),
   };
 }
+
+// 作付が畝にある期間。畝を使う作業（occupiesBed）だけで見た worksRange。畝の外の作業（育苗の播種など）と管理作業は入れない
+export const bedRange = (works) => worksRange(works.filter((work) => occupiesBed(work.work_type)));
 
 // 収穫完了予定日。収穫の作業の終了日。入っていなければ null
 export function harvestEnd(works) {
@@ -256,9 +266,11 @@ export function prepWorks(works, blockId, workTypes) {
   );
 }
 
-// 作付の作業 own と重なる、準備の作業。1 日の作業が同じ日に接するのは、重ならないとみなす（sharesDay と同じ）
-export function prepOverlaps(preps, own, workTypes) {
+// 作付の作業 own と重なる、準備の作業。1 日の作業が同じ日に接するのは、重ならないとみなす（sharesDay と同じ）。
+// 見るのは畝を使う作業だけ（育苗の播種など、畝の外の作業は準備と重なってよい）
+export function prepOverlaps(preps, works, workTypes) {
   const types = typeMap(workTypes);
+  const own = works.filter((work) => occupiesBed(work.work_type));
   // worksRange は日付のある作業だけで見るので、いちばん早い・遅い作業は、日付のある作業から見つかる
   const span = worksRange(own);
   if (!span) {
@@ -278,13 +290,14 @@ export function prepOverlaps(preps, own, workTypes) {
 }
 
 // 準備の作業と重ならないように、作付の作業を並べる。arrange(start) は、start から並べた作付の作業を返す。
-// 重なる準備があれば、その次の日（あける日数も足す）から並べ直し、重ならなくなるまで繰り返す。
-// 並べ直すたびに、重なった準備より後へ進むので、終わる
+// 重なる準備があれば、畝を使う最初の作業がその次の日（あける日数も足す）に来るように並べ直し、重ならなくなるまで繰り返す
+// （前に畝の外の作業があれば、その分だけ前から並べる）。並べ直すたびに、重なった準備より後へ進むので、終わる
 export function arrangeAfterPreps(preps, workTypes, arrange, start) {
   const types = typeMap(workTypes);
   let works = arrange(start);
   for (let hit = prepOverlaps(preps, works, workTypes); hit.length; hit = prepOverlaps(preps, works, workTypes)) {
-    works = arrange(addDays(hit[0].plan_end, 1 + gapAfter(hit[0], types)));
+    const lead = diffDays(worksRange(works).start, bedRange(works).start);
+    works = arrange(addDays(hit[0].plan_end, 1 + gapAfter(hit[0], types) - lead));
   }
   return works;
 }
@@ -366,7 +379,8 @@ export function planProblems({ blocks, beds, plantings, works: allWorks, workTyp
     for (const bed of beds.filter((item) => item.block_id === block.id)) {
       let previous = null; // 前の作付 { end: 収穫完了予定日 }
       const bedPlantings = plantings.filter((item) => item.bed_id === bed.id).sort(bySeq);
-      const starts = bedPlantings.map((item) => worksRange(works.filter((work) => work.planting_id === item.id))?.start || null);
+      // 作付が畝に入る日。畝の外の作業（育苗の播種など）は入れない
+      const starts = bedPlantings.map((item) => bedRange(works.filter((work) => work.planting_id === item.id))?.start || null);
       for (const [index, planting] of bedPlantings.entries()) {
         const mine = { planting_id: planting.id };
         const own = works.filter((work) => work.planting_id === planting.id).sort(bySeq);
@@ -384,9 +398,11 @@ export function planProblems({ blocks, beds, plantings, works: allWorks, workTyp
             add(mine, null, `畝幅が、品目の設定（${crop.bed_width_cm} cm）と違います（いま ${width} cm）。`);
           }
         }
-        const span = worksRange(own);
+        // 前の作付、畝ができる日・なくす日、区画の準備と比べるのは、作付が畝にある期間（畝の外の作業は、ほかの作付の期間と重なってよい）
+        const onBed = own.filter((work) => occupiesBed(work.work_type));
+        const span = worksRange(onBed);
         if (span) {
-          const first = own.find((work) => work.plan_start === span.start);
+          const first = onBed.find((work) => work.plan_start === span.start);
           const overlaps = prepOverlaps(preps, own, workTypes);
           if (overlaps.length) {
             add(mine, first, `区画の作業（${overlaps.map((prep) => `${label(prep)} ${dayRange(prep)}`).join("、")}）と重なっています。`);
@@ -428,7 +444,7 @@ export function planProblems({ blocks, beds, plantings, works: allWorks, workTyp
           harvest: dated.filter((work) => work.work_type === HARVEST).sort((a, b) => a.plan_end.localeCompare(b.plan_end)).at(-1) || null,
           // 区画の収穫の終わりは end に入るので、ここには作付自身の作業の終わりだけでよい（end より遅いときだけ、下の指摘に使う）
           last: span?.end || null,
-          lastWork: dated.sort((a, b) => a.plan_end.localeCompare(b.plan_end)).at(-1) || null,
+          lastWork: dated.filter((work) => occupiesBed(work.work_type)).sort((a, b) => a.plan_end.localeCompare(b.plan_end)).at(-1) || null,
         };
       }
     }

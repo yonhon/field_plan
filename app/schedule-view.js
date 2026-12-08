@@ -3,6 +3,7 @@ import {
   TEMPLATES,
   WORK_COLORS as TYPE_COLORS,
   addDays,
+  bedRange,
   diffDays,
   dueWorks,
   existsOn,
@@ -1085,7 +1086,7 @@ function newPlanting(bedId, cropName, cropId = null) {
   return { planting, saved: store().upsert("plantings", [planting]) };
 }
 
-// 工程表の行に作業を入れるときの入れ先。畝の行なら、その日が入る作付、
+// 工程表の行に作業を入れるときの入れ先。畝の行なら、その日に畝にある作付（作付が畝にある期間で見る。schedule.js の bedRange）、
 // なければその日より前に始まる最後の作付、それもなければ最初の作付。作付がなければ作る。
 // source は、作業の元の作付。新しく作る作付は、その品目を引き継ぐ。
 // 返すのは { owner, saved }。saved は、作付を作ったときのその保存（作らなければ null）
@@ -1093,7 +1094,7 @@ function ownerForRow(row, date, source) {
   if (row.dataset.block) {
     return { owner: { block_id: row.dataset.block }, saved: null };
   }
-  const plantings = bedPlantings(row.dataset.bed).map((planting) => ({ planting, range: worksRange(plantingWorks(planting.id)) }));
+  const plantings = bedPlantings(row.dataset.bed).map((planting) => ({ planting, range: bedRange(plantingWorks(planting.id)) }));
   if (!plantings.length) {
     const { planting, saved } = newPlanting(row.dataset.bed, source?.crop_name, source?.crop_id || null);
     return { owner: { planting_id: planting.id }, saved };

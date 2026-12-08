@@ -113,7 +113,7 @@ test("圃場図: 配置と面積の欄は図と同じ高さ。「＋ 入力す�
     await page.click("#logAddBtn");
     await page.waitFor(`Boolean(document.querySelector("${DIALOG}"))`, "入力の窓");
     const result = await page.run(
-      `[...document.querySelectorAll("${DIALOG} .log-chip.is-on")].map((chip) => "bed:" + chip.dataset.id).concat([...document.querySelectorAll("${DIALOG} [data-act='block']:checked")].map((box) => "block:" + box.dataset.id)).join()`
+      `[...document.querySelectorAll("${DIALOG} .log-chip.is-on")].map((chip) => "bed:" + chip.dataset.bed).concat([...document.querySelectorAll("${DIALOG} [data-act='block']:checked")].map((box) => "block:" + box.dataset.id)).join()`
     );
     await page.click(`${DIALOG} .log-head [data-act="close"]`);
     await page.waitFor(`!document.querySelector("${DIALOG}")`, "窓が閉じる");

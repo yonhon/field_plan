@@ -1,9 +1,9 @@
 // 作業の記録の画面。日程の画面の「最近の記録」の欄と「記録する」のボタン、記録を入れる窓。
 // 記録は、実際に使うプランの区画・畝・作付・作業につなぐ。計画はスマホでは直せないが、記録はスマホでも入れられる。
-import { WORK_COLORS, WORK_ITEMS, addDays, diffDays, isManagement, localToday, workName } from "./schedule.js";
+import { WORK_COLORS, WORK_ITEMS, addDays, diffDays, isManagement, isOffBed, localToday, workName } from "./schedule.js";
 import { confirmAction, confirmDelete, notify } from "./dialog.js";
 import { record } from "./journal.js";
-import { SPEC_FIELDS, blockPlantings, formatAmount, isBlockTarget, logEnd, perHoleScale, perHoleUnit, productAmount, specText, splitByArea, targetChoices, targetSummary, withBlockShares, workActuals } from "./logs.js";
+import { AFTER_BED_DAYS, SPEC_FIELDS, blockPlantings, formatAmount, isBlockTarget, logEnd, perHoleScale, perHoleUnit, productAmount, specText, splitByArea, targetChoices, targetSummary, withBlockShares, workActuals } from "./logs.js";
 import * as famic from "./pesticide.js";
 import { draw } from "./draw.js";
 import { holesOf } from "./crops.js";
@@ -164,7 +164,7 @@ async function loadData(quiet = false) {
 
 // 計画の作業の対象（作付の畝、または区画）。その日の対象の一覧から取り、なければ名前だけで作る
 function targetForWork(work, date) {
-  const choices = targetChoices({ ...data, logs: state().logs || [] }, date);
+  const choices = targetChoices({ ...data, logs: state().logs || [] }, date, work.work_type);
   if (work.block_id) {
     const block = data.blocks.find((item) => item.id === work.block_id);
     return choices.blocks.find((item) => item.block_id === work.block_id) || { block_id: work.block_id, label: block?.name || "", crop_name: "", area_m2: null };
@@ -416,7 +416,7 @@ const draftSnapshot = () =>
     note: draft.note,
     finishes: draft.finishes,
     mode: draft.mode,
-    beds: [...draft.beds],
+    plantings: [...draft.plantings],
     blocks: [...draft.blocks],
     linked: [...draft.linked],
     spray: draft.spray,
@@ -490,8 +490,9 @@ function makeDraft(log, preset) {
     spec: { ...(log?.spec || source?.detail?.spec || {}) },
     note: log?.note ?? (open.planWork ? open.planWork.note || "" : ""),
     mode: modeFor(targets),
-    beds: new Set(),
+    plantings: new Set(), // 選んだ作付（畝ごとに 1 つ。畝にいない作付も選べるので、畝ではなく作付で持つ）
     blocks: new Set(),
+    outside: isOffBed(type), // 畝にいない作付（これから畝に入る、畝を出た）の一覧を開いているか。畝の外の作業なら、初めから開く
     orphans: [], // 対象の一覧にない対象（畝や区画を消した記録など）。そのまま残す
     spray: {}, // 品目のまとまり（または区画）ごとの散布液の量（L）
     // 収穫で、畝ごとに量った収穫量（kg）。畝の ID → 量。入れていない畝には、収穫量の残りを面積の比で分ける（revenue.js の splitHarvest）
@@ -502,11 +503,11 @@ function makeDraft(log, preset) {
   };
   if (targets.length) {
     const choices = currentChoices();
-    const bedIds = new Set(choices.crops.flatMap((group) => group.items.map((item) => item.bed_id)));
+    const plantingIds = new Set(choices.crops.flatMap((group) => group.items.map((item) => item.planting_id)));
     const blockIds = new Set(choices.blocks.map((item) => item.block_id));
     for (const target of targets) {
-      if (target.bed_id && bedIds.has(target.bed_id)) {
-        draft.beds.add(target.bed_id);
+      if (target.planting_id && plantingIds.has(target.planting_id)) {
+        draft.plantings.add(target.planting_id);
       } else if (isBlockTarget(target) && blockIds.has(target.block_id)) {
         draft.blocks.add(target.block_id);
       } else {
@@ -529,7 +530,7 @@ function makeDraft(log, preset) {
     const choices = currentChoices();
     // 散布液の量は、まとまりごとの合計に戻す
     for (const group of choices.crops) {
-      const liters = log.targets.filter((target) => group.items.some((item) => item.bed_id === target.bed_id)).reduce((sum, target) => sum + (num(target.spray_l) || 0), 0);
+      const liters = log.targets.filter((target) => group.items.some((item) => item.planting_id === target.planting_id)).reduce((sum, target) => sum + (num(target.spray_l) || 0), 0);
       if (liters > 0) {
         draft.spray[group.key] = round(liters, 2);
       }
@@ -604,8 +605,9 @@ function blankInput(kind) {
   return { kind, name: "", method: kind === "pesticide" ? METHODS[0] : "", dilution: null, amount: null, unit: kind === "pesticide" ? "mL" : "kg", fertilizer_id: null, per_hole: null };
 }
 
+// 対象の一覧。作業の種類が畝を使わない作業（育苗の播種、管理作業など）なら、畝にいない作付（これから入る、出た）も入る
 function currentChoices() {
-  return targetChoices({ ...data, logs: state().logs || [] }, draft.date || localToday());
+  return targetChoices({ ...data, logs: state().logs || [] }, draft.date || localToday(), draft.work_type);
 }
 
 // 選んでいる対象。品目で選ぶときは畝ごと（まとまりの key 付き）、区画で選ぶときは区画ごと
@@ -613,7 +615,7 @@ function pickedItems(choices = currentChoices()) {
   if (draft.mode === "blocks") {
     return choices.blocks.filter((item) => draft.blocks.has(item.block_id)).map((item) => ({ ...item, group: item.block_id }));
   }
-  return choices.crops.flatMap((group) => group.items.filter((item) => draft.beds.has(item.bed_id)).map((item) => ({ ...item, group: group.key })));
+  return choices.crops.flatMap((group) => group.items.filter((item) => draft.plantings.has(item.planting_id)).map((item) => ({ ...item, group: group.key })));
 }
 
 // 計画の作業の実績。直している記録そのものは除いて求める（自分の「終わり」で自分を外さないように）
@@ -779,7 +781,7 @@ function renderDialog() {
   // 品目の一部の畝だけを選んでいるときは、品目のチェックを「一部」の表示にする
   dialog.querySelectorAll('[data-act="group"]').forEach((box) => {
     const group = choices.crops.find((item) => item.key === box.dataset.key);
-    const count = group.items.filter((item) => draft.beds.has(item.bed_id)).length;
+    const count = group.items.filter((item) => draft.plantings.has(item.planting_id)).length;
     box.checked = count === group.items.length;
     box.indeterminate = count > 0 && count < group.items.length;
   });
@@ -852,25 +854,10 @@ function targetSection(choices, area) {
           .join("")
       : '<p class="muted">この日にある区画はありません。</p>';
   } else {
-    list = choices.crops.length
-      ? choices.crops
-          .map((group) => {
-            const count = group.items.filter((item) => draft.beds.has(item.bed_id)).length;
-            const chips = group.items
-              .map(
-                (item) =>
-                  `<button type="button" class="log-chip${draft.beds.has(item.bed_id) ? " is-on" : ""}" data-act="bed" data-id="${item.bed_id}" aria-pressed="${draft.beds.has(item.bed_id)}">` +
-                  `${escapeHtml(item.label.replace(` ${item.crop_name}`, ""))}</button>`
-              )
-              .join("");
-            return (
-              `<div class="log-group"><label class="check log-row"><input type="checkbox" data-act="group" data-key="${escapeHtml(group.key)}" />` +
-              `<strong>${escapeHtml(group.name)}${group.mulch ? "（マルチ）" : ""}</strong><span class="muted">${count} / ${group.items.length} 本</span></label>` +
-              `<div class="log-chips">${chips}</div></div>`
-            );
-          })
-          .join("")
-      : '<p class="muted">この日に作付のある畝はありません。区画の作業なら「区画で選ぶ」に切り替えてください。</p>';
+    const now = choices.crops.filter((group) => group.when === "now");
+    list =
+      (now.length ? cropGroupsHtml(now) : '<p class="muted">この日に作付のある畝はありません。区画の作業なら「区画で選ぶ」に切り替えてください。</p>') +
+      outsideHtml(choices.crops.filter((group) => group.when !== "now"));
   }
   const orphans = draft.orphans.length
     ? `<p class="muted">この日の一覧にない対象（そのまま残します）: ${draft.orphans
@@ -880,6 +867,46 @@ function targetSection(choices, area) {
   return (
     `<div class="log-section"><div class="log-section-head"><h3>対象</h3>${modes}</div>${list}${orphans}` +
     `<p class="muted">${draft.mode === "blocks" ? "選んだ区画の面積" : "選んだ畝の面積（畝＋通路）"}: ${fmt(area)} ㎡</p></div>`
+  );
+}
+
+// 品目のまとまりごとに、品目のチェックと畝のチップを並べる
+function cropGroupsHtml(groups) {
+  return groups
+    .map((group) => {
+      const count = group.items.filter((item) => draft.plantings.has(item.planting_id)).length;
+      const chips = group.items
+        .map(
+          (item) =>
+            `<button type="button" class="log-chip${draft.plantings.has(item.planting_id) ? " is-on" : ""}" data-act="bed" data-id="${item.planting_id}" data-bed="${item.bed_id}" aria-pressed="${draft.plantings.has(item.planting_id)}">` +
+            `${escapeHtml(item.label.replace(` ${item.crop_name}`, ""))}</button>`
+        )
+        .join("");
+      return (
+        `<div class="log-group"><label class="check log-row"><input type="checkbox" data-act="group" data-key="${escapeHtml(group.key)}" />` +
+        `<strong>${escapeHtml(group.name)}${group.mulch ? "（マルチ）" : ""}</strong><span class="muted">${count} / ${group.items.length} 本</span></label>` +
+        `<div class="log-chips">${chips}</div></div>`
+      );
+    })
+    .join("");
+}
+
+// 畝にいない作付（育苗中の作付、収穫を終えて畝を出た作付）。畝を使わない作業の種類（logs.js の targetChoices）のときだけ出る。
+// 選んでいる作付があれば、閉じない
+function outsideHtml(groups) {
+  if (!groups.length) {
+    return "";
+  }
+  const picked = groups.some((group) => group.items.some((item) => draft.plantings.has(item.planting_id)));
+  const open = draft.outside || picked;
+  const section = (when, title) => {
+    const list = groups.filter((group) => group.when === when);
+    return list.length ? `<h4 class="log-outside-head">${title}</h4>${cropGroupsHtml(list)}` : "";
+  };
+  return (
+    `<button type="button" class="text-btn log-outside" data-act="outside" aria-expanded="${open}"${picked ? " disabled" : ""}>` +
+    `${open ? "▾" : "▸"} 畝にいない作付（育苗中、畝を出たあと）</button>` +
+    (open ? section("next", "これから畝に入る作付") + section("past", `畝を出た作付（出てから ${AFTER_BED_DAYS} 日まで）`) : "")
   );
 }
 
@@ -1290,6 +1317,12 @@ function setType(code) {
   if (typeScope(code) === "block") {
     draft.mode = "blocks";
   }
+  // 畝の外の作業（育苗の播種など）は、畝にいない作付が相手のことが多いので、その一覧を開いておく
+  if (isOffBed(code)) {
+    draft.outside = true;
+  }
+  // 畝を使う作業に替えると、畝にいない作付は一覧から消えるので、選びからも外す
+  fitChoices();
   renderDialog();
   updateTotals();
 }
@@ -1347,9 +1380,12 @@ function onClick(event) {
     renderDialog();
     updateTotals();
     refreshUses();
+  } else if (act === "outside") {
+    draft.outside = !draft.outside;
+    renderDialog();
   } else if (act === "bed") {
     const id = button.dataset.id;
-    draft.beds.has(id) ? draft.beds.delete(id) : draft.beds.add(id);
+    draft.plantings.has(id) ? draft.plantings.delete(id) : draft.plantings.add(id);
     renderDialog();
     updateTotals();
     refreshUses();
@@ -1460,21 +1496,28 @@ export async function uncancelWork(work) {
   }
 }
 
-// 作業をした日を変える。その日にない畝や区画は、選びから外れる。
-// 一覧にない対象になっていた畝や区画も、その日の一覧にあれば、選んだ畝（区画）に戻す
+// 作業をした日を変える。その日にない作付や区画は、選びから外れる（fitChoices）
 function setDate(date) {
   draft.date = date;
   if (draft.end_date && draft.end_date <= date) {
     draft.end_date = "";
   }
+  fitChoices();
+  renderDialog();
+  updateTotals();
+}
+
+// 日付か作業の種類を変えたあと、選んだ作付と区画を、いまの対象の一覧に合わせる。一覧にない作付や区画は、選びから外れる。
+// 一覧にない対象になっていた作付や区画も、いまの一覧にあれば、選んだ作付（区画）に戻す
+function fitChoices() {
   const choices = currentChoices();
-  const beds = new Set(choices.crops.flatMap((group) => group.items.map((item) => item.bed_id)));
+  const plantings = new Set(choices.crops.flatMap((group) => group.items.map((item) => item.planting_id)));
   const blocks = new Set(choices.blocks.map((item) => item.block_id));
-  draft.beds = new Set([...draft.beds].filter((id) => beds.has(id)));
+  draft.plantings = new Set([...draft.plantings].filter((id) => plantings.has(id)));
   draft.blocks = new Set([...draft.blocks].filter((id) => blocks.has(id)));
   draft.orphans = draft.orphans.filter((target) => {
-    if (target.bed_id && beds.has(target.bed_id)) {
-      draft.beds.add(target.bed_id);
+    if (target.planting_id && plantings.has(target.planting_id)) {
+      draft.plantings.add(target.planting_id);
       return false;
     }
     if (isBlockTarget(target) && blocks.has(target.block_id)) {
@@ -1483,8 +1526,6 @@ function setDate(date) {
     }
     return true;
   });
-  renderDialog();
-  updateTotals();
 }
 
 function onChange(event) {
@@ -1512,8 +1553,8 @@ function onChange(event) {
     // この畝だけを直すときは、対象をその畝に戻す
     if (el.checked) {
       const target = targetForWork(draft.planWork, draft.date);
-      draft.beds = new Set(target.bed_id ? [target.bed_id] : []);
-      draft.blocks = new Set(!target.bed_id && target.block_id ? [target.block_id] : []);
+      draft.plantings = new Set(target.planting_id ? [target.planting_id] : []);
+      draft.blocks = new Set(!target.planting_id && target.block_id ? [target.block_id] : []);
     }
     renderDialog();
   } else if (el.dataset.f === "end_date") {
@@ -1527,7 +1568,7 @@ function onChange(event) {
     draft.finishes = el.checked;
   } else if (el.dataset.act === "group") {
     const group = currentChoices().crops.find((item) => item.key === el.dataset.key);
-    group.items.forEach((item) => (el.checked ? draft.beds.add(item.bed_id) : draft.beds.delete(item.bed_id)));
+    group.items.forEach((item) => (el.checked ? draft.plantings.add(item.planting_id) : draft.plantings.delete(item.planting_id)));
     renderDialog();
     updateTotals();
     refreshUses();

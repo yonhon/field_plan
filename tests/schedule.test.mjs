@@ -11,6 +11,9 @@ import {
   TEMPLATES,
   addDays,
   arrangeAfterPreps,
+  bedRange,
+  isOffBed,
+  occupiesBed,
   dayRange,
   diffDays,
   dueWorks,
@@ -636,4 +639,75 @@ test("準備のあとにあける日数: その作付の前の準備で見る。
   const reversed = [w("late", { planting_id: "p1" }, "residue", "2027-05-10", "2027-05-10", 1), w("early", { planting_id: "p1" }, "ridge", "2027-05-01", "2027-05-01", 2)];
   const found = planProblems({ ...base, plantings: [base.plantings[0]], works: [...reversed, w("solar", B, "solar", "2027-05-05", "2027-05-08")] });
   assert.deepEqual(found.filter((problem) => problem.message.startsWith("区画の作業（")).map((problem) => problem.work_id), ["early"]);
+});
+
+test("作付が畝にある期間は、畝を使う作業だけで見る。育苗の播種と管理作業は入れない", () => {
+  const w = (type, start, end) => ({ work_type: type, plan_start: start, plan_end: end });
+  assert.equal(isOffBed("nursery_sow"), true);
+  assert.equal(isOffBed("plant"), false);
+  assert.deepEqual(["nursery_sow", "spray", "plant", "harvest"].map(occupiesBed), [false, false, true, true]);
+  const works = [w("nursery_sow", "2027-03-15", "2027-03-15"), w("spray", "2027-03-20", "2027-03-20"), w("plant", "2027-04-12", "2027-04-14"), w("harvest", "2027-05-01", "2027-05-20")];
+  assert.deepEqual(bedRange(works), { start: "2027-04-12", end: "2027-05-20" });
+  assert.deepEqual(worksRange(works), { start: "2027-03-15", end: "2027-05-20" });
+  // 畝を使う作業がなければ null
+  assert.equal(bedRange(works.slice(0, 2)), null);
+});
+
+test("育苗の播種は、前の作付の期間、畝ができる前、区画の準備と重なってもよい。畝を使う作業なら指摘する", () => {
+  const w = (id, owner, type, start, end, seq = 1) => ({ id, block_id: null, planting_id: null, ...owner, work_type: type, seq, plan_start: start, plan_end: end });
+  const base = {
+    blocks: [{ id: "b1", start_date: null, end_date: null }],
+    beds: [{ id: "bed1", block_id: "b1", seq: 1, start_date: null, removed_on: null }],
+    plantings: [{ id: "p1", bed_id: "bed1", seq: 1 }, { id: "p2", bed_id: "bed1", seq: 2 }],
+    workTypes: types,
+  };
+  const run = (works, data = base) => planProblems({ ...data, works }).map((problem) => `${problem.planting_id || problem.block_id}: ${problem.message}`);
+  const p1 = [w("a1", { planting_id: "p1" }, "plant", "2027-03-01", "2027-03-01", 1), w("a2", { planting_id: "p1" }, "harvest", "2027-03-20", "2027-04-09", 2)];
+  const p2 = (first) => [w("c1", { planting_id: "p2" }, first, "2027-03-15", "2027-03-15", 1), w("c2", { planting_id: "p2" }, "plant", "2027-04-12", "2027-04-12", 2)];
+  // p1 の収穫中（3/15）に、p2 の育苗の播種
+  assert.deepEqual(run([...p1, ...p2("nursery_sow")]), []);
+  // 同じ日に畝立てなら、前の作付の収穫と重なる
+  assert.deepEqual(run([...p1, ...p2("ridge")]), ["p2: 前の作付の収穫完了予定日（4/9）より前に始まっています。"]);
+  // 畝ができる日（4/1）より前の育苗の播種は指摘しない。定植が畝ができる前なら指摘する
+  const later = { ...base, beds: [{ ...base.beds[0], start_date: "2027-04-01" }], plantings: [base.plantings[1]] };
+  assert.deepEqual(run(p2("nursery_sow"), later), []);
+  assert.deepEqual(run([w("c1", { planting_id: "p2" }, "nursery_sow", "2027-03-15", "2027-03-15", 1), w("c2", { planting_id: "p2" }, "plant", "2027-03-30", "2027-03-30", 2)], later), [
+    "p2: 畝ができる日（4/1）より前に作業があります。",
+  ]);
+  // 区画の太陽熱消毒（3/1〜3/28）の途中の育苗の播種は、準備と重ならない
+  const solar = w("k1", { block_id: "b1" }, "solar", "2027-03-01", "2027-03-28", 1);
+  assert.deepEqual(run([solar, ...p2("nursery_sow")], { ...base, plantings: [base.plantings[1]] }), []);
+  assert.deepEqual(prepOverlaps([solar], p2("nursery_sow"), types), []);
+  assert.deepEqual(prepOverlaps([solar], p2("ridge"), types), [solar]);
+});
+
+test("準備のあとに並べ直すときは、畝を使う最初の作業を準備のあとに置き、前の育苗の播種はその分だけ前に置く", () => {
+  const preps = [{ id: "k1", block_id: "b1", planting_id: null, work_type: "solar", seq: 1, plan_start: "2027-04-01", plan_end: "2027-04-20" }];
+  const arrange = (start) => scheduleForward(worksOf(["nursery_sow", "plant", "harvest"], { planting_id: "p1" }), types, start);
+  const works = arrangeAfterPreps(preps, types, arrange, "2027-04-10");
+  const by = byType(works);
+  assert.equal(by.plant.plan_start, "2027-04-21");
+  assert.equal(by.nursery_sow.plan_start, "2027-04-20");
+  assert.deepEqual(prepOverlaps(preps, works, types), []);
+});
+
+test("前の作付の作業が終わる日と同じ日に始めてよいかは、前の作付の畝の作業で見る（後にある畝の外の作業は見ない）", () => {
+  const w = (id, owner, type, start, end, seq) => ({ id, block_id: null, planting_id: null, ...owner, work_type: type, seq, plan_start: start, plan_end: end });
+  const data = {
+    blocks: [{ id: "b1", start_date: null, end_date: null }],
+    beds: [{ id: "bed1", block_id: "b1", seq: 1, start_date: null, removed_on: null }],
+    plantings: [{ id: "p1", bed_id: "bed1", seq: 1 }, { id: "p2", bed_id: "bed1", seq: 2 }],
+    workTypes: types,
+  };
+  const P1 = { planting_id: "p1" };
+  // p1 は 4/12 まで 3 日の残渣処理。そのあと 4/15 に（次の作の）育苗の播種を p1 に入れた。p2 は 4/12 から 2 日の畝立て
+  const works = [
+    w("a1", P1, "plant", "2027-03-01", "2027-03-01", 1),
+    w("a2", P1, "harvest", "2027-03-20", "2027-04-09", 2),
+    w("a3", P1, "residue", "2027-04-10", "2027-04-12", 3),
+    w("a4", P1, "nursery_sow", "2027-04-15", "2027-04-15", 4),
+    w("c1", { planting_id: "p2" }, "ridge", "2027-04-12", "2027-04-13", 1),
+  ];
+  const messages = planProblems({ ...data, works }).map((problem) => `${problem.planting_id}: ${problem.message}`);
+  assert.ok(messages.includes("p2: 前の作付の作業が終わる日（4/12）より前に始まっています。"), messages.join("\n"));
 });

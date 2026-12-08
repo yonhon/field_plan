@@ -12,8 +12,8 @@ import { draw } from "./draw.js";
 import { escapeHtml } from "./html.js";
 import { polygonArea } from "./geometry.js";
 import { cropLabel, plantingNumbers, plantingSpec } from "./crops.js";
-import { bedAreas, blockPlantings, plantingStart, withBlockShares } from "./logs.js";
-import { MARKET_WIDEN_DAYS, effectiveForecast, forecast, forecastValues, harvestActual, harvestWindow, marketEstimate, plantingBedArea } from "./revenue.js";
+import { bedAreas, blockPlantings, plantingBedArea, plantingStart, withBlockShares } from "./logs.js";
+import { MARKET_WIDEN_DAYS, effectiveForecast, forecast, forecastValues, harvestActual, harvestWindow, marketEstimate } from "./revenue.js";
 import { localToday } from "./schedule.js";
 import { COMMON_KINDS, SESSION_KINDS, allocateMinutes, formatMinutes, splitMinutes } from "./work-time.js";
 
@@ -249,7 +249,7 @@ export async function loadMarket() {
 export const marketItems = () => (ctx ? state().market?.items || null : null);
 
 // 何件もの作付の見込みを出すときに、作付ごとの作業と記録、畝の面積を 1 回だけ集める（作付ごとに全体をなめ直さない）。
-// 面積は、作付が始まる日に区画にある畝で分けた畝＋通路の面積（revenue.js の plantingBedArea）
+// 面積は、作付が始まる日に区画にある畝で分けた畝＋通路の面積（logs.js の plantingBedArea）
 // shares を false にすると、区画の作業・記録の写しを作らない（面積だけを求めるとき）
 function revenueIndex(shares = true) {
   const s = state();

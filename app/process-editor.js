@@ -6,6 +6,7 @@ import {
   TEMPLATES,
   WORK_COLORS,
   addDays,
+  bedRange,
   diffDays,
   isManagement,
   planProblems,
@@ -195,11 +196,11 @@ function arrangeDefault(owner, mode) {
     return works.find((work) => work.work_type === "plant")?.plan_start || "";
   }
   if (mode === "before") {
-    // この区画の畝のうち、いちばん早く始まる最初の作付の開始日
+    // この区画の畝のうち、いちばん早く始まる最初の作付が畝に入る日（育苗の播種など、畝の外の作業は見ない）
     const starts = blockBeds(owner.block_id)
       .map((bed) => state().plantings.filter((item) => item.bed_id === bed.id).sort(bySeq)[0])
       .filter(Boolean)
-      .map((planting) => worksRange(processOnly(state().works.filter((work) => work.planting_id === planting.id)))?.start)
+      .map((planting) => bedRange(state().works.filter((work) => work.planting_id === planting.id))?.start)
       .filter(Boolean);
     return starts.sort()[0] || "";
   }
@@ -458,7 +459,8 @@ async function addPlanting(rerender) {
   if (!works || !pd) {
     return;
   }
-  const start = worksRange(works).start;
+  // 前の作付と比べるのは、新しい作付が畝に入る日（育苗の播種など、畝の外の作業は前の作付の期間と重なってよい）
+  const start = (bedRange(works) || worksRange(works)).start;
   const earlier = pd.plantings.filter((item) => item !== empty);
   const shared = withBlockShares({ ...state(), logs: isActivePlan() ? state().logs || [] : [] });
   const { last: recorded, future, cancel } = bedRemoval({ plantings: earlier, works: pd.works, logs: shared.logs, date: start });

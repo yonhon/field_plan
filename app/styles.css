@@ -2221,6 +2221,19 @@ body.schedule-saving #gantt :is(.gantt-bar, .gantt-actual-bar) {
   border-top: 1px solid var(--line);
 }
 
+/* 畝にいない作付（育苗中、畝を出たあと）の一覧を開くボタンと、その中の見出し */
+.log-outside {
+  display: block;
+  margin: 6px 0 2px;
+}
+
+.log-outside-head {
+  margin: 8px 0 2px;
+  font-size: 13px;
+  font-weight: normal;
+  color: var(--muted);
+}
+
 .log-row {
   gap: 8px;
   margin: 0;

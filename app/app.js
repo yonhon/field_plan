@@ -61,7 +61,7 @@ import { loadPref, savePref } from "./prefs.js";
 import { initNews } from "./news-view.js";
 import { beginWeatherDraft, cancelWeatherDraft, commitWeatherDraft, initWeather, renderWeatherSettings, syncWeather } from "./weather-view.js";
 import { PAGE_PX, printPage, pxToMm } from "./print.js";
-import { existsOn, harvestEnd, isPlannable, localToday, worksRange } from "./schedule.js";
+import { bedRange, existsOn, harvestEnd, isPlannable, localToday, worksRange } from "./schedule.js";
 import { anyTypeLabel, currentBlockId, ganttTakesKey, initSchedule, openInSchedule, openProcessPlan, placePicker, problemTotal, renderPicker, renderSchedule, renderTypes, scheduleHash } from "./schedule-view.js";
 import { bindOperation, createLocalStore, createSupabaseStore, currentOperation, duringOperation, fetchWithOperation, forgetImageUrls, inOrder, startOperation, APP_VERSION } from "./store.js";
 import { cancel, later } from "./clock.js";
@@ -438,9 +438,10 @@ const plantingWorks = (planting) => state.works.filter((work) => work.planting_i
 const plantingHarvestEnd = (planting) =>
   harvestEnd(withBlockShares({ ...state, logs: state.logs || [] }).works.filter((work) => work.planting_id === planting.id));
 
-// 表示日に畝にある作付。その日がどの作付の期間でもなければ、次に来る作付、それもなければ最後の作付
+// 表示日に畝にある作付。その日がどの作付の期間でもなければ、次に来る作付、それもなければ最後の作付。
+// 期間は作付が畝にある期間（育苗の播種など、畝の外の作業は入れない。schedule.js の bedRange）
 function plantingOn(bed) {
-  const plantings = bedPlantings(bed).map((planting) => ({ planting, range: worksRange(plantingWorks(planting)) }));
+  const plantings = bedPlantings(bed).map((planting) => ({ planting, range: bedRange(plantingWorks(planting)) }));
   const date = state.viewDate;
   const hit =
     plantings.find(({ range }) => range && range.start <= date && date <= range.end) ||

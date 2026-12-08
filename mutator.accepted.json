@@ -7,10 +7,6 @@
     "reason": "等価: usageTable の並び順（ingredientOrder）と上限・条件の入れ物は、pesticideCounts が数えた成分の名前でしか読まない。空の名前や余分な名前、重なった名前が入っても、表には出ない。条件の文の予備 \"\" を変えても \"(\" を含まない",
     "where": "app/logs.js:444:32 [] -> [\"Stryker was here!\"]"
   },
-  "14i7rf4ro1h": {
-    "reason": "A log without targets: a placeholder string as target has no planting_id and is not a block target, so it matches nothing, like an empty list",
-    "where": "app/logs.js:421:59 [] -> [\"Stryker was here!\"]"
-  },
   "1694o6i3ff4": {
     "reason": "等価: 使用量の形は単位を 1 つしか持てないので、リットルが 2 つある文は、全部を L にしても 1 つ目だけにしても形に合わず null になる",
     "where": "app/logs.js:695:14 /リットル/g -> /リットル/"
@@ -18,6 +14,10 @@
   "17ciubct9sy": {
     "reason": "handoverChange returns early when days is 0, so days > 0 and days >= 0 take the same branch",
     "where": "app/logs.js:419:7 days > 0 -> days >= 0"
+  },
+  "17dbjfom2am": {
+    "reason": "等価: 対象のない記録の予備の空の並びを、文字 1 つの並びにしても、文字には planting_id も block_id もないので、どの作付・区画の対象にも当たらない（空の並びと同じ）",
+    "where": "app/logs.js:506:27 [] -> [\"Stryker was here!\"]"
   },
   "17j9wblipz": {
     "reason": "等価: created_at がないときの予備。DB の記録はいつも created_at を持つ",
@@ -123,6 +123,10 @@
     "reason": "等価: created_at がないときの予備。DB の記録はいつも created_at を持つ",
     "where": "app/logs.js:652:117 \"\" -> \"Stryker was here!\""
   },
+  "27608m5yuvl": {
+    "reason": "等価: targetChoices の crops の初期値を文字 1 つの並びにしても、文字には id がないので、作付の品目（crop_id）に当たらない（空の並びと同じで、マルチは作付の値か「なし」）",
+    "where": "app/logs.js:225:73 [] -> [\"Stryker was here!\"]"
+  },
   "28bhge8mhh3": {
     "reason": "等価: 一覧がないときの予備の || []。文字列 1 つの配列に変えても、その要素は読む欄（planting_id、kind、crop、crop_name、group）を持たないので、どの確かめでも飛ばされる",
     "where": "app/pesticide.js:277:42 [] -> [\"Stryker was here!\"]"
@@ -130,6 +134,10 @@
   "28e5h9yfjc2": {
     "reason": "等価: 使用基準の行（_uses）を読むのは、登録番号を選んだ農薬だけ（pick、ensureUses。unpick で消す）。農薬でないものや登録番号のないものが _uses を持つことはない",
     "where": "app/pesticide.js:466:47 input.kind === \"pesticide\" && input.reg_no -> (input.kind === \"pesticide\" || input.reg_no)"
+  },
+  "2b4w8w9lp58": {
+    "reason": "等価: 対象のない記録の予備の空の並びを、文字 1 つの並びにしても、文字には planting_id も block_id もないので、どの作付・区画の対象にも当たらない（空の並びと同じ）",
+    "where": "app/logs.js:41:64 [] -> [\"Stryker was here!\"]"
   },
   "2c9jayl1182": {
     "reason": "等価: 一覧がないときの予備の || []。文字列 1 つの配列に変えても、その要素は読む欄（planting_id、kind、crop、crop_name、group）を持たないので、どの確かめでも飛ばされる",
@@ -167,6 +175,10 @@
     "reason": "等価: 計算した値が、上限・下限から 1e-9 ずらした値とちょうど同じときだけ違う。浮動小数の計算でその値にはならない。上限・下限そのものはテストしている",
     "where": "app/logs.js:514:45 per10a > row.liquid_max + 1e-9 -> per10a >= row.liquid_max + 1e-9"
   },
+  "9yahkcgn5x": {
+    "reason": "等価: targetChoices の logs の初期値を文字 1 つの並びにしても、文字には targets がないので、どの作付の記録にもならない（作付が畝に入った日、日付のある作付、育苗の判定は、空の並びと同じ）",
+    "where": "app/logs.js:225:84 [] -> [\"Stryker was here!\"]"
+  },
   "blfyp4s6s5": {
     "reason": "等価: 同じ組み合わせを Map に入れ直しても、中身も並び順も変わらない",
     "where": "app/pesticide.js:282:9 !seen.has(key) -> true"
@@ -174,6 +186,10 @@
   "c3pe37t1ro": {
     "reason": "等価: 引数の既定値。呼ぶ所（fillChoices、previousChoice）は cropName と groupName を両方渡すので、既定値は使われない",
     "where": "app/logs.js:648:74 \"\" -> \"Stryker was here!\""
+  },
+  "cu7cic6t3u": {
+    "reason": "等価: 対象のない記録の予備の空の並びを、文字 1 つの並びにしても、文字には planting_id も block_id もないので、どの作付・区画の対象にも当たらない（空の並びと同じ）",
+    "where": "app/logs.js:55:65 [] -> [\"Stryker was here!\"]"
   },
   "dbt93bb7pe": {
     "reason": "作付の期間と、区画と日付ごとの結果の写し（キャッシュ）。毎回求め直しても、同じ値になる（速さだけが変わる）",
@@ -206,6 +222,10 @@
   "m4htral2q6": {
     "reason": "等価: from は (日 - from + 365) % 365 でしか使わない。365 を足す代わりに引いても、365 の倍数が変わるだけで、余りは同じ（日 - from + 365 は負にならない）",
     "where": "app/revenue.js:186:21 start - widen + 365 -> start - widen - 365"
+  },
+  "ne3uevkz94": {
+    "reason": "等価: 対象のない記録の予備の空の並びを、文字 1 つの並びにしても、文字には planting_id も block_id もないので、どの作付・区画の対象にも当たらない（空の並びと同じ）",
+    "where": "app/logs.js:50:38 [] -> [\"Stryker was here!\"]"
   },
   "np60fct22m": {
     "reason": "等価: usageTable の並び順（ingredientOrder）と上限・条件の入れ物は、pesticideCounts が数えた成分の名前でしか読まない。空の名前や余分な名前、重なった名前が入っても、表には出ない。条件の文の予備 \"\" を変えても \"(\" を含まない",

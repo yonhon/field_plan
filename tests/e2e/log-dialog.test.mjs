@@ -481,3 +481,45 @@ test("実績の保存・削除のあとは、記録を全件読み直さず、�
   assert.deepEqual((await page.saved()).workLogs.map((log) => log.id), ["other"]);
   assert.deepEqual(page.errors, []);
 });
+
+test("育苗の播種の実績: まだ畝に入っていない次の作付を選んで入れられる。畝を使う作業に替えると、その作付は選びから外れる", options, async () => {
+  const DIALOG = "dialog.log-dialog[open]";
+  const data = seed();
+  // 畝 1 の試験菜は 1/1 に定植。次の葉ねぎは 2/1 に定植する（1/10 にセルトレイに播種する）
+  const work = (id, planting_id, work_type, date) => ({ id, plan_id: "p1", block_id: null, planting_id, work_type, seq: 1, plan_start: date, plan_end: date, note: "", batch_id: null, cancelled_on: null, detail: {} });
+  data.plantings.push({ id: "pn", plan_id: "p1", bed_id: "bed1", seq: 2, crop_id: null, crop_name: "葉ねぎ" });
+  data.works = [work("w1", "pl1", "plant", "2026-01-01"), work("w2", "pn", "plant", "2026-02-01")];
+  await page.loadApp(data);
+  const chips = () => page.run(`[...document.querySelectorAll('${DIALOG} [data-act="bed"]')].map((chip) => chip.dataset.id + (chip.classList.contains("is-on") ? "*" : ""))`);
+  await page.click("#logAddBtn");
+  await page.click(`${DIALOG} [data-act="kind"][data-kind="actual"]`);
+  await page.setValue(`${DIALOG} [data-f="date"]`, "2026-01-10");
+  // 種類を選ぶ前は、その日に畝にいる作付だけ
+  assert.equal((await chips()).includes("pn"), false);
+  await page.setValue(`${DIALOG} select[data-f="typeOther"]`, "nursery_sow");
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-act="bed"][data-id="pn"]'))`, "次に畝に入る葉ねぎが出る");
+  assert.equal(await page.run(`document.querySelector('${DIALOG} [data-act="outside"]').getAttribute("aria-expanded")`), "true");
+  await page.click(`${DIALOG} [data-act="bed"][data-id="pn"]`);
+  assert.deepEqual((await chips()).filter((id) => id.endsWith("*")), ["pn*"]);
+  // 定植に替えると、葉ねぎは一覧からも選びからも外れる。育苗の播種に戻しても、選びは戻らない
+  await page.click(`${DIALOG} [data-act="type"][data-code="plant"]`);
+  assert.equal((await chips()).some((id) => id.startsWith("pn")), false);
+  await page.setValue(`${DIALOG} select[data-f="typeOther"]`, "nursery_sow");
+  await page.click(`${DIALOG} [data-act="bed"][data-id="pn"]`);
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "窓が閉じる");
+  const saved = (await page.saved()).workLogs[0];
+  assert.deepEqual([saved.date, saved.work_type, saved.targets.map((target) => [target.planting_id, target.bed_id, target.label])], ["2026-01-10", "nursery_sow", [["pn", "bed1", "A 畝1 葉ねぎ"]]]);
+  // 播種の記録があっても、1/20 の畝 1 は試験菜のまま（防除の対象に、試験菜の畝 1 が出る）
+  await page.click("#logAddBtn");
+  await page.click(`${DIALOG} [data-act="kind"][data-kind="actual"]`);
+  await page.setValue(`${DIALOG} [data-f="date"]`, "2026-01-20");
+  await page.click(`${DIALOG} [data-act="type"][data-code="spray"]`);
+  assert.equal((await chips()).includes("pl1"), true);
+  // 管理作業では、畝にいない作付の一覧は閉じておく。開くと葉ねぎが出る
+  assert.equal(await page.run(`document.querySelector('${DIALOG} [data-act="outside"]').getAttribute("aria-expanded")`), "false");
+  assert.equal((await chips()).includes("pn"), false);
+  await page.click(`${DIALOG} [data-act="outside"]`);
+  assert.equal((await chips()).includes("pn"), true);
+  assert.deepEqual(page.errors, []);
+});

@@ -2,6 +2,7 @@
 import { test } from "./test-api.mjs";
 import assert from "node:assert/strict";
 import {
+  AFTER_BED_DAYS,
   areaStandard,
   bedAreas,
   bedRemoval,
@@ -39,6 +40,7 @@ import {
   withActualDates,
   workStatus,
   plantingOnDate,
+  plantingStart,
   productAmount,
   splitByArea,
   targetChoices,
@@ -1281,4 +1283,237 @@ test("入れ替わる日: ずらすのは新しい畝の作付と新しい区画
   const works = [work("new", "new", null), work("B", null, "B"), work("A", null, "A"), work("C", null, "C")];
   const result = handoverChange({ ...data, works, logs: [], bed: data.beds[0], date: "2026-12-06" });
   assert.deepEqual(ids(result.shift), ["B", "new"]);
+});
+
+// 畝 b1 の次の作付 p2（ニンジン。定植 5/10）に、育苗の播種（4/1）と育苗中の防除（4/15）の記録を付ける
+const nursery = [
+  { id: "n1", date: "2026-04-01", work_type: "nursery_sow", targets: [{ planting_id: "p2" }] },
+  { id: "n2", date: "2026-04-15", work_type: "spray", targets: [{ planting_id: "p2" }] },
+];
+
+test("作付が畝に入った日は、畝を使う作業の記録と計画で決める。育苗の播種、育苗をする作付の管理作業、区画から写した記録は数えない", () => {
+  const p2 = plantings.find((item) => item.id === "p2");
+  assert.equal(plantingStart(p2, works, nursery), "2026-05-10");
+  const onBed1 = plantings.filter((item) => item.bed_id === "b1");
+  // 4/20 の畝1 は、育苗中のニンジンではなく、収穫中のレタス
+  assert.equal(plantingOnDate(onBed1, works, "2026-04-20", nursery).id, "p1");
+  assert.equal(plantingOnDate(onBed1, works, "2026-05-10", nursery).id, "p2");
+  // 育苗の播種の計画も数えない
+  const planned = [...works, { id: "wn", planting_id: "p2", work_type: "nursery_sow", seq: 0, plan_start: "2026-04-01", plan_end: "2026-04-01" }];
+  assert.equal(plantingOnDate(onBed1, planned, "2026-04-20").id, "p1");
+  // 畝を使う作業の記録は数える（定植を 5/3 に早めた）
+  assert.equal(plantingStart(p2, works, [...nursery, { id: "n3", date: "2026-05-03", work_type: "plant", targets: [{ planting_id: "p2" }] }]), "2026-05-03");
+  // 育苗をしない作付（畝の外の作業の計画も記録もない）では、管理作業の記録も畝に入った印にする（計画より早く畝で防除した、など）
+  assert.equal(plantingStart(p2, works, [nursery[1]]), "2026-04-15");
+  // 区画の記録を作付に写した対象（from_block）は数えない
+  assert.equal(plantingStart(p2, works, [{ id: "n4", date: "2026-04-02", work_type: "rotary", targets: [{ planting_id: "p2", from_block: true }] }]), "2026-05-10");
+  // 育苗だけを入れた作付（畝を使う作業がまだない）は、まだ畝に入っていない。作業も記録もない作付は、入った扱いのまま
+  const only = [onBed1[0], { id: "pn", bed_id: "b1", seq: 3, crop_name: "葉ねぎ" }];
+  assert.equal(plantingOnDate(only, works, "2026-06-01", [{ id: "n5", date: "2026-04-01", work_type: "nursery_sow", targets: [{ planting_id: "pn" }] }]).id, "p1");
+  assert.equal(plantingOnDate(only, works, "2026-06-01").id, "pn");
+});
+
+test("対象: 畝を使わない作業なら、次に畝に入る作付と、畝を出た作付も出す。畝を使う作業と、種類を選ぶ前は出さない", () => {
+  const data = { blocks: [block], beds, plantings, works, crops, logs: nursery };
+  const shape = (choices) => choices.crops.map((group) => [group.key, group.items.map((item) => `${item.bed_id}:${item.planting_id}`)]);
+  const now = [
+    ["レタス|0", ["b2:p3"]],
+    ["レタス|1", ["b1:p1", "b3:p4"]],
+  ];
+  // 4/5: 畝1 の次はニンジン
+  assert.deepEqual(shape(targetChoices(data, "2026-04-05")), now);
+  assert.deepEqual(shape(targetChoices(data, "2026-04-05", "plant")), now);
+  const april = targetChoices(data, "2026-04-05", "nursery_sow");
+  assert.deepEqual(shape(april), [...now, ["next|ニンジン|0", ["b1:p2"]]]);
+  const next = april.crops.at(-1);
+  assert.equal(next.when, "next");
+  assert.equal(next.items[0].when, "next");
+  assert.equal(next.items[0].label, "区画A 畝1 ニンジン");
+  // 面積は、ニンジンが畝に入る日（5/10。畝3 はもうない）の畝＋通路の面積
+  near(next.items[0].area_m2, bedAreas(block, beds.slice(0, 2)).get("b1"));
+  // 管理作業（育苗中の防除など）でも出す。畝の並びが逆でも、畝の番号の順
+  assert.deepEqual(shape(targetChoices(data, "2026-04-05", "spray")), shape(april));
+  assert.deepEqual(shape(targetChoices({ ...data, beds: [...beds].reverse() }, "2026-04-05", "spray")), shape(april));
+  // 5/20: 畝1 はニンジン。レタスは 5/10 に畝を出た。畝3 は 5/1 になくしたので、そのレタスは畝を出た作付
+  assert.deepEqual(shape(targetChoices(data, "2026-05-20", "other")), [
+    ["ニンジン|0", ["b1:p2"]],
+    ["レタス|0", ["b2:p3"]],
+    ["past|レタス|1", ["b1:p1", "b3:p4"]],
+  ]);
+  // 畝を出てから AFTER_BED_DAYS 日まで。畝3 は 5/1 から、畝1 のレタスは 5/10 から数える
+  const day = (from, days) => new Date(Date.parse(`${from}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+  assert.deepEqual(shape(targetChoices(data, day("2026-05-01", AFTER_BED_DAYS), "other")).at(-1), ["past|レタス|1", ["b1:p1", "b3:p4"]]);
+  assert.deepEqual(shape(targetChoices(data, day("2026-05-01", AFTER_BED_DAYS + 1), "other")).at(-1), ["past|レタス|1", ["b1:p1"]]);
+  assert.deepEqual(shape(targetChoices(data, day("2026-05-10", AFTER_BED_DAYS + 1), "other")).at(-1), ["レタス|0", ["b2:p3"]]);
+});
+
+test("対象: これからできる畝の作付は、畝を使わない作業なら、次に畝に入る作付として出す。なくした畝には次の作付を出さない", () => {
+  const later = { id: "b4", block_id: "k1", seq: 4, shape: rect(1, 4.9, 9, 5.6), start_date: "2026-06-01", removed_on: null };
+  const data = {
+    blocks: [block],
+    beds: [...beds, later],
+    plantings: [...plantings, { id: "p5", bed_id: "b4", seq: 1, crop_name: "葉ねぎ", crop_id: null, mulch: false }, { id: "p6", bed_id: "b3", seq: 2, crop_name: "カブ", crop_id: null, mulch: false }],
+    works: [
+      ...works,
+      { id: "w8", planting_id: "p5", work_type: "plant", seq: 1, plan_start: "2026-06-05", plan_end: "2026-06-05" },
+      { id: "w9", planting_id: "p6", work_type: "plant", seq: 1, plan_start: "2026-06-05", plan_end: "2026-06-05" },
+    ],
+    crops,
+  };
+  const keys = (choices) => choices.crops.map((group) => `${group.key}:${group.items.map((item) => item.planting_id).join()}`);
+  assert.deepEqual(keys(targetChoices(data, "2026-05-20")), ["ニンジン|0:p2", "レタス|0:p3"]);
+  assert.deepEqual(keys(targetChoices(data, "2026-05-20", "nursery_sow")), ["ニンジン|0:p2", "レタス|0:p3", "next|葉ねぎ|0:p5", "past|レタス|1:p1,p4"]);
+});
+
+test("畝をなくせるか、入れ替わる日を変えられるか: 育苗の播種と、畝に入る前の管理作業の記録は、畝とぶつからない", () => {
+  const onBed1 = plantings.filter((item) => item.bed_id === "b1");
+  // 4/10 に畝1 をなくす。ニンジンは育苗の記録があっても、まだ畝に入っていない作付（後に始まる作付）
+  const removal = bedRemoval({ plantings: onBed1, works, logs: nursery, date: "2026-04-10" });
+  assert.equal(removal.last, null);
+  assert.deepEqual(removal.future.map((item) => item.id), ["p2"]);
+  // 畝に入ったあとの防除は、なくす日より後ならぶつかる
+  const sprayed = [...nursery, { id: "n6", date: "2026-05-12", work_type: "spray", targets: [{ planting_id: "p2" }] }];
+  assert.equal(bedRemoval({ plantings: onBed1, works, logs: sprayed, date: "2026-05-11" }).last, "2026-05-12");
+  // 収穫のあとの畝の外の作業（育苗の播種を例に）の記録と計画は、なくす日より後でもぶつからず、取りやめにもしない
+  const after = [{ id: "n7", date: "2026-05-05", work_type: "nursery_sow", targets: [{ planting_id: "p1" }] }];
+  const offWork = { id: "wo", planting_id: "p1", block_id: null, work_type: "nursery_sow", seq: 9, plan_start: "2026-05-06", plan_end: "2026-05-06", cancelled_on: null };
+  const ended = bedRemoval({ plantings: [onBed1[0]], works: [...works, offWork], logs: after, date: "2026-05-01" });
+  assert.equal(ended.last, null);
+  assert.deepEqual(ended.cancel, []);
+  // 入れ替わる日を後ろへ: 新しい畝の作付の育苗の記録は、新しい日より前でもぶつからない。畝を使う作業の記録はぶつかる
+  const data = handover();
+  // 新しい畝の作付は、12/5 の畝立てから畝に入る
+  const ridge = { id: "r1", planting_id: "new", block_id: null, work_type: "ridge", seq: 1, plan_start: "2026-12-05", plan_end: "2026-12-05", cancelled_on: null };
+  const change = (logs) => handoverChange({ ...data, works: [ridge], logs, bed: data.beds[0], date: "2026-12-10" }).problem;
+  assert.equal(change([{ id: "h1", date: "2026-11-20", work_type: "nursery_sow", targets: [{ planting_id: "new" }] }]), null);
+  const sown = { id: "h1", date: "2026-11-20", work_type: "nursery_sow", targets: [{ planting_id: "new" }] };
+  assert.equal(change([sown, { id: "h2", date: "2026-11-25", work_type: "spray", targets: [{ planting_id: "new" }] }]), null);
+  // 育苗をしない作付なら、管理作業の記録は畝でした作業としてぶつかる
+  assert.deepEqual(change([{ id: "h2", date: "2026-11-25", work_type: "spray", targets: [{ planting_id: "new" }] }]), { kind: "new-log", date: "2026-11-25" });
+  assert.deepEqual(change([{ id: "h3", date: "2026-12-05", work_type: "plant", targets: [{ planting_id: "new" }] }]), { kind: "new-log", date: "2026-12-05" });
+});
+
+test("作付が畝に入った日: 記録の順に左右されない。対象のどれかがその作付なら見る。育苗をするかは、その作付の計画と記録で決める", () => {
+  const p2 = plantings.find((item) => item.id === "p2");
+  const entry = (id, date, work_type, ids) => ({ id, date, work_type, targets: ids.map((planting_id) => ({ planting_id })) });
+  // 遅い記録が先に並んでいても、いちばん早い日
+  assert.equal(plantingStart(p2, works, [entry("a", "2026-05-08", "plant", ["p2"]), entry("b", "2026-05-03", "plant", ["p2"])]), "2026-05-03");
+  // 対象が 2 つ（ほかの作付が先）でも見る
+  assert.equal(plantingStart(p2, works, [entry("c", "2026-05-04", "plant", ["p3", "p2"])]), "2026-05-04");
+  const spray = entry("d", "2026-04-15", "spray", ["p2"]);
+  const sown = (planting_id) => ({ id: `wn-${planting_id}`, planting_id, work_type: "nursery_sow", seq: 0, plan_start: "2026-04-01", plan_end: "2026-04-01" });
+  // 育苗の播種の計画がこの作付にあれば、育苗中の防除は畝に入った印にしない。ほかの作付の計画では、この作付は育苗をしない
+  assert.equal(plantingStart(p2, [...works, sown("p2")], [spray]), "2026-05-10");
+  assert.equal(plantingStart(p2, [...works, sown("p3")], [spray]), "2026-04-15");
+  // 記録でも同じ。対象が 2 つの育苗の記録にこの作付があれば、育苗をする
+  assert.equal(plantingStart(p2, works, [entry("e", "2026-04-01", "nursery_sow", ["p3"]), spray]), "2026-04-15");
+  assert.equal(plantingStart(p2, works, [entry("e", "2026-04-01", "nursery_sow", ["p3", "p2"]), spray]), "2026-05-10");
+  // 育苗だけの作付は、対象が 2 つの記録でも、日付のある作付として、まだ畝に入っていない
+  const only = [plantings[0], { id: "pn", bed_id: "b1", seq: 3, crop_name: "葉ねぎ" }];
+  assert.equal(plantingOnDate(only, works, "2026-06-01", [entry("f", "2026-04-01", "nursery_sow", ["p3", "pn"])]).id, "p1");
+});
+
+test("対象: ほかの区画、終えた区画、これから始まる区画の畝。並びが逆でも、作付の順で次と前を決める。なくす日から、なくした畝として見る", () => {
+  const r = (x0) => rect(x0, 0, x0 + 10, 6);
+  const bed = (id, block_id, x0) => ({ id, block_id, seq: 1, shape: rect(x0 + 1, 1, x0 + 9, 1.7), start_date: null, removed_on: null });
+  const plant = (id, planting_id, date) => ({ id, planting_id, work_type: "plant", seq: 1, plan_start: date, plan_end: date });
+  const data = {
+    blocks: [
+      { id: "k1", name: "A", shape: r(0), start_date: null, end_date: null },
+      { id: "k2", name: "B", shape: r(20), start_date: null, end_date: "2026-04-01" },
+      { id: "k3", name: "C", shape: r(40), start_date: "2026-06-01", end_date: null },
+    ],
+    beds: [bed("b1", "k1", 0), bed("c1", "k2", 20), bed("d1", "k3", 40)],
+    // 並びは逆に入れる
+    plantings: [
+      { id: "x3", bed_id: "b1", seq: 3, crop_name: "カブ" },
+      { id: "x2", bed_id: "b1", seq: 2, crop_name: "ニンジン" },
+      { id: "x1", bed_id: "b1", seq: 1, crop_name: "レタス" },
+      { id: "y3", bed_id: "c1", seq: 3, crop_name: "ダイコン" },
+      { id: "y2", bed_id: "c1", seq: 2, crop_name: "ネギ" },
+      { id: "y1", bed_id: "c1", seq: 1, crop_name: "コマツナ" },
+      { id: "z1", bed_id: "d1", seq: 1, crop_name: "葉ねぎ" },
+    ],
+    works: [
+      plant("v1", "x1", "2026-03-01"),
+      plant("v2", "x2", "2026-05-10"),
+      plant("v3", "x3", "2026-07-01"),
+      plant("u1", "y1", "2026-01-01"),
+      plant("u2", "y2", "2026-02-01"),
+      plant("u3", "y3", "2026-05-01"),
+      plant("t1", "z1", "2026-06-05"),
+    ],
+  };
+  const shape = (date, type) =>
+    Object.fromEntries(targetChoices(data, date, type).crops.map((group) => [group.key, group.items.map((item) => `${item.label}:${item.planting_id}`)]));
+  // 3/15: 区画 B はまだある。畝 c1 はネギ、次はダイコン、前はコマツナ（2/1 に出た）
+  assert.deepEqual(shape("2026-03-15", "other"), {
+    "レタス|0": ["A 畝1 レタス:x1"],
+    "ネギ|0": ["B 畝1 ネギ:y2"],
+    "next|ニンジン|0": ["A 畝1 ニンジン:x2"],
+    "next|ダイコン|0": ["B 畝1 ダイコン:y3"],
+    "next|葉ねぎ|0": ["C 畝1 葉ねぎ:z1"],
+    "past|コマツナ|0": ["B 畝1 コマツナ:y1"],
+  });
+  // 4/1（区画 B を終える日）: 区画 B の畝は、なくした畝。最後に入ったネギが畝を出た作付で、次に入る作付はない
+  assert.deepEqual(shape("2026-04-01", "other"), {
+    "レタス|0": ["A 畝1 レタス:x1"],
+    "next|ニンジン|0": ["A 畝1 ニンジン:x2"],
+    "next|葉ねぎ|0": ["C 畝1 葉ねぎ:z1"],
+    "past|ネギ|0": ["B 畝1 ネギ:y2"],
+  });
+  // 畝を使う作業なら、その日にある区画の畝の作付だけ
+  assert.deepEqual(shape("2026-04-01", "plant"), { "レタス|0": ["A 畝1 レタス:x1"] });
+  assert.deepEqual(shape("2026-03-15", ""), { "レタス|0": ["A 畝1 レタス:x1"], "ネギ|0": ["B 畝1 ネギ:y2"] });
+});
+
+test("対象の面積: 次の作付は畝に入る日、畝を出た作付は畝に入った日の畝で分ける。日付のない作付は、品目なしでも出し、前の作付は出さない", () => {
+  const bed = (id, seq, y, start_date, removed_on) => ({ id, block_id: "k1", seq, shape: rect(1, y, 9, y + 0.7), start_date, removed_on });
+  // 畝 1 は 5/1 になくし、畝 3 は 4/10 にできる。畝 2 の作付は 4/15 と 5/10 に入る
+  const b1 = bed("b1", 1, 1, null, "2026-05-01");
+  const b2 = bed("b2", 2, 2.3, null, null);
+  const b3 = bed("b3", 3, 3.6, "2026-04-10", null);
+  const plant = (id, planting_id, date) => ({ id, planting_id, work_type: "plant", seq: 1, plan_start: date, plan_end: date });
+  const data = {
+    blocks: [block],
+    beds: [b1, b2, b3],
+    plantings: [
+      { id: "s1", bed_id: "b2", seq: 1, crop_name: "レタス" },
+      { id: "s2", bed_id: "b2", seq: 2, crop_name: "ニンジン" },
+    ],
+    works: [plant("v1", "s1", "2026-04-15"), plant("v2", "s2", "2026-05-10")],
+  };
+  const area = (live) => bedAreas(block, live).get("b2");
+  // 4/5: 畝 2 にはまだ何も入っていない。いまの作付（次に来るレタス）は次の作付に出さない。次のニンジンは、5/10 の畝（畝 2・3）で分ける
+  const april = targetChoices(data, "2026-04-05", "nursery_sow").crops;
+  assert.deepEqual(april.map((group) => [group.key, group.items.map((item) => item.planting_id)]), [["レタス|0", ["s1"]], ["next|ニンジン|0", ["s2"]]]);
+  near(april[1].items[0].area_m2, area([b2, b3]));
+  // 5/20: ニンジンが入った。レタスは 5/10 に出た作付で、4/15 の畝（畝 1・2・3）で分ける
+  const may = targetChoices(data, "2026-05-20", "other").crops;
+  assert.deepEqual(may.map((group) => [group.key, group.items.map((item) => item.planting_id)]), [["ニンジン|0", ["s2"]], ["past|レタス|0", ["s1"]]]);
+  near(may[1].items[0].area_m2, area([b1, b2, b3]));
+  // 日付のない作付（品目なし）は、入った扱いで畝にいる作付。畝に入った日が分からないので、その前の作付は畝を出た作付に出さない
+  const blank = { ...data, plantings: [...data.plantings, { id: "s3", bed_id: "b2", seq: 3, crop_name: "" }] };
+  const items = targetChoices(blank, "2026-05-20", "other").crops.map((group) => [group.key, group.name, group.items.map((item) => item.label)]);
+  assert.deepEqual(items, [["（品目なし）|0", "（品目なし）", ["区画A 畝2"]]]);
+});
+
+test("畝をなくせるか、入れ替わる日: 区画から写した記録、区画の管理作業、畝に入る日の管理作業、ほかの作付と一緒の育苗中の防除", () => {
+  const onBed1 = plantings.filter((item) => item.bed_id === "b1");
+  // 区画のロータリーの記録を、まだ入っていないニンジンに写した対象（5/6）は、ニンジンが入る日（5/10）より前でも、畝の作業としてぶつかる
+  const shared = [{ id: "s1", date: "2026-05-06", work_type: "rotary", targets: [{ planting_id: "p2", from_block: true }] }];
+  assert.equal(bedRemoval({ plantings: [onBed1[1]], works, logs: shared, date: "2026-05-04" }).last, "2026-05-06");
+  // レタスと育苗中のニンジンに一緒にした防除（4/15）: レタスは畝に入った作付、ニンジンはまだ入っていない（後に始まる作付）
+  const nurseryWork = { id: "wn", planting_id: "p2", work_type: "nursery_sow", seq: 0, plan_start: "2026-04-01", plan_end: "2026-04-01", cancelled_on: null };
+  const both = [{ id: "s2", date: "2026-04-15", work_type: "spray", targets: [{ planting_id: "p1" }, { planting_id: "p2" }] }];
+  assert.deepEqual(bedRemoval({ plantings: onBed1, works: [...works, nurseryWork], logs: both, date: "2026-04-20" }).future.map((item) => item.id), ["p2"]);
+
+  const data = handover();
+  const ridge = { id: "r1", planting_id: "new", block_id: null, work_type: "ridge", seq: 1, plan_start: "2026-12-05", plan_end: "2026-12-05", cancelled_on: null };
+  const change = (logs) => handoverChange({ ...data, works: [ridge], logs, bed: data.beds[0], date: "2026-12-10" }).problem;
+  // 新しい区画を対象にした防除は、畝に入る日がないので、ぶつかる
+  assert.deepEqual(change([{ id: "h4", date: "2026-12-06", work_type: "spray", targets: [{ block_id: "B", label: "B" }] }]), { kind: "new-log", date: "2026-12-06" });
+  // 育苗をする作付でも、畝に入る日（12/5）の防除は畝の作業
+  const sown = { id: "h1", date: "2026-11-20", work_type: "nursery_sow", targets: [{ planting_id: "new" }] };
+  assert.deepEqual(change([sown, { id: "h5", date: "2026-12-05", work_type: "spray", targets: [{ planting_id: "new" }] }]), { kind: "new-log", date: "2026-12-05" });
 });
