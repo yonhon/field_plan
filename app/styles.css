@@ -8,6 +8,8 @@
   --accent: #0b6b72;
   --danger: #ce4d41;
   --shadow: 0 2px 10px rgba(19, 38, 42, 0.04);
+  /* チェックボックス、ラジオ、スライダーも、ブラウザーの初めの色でなくアプリの色にする（docs/design-rules.md の「選ぶものと操作」） */
+  accent-color: var(--accent);
 }
 
 * {
