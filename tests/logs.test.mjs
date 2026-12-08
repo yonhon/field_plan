@@ -36,6 +36,7 @@ import {
   specText,
   withBlockShares,
   layoutBars,
+  orderByDate,
   stackLanes,
   withActualDates,
   workStatus,
@@ -378,6 +379,30 @@ test("何日かにわたる記録は、1 件で始めた日と終えた日を持
   assert.equal(logEnd({ date: "2026-03-10", end_date: null }), "2026-03-10");
   assert.equal(logEnd({ date: "2026-03-10", end_date: "2026-03-10" }), "2026-03-10");
   assert.equal(logEnd({ date: "2026-03-10", end_date: "2026-03-12" }), "2026-03-12");
+});
+
+test("工程表で動かしたあとの並びは、実績のある作業は実績の日で並べ、日付のない作業は前の作業の直後に残す", () => {
+  const w = (id, seq, start, end = start) => ({ id, seq, plan_start: start, plan_end: end });
+  const ids = (list) => list.map((work) => work.id);
+  // 2026-12-08 の区画4 畝1: 畝立て・マルチ・定植は計画の日がなく、実績だけある。収穫は 2 月
+  const melon = [w("ridge", 1, null), w("mulch", 2, null), w("plant", 3, null), w("harvest", 4, "2027-02-10", "2027-02-20"), w("harvest2", 5, "2027-02-21")];
+  const done = new Map([
+    ["ridge", { start: "2026-10-23", end: "2026-10-23", last: "2026-10-23" }],
+    ["mulch", { start: "2026-10-23", end: "2026-10-23", last: "2026-10-23" }],
+    ["plant", { start: "2026-11-02", end: "2026-11-02", last: "2026-11-02" }],
+  ]);
+  assert.deepEqual(ids(orderByDate(melon, done)), ["ridge", "mulch", "plant", "harvest", "harvest2"], "実績の日で並べる（計画の日だけだと後ろへ回る）");
+  // 実績を見ない（実際に使うプランでない）ときは、日付のない作業を動かさない
+  assert.deepEqual(ids(orderByDate(melon, new Map())), ["ridge", "mulch", "plant", "harvest", "harvest2"], "先頭の日付のない作業は先頭のまま");
+  // 工程の途中の日付のない作業は、すぐ前の作業の直後に残る。日付のある作業は日付の順
+  const middle = [w("a", 1, "2026-03-10"), w("x", 2, null), w("b", 3, "2026-03-05"), w("c", 4, "2026-03-20")];
+  assert.deepEqual(ids(orderByDate(middle, new Map())), ["b", "a", "x", "c"]);
+  // 同じ日は、今の順番のまま
+  assert.deepEqual(ids(orderByDate([w("q", 2, "2026-03-01"), w("p", 1, "2026-03-01")], new Map())), ["p", "q"]);
+  // 貼り付けた作業（moved）は、元の作付の順番を持つので、すぐ前の作業として数えない
+  const pasted = [w("a", 1, "2026-03-01"), w("new", 1, "2026-03-30"), w("x", 2, null), w("b", 3, "2026-03-10")];
+  assert.deepEqual(ids(orderByDate(pasted, new Map(), new Set(["new"]))), ["a", "x", "b", "new"]);
+  assert.deepEqual(ids(orderByDate(pasted, new Map())), ["a", "b", "new", "x"], "数えると、日付のない作業が貼り付けた作業に付いて動く");
 });
 
 test("記録につなぐのは、同じ種類で、取りやめておらず、まだ終わっていない最初の作業", () => {

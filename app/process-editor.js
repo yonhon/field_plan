@@ -21,7 +21,7 @@ import {
 import { cropLabel } from "./crops.js";
 import { confirmAction, notify } from "./dialog.js";
 import { record } from "./journal.js";
-import { ARRANGE_MODES, SCOPE_LABELS, currentActuals, isActivePlan, placeAroundPreps } from "./schedule-view.js";
+import { ARRANGE_MODES, SCOPE_LABELS, currentActuals, isActivePlan, placeAroundPreps, problemWorks } from "./schedule-view.js";
 import { bedRemoval, withBlockShares } from "./logs.js";
 import { escapeHtml } from "./html.js";
 
@@ -151,7 +151,8 @@ function draftProblems() {
   const ownedHere = (work) =>
     !isManagement(work.work_type) && (pd.target.kind === "block" ? work.block_id === pd.blockId : pd.origPlantings.has(work.planting_id) || pd.plantings.some((item) => item.id === work.planting_id));
   const plantings = pd.target.kind === "bed" ? [...s.plantings.filter((item) => item.bed_id !== pd.target.id), ...pd.plantings] : s.plantings;
-  const works = [...s.works.filter((work) => !ownedHere(work)), ...ordered()].filter((work) => !work.cancelled_on);
+  // 全体の一覧と同じく、取りやめた作業は見ず、実績のある作業は実績の日で見る
+  const works = problemWorks([...s.works.filter((work) => !ownedHere(work)), ...ordered()]);
   const ids = new Set(pd.plantings.map((item) => item.id));
   return planProblems({ ...s, plantings, works }).filter((problem) => (pd.target.kind === "block" ? problem.block_id === pd.blockId : ids.has(problem.planting_id)));
 }

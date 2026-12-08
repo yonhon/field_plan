@@ -180,3 +180,24 @@ test("工程の計画: 何も変えずに閉じるときは確かめない。実
   await page.waitFor(`history.state?.fieldPlanDialog !== true`, "積んだ履歴が取り消される");
   assert.deepEqual(page.errors, []);
 });
+
+test("工程の計画: 実績のある作業は、全体の一覧と同じく実績の日で無理を見る", options, async () => {
+  const data = seed();
+  // 畝立ては計画の日がなく、実績（11/1）だけある
+  data.works = [work("w3", { planting_id: "pl1" }, "ridge", 1, null, null), work("w4", { planting_id: "pl1" }, "harvest", 2, "2026-12-10", "2026-12-12")];
+  data.workLogs = [{
+    id: "l1", field_id: "f1", date: "2026-11-01", end_date: null, work_type: "ridge", finishes: true, spec: {}, note: "", created_at: AT,
+    targets: [{ id: "t1", log_id: "l1", planting_id: "pl1", bed_id: "bed1", block_id: null, work_id: "w3", label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 30, spray_l: null }],
+    inputs: [],
+  }];
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="schedule"]');
+  // 区画には作業がないので、カードではなく、相手を選ぶ欄が出るのを待つ
+  await page.click('#blockHead [data-act="record"]');
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe="target"]'))`, "工程の計画のタブ");
+  await setValue(`${DIALOG} [data-pe="target"]`, "bed:bed1");
+  await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 2`, "畝 1 の作業");
+  assert.equal(await page.run(`document.querySelector("${DIALOG} .pe-planting").textContent.includes("日付の入っていない作業")`), false, "実績の日があるので、日付のない作業として数えない");
+  await page.click(`${DIALOG} .log-foot [data-act="close"]`);
+  assert.deepEqual(page.errors, []);
+});

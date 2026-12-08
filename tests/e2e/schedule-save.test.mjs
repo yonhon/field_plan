@@ -123,3 +123,43 @@ test("畝の図: 品目を選んで畝を足すと、保存の返事を待たず
   assert.equal(first, day(13), "耕うんの次の日から並べる");
   assert.deepEqual(page.errors, []);
 });
+
+// 計画の日がなく実績だけある畝立てと、2 本の収穫の作付（2026-12-08 の区画4 畝1 と同じ形）
+const withDoneRidge = () => {
+  const data = seed();
+  data.plantings = [{ id: "pl1", plan_id: "p1", bed_id: "bed1", seq: 1, crop_id: "c1", crop_name: "試験菜" }];
+  const work = (id, seq, workType, start, end = start) => ({ id, plan_id: "p1", block_id: null, planting_id: "pl1", work_type: workType, seq, plan_start: start, plan_end: end, note: "", cancelled_on: null, detail: {} });
+  data.works = [work("ridge", 1, "ridge", null), work("h1", 2, "harvest", day(20), day(22)), work("h2", 3, "harvest", day(23))];
+  data.workLogs = [{
+    id: "l1", field_id: "f1", date: day(-5), end_date: null, work_type: "ridge", finishes: true, spec: {}, note: "", created_at: AT,
+    targets: [{ id: "t1", log_id: "l1", planting_id: "pl1", bed_id: "bed1", block_id: null, work_id: "ridge", label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 30, spray_l: null }],
+    inputs: [],
+  }];
+  return data;
+};
+const seqs = async () => Object.fromEntries((await page.saved()).works.map((work) => [work.id, work.seq]));
+const REVERSED = `[...document.querySelectorAll("#problemList li")].some((li) => li.textContent.includes("順番が逆"))`;
+
+test("工程表: 作業を消しても、実績だけある作業の順番を後ろへ回さない", options, async () => {
+  await page.loadApp(withDoneRidge());
+  await page.click('.tab-btn[data-view="schedule"]');
+  await page.click('#gantt .gantt-bar[data-id="h2"]');
+  await page.click("#deletePickedBtn");
+  await page.click('dialog[open] [data-action="delete"]');
+  await page.waitFor(`!document.querySelector('#gantt .gantt-bar[data-id="h2"]') && !${SAVING}`, "消える");
+  await page.waitFor(`!JSON.parse(localStorage.getItem("field_plan_local")).works.some((work) => work.id === "h2")`, "保存される");
+  assert.deepEqual(await seqs(), { ridge: 1, h1: 2 }, "残りの順番はそのまま");
+  assert.equal(await page.run(REVERSED), false, "順番が逆の警告を出さない");
+  assert.deepEqual(page.errors, []);
+});
+
+test("工程表: 帯をずらしたあとの並べ替えは、実績のある作業を実績の日で並べる", options, async () => {
+  await page.loadApp(withDoneRidge());
+  await page.click('.tab-btn[data-view="schedule"]');
+  await page.waitFor(`Boolean(document.querySelector('#gantt .gantt-bar[data-id="h2"]'))`, "工程表に帯が出る");
+  await page.drag('#gantt .gantt-bar[data-id="h2"]', 60);
+  await page.waitFor(`!${SAVING} && document.getElementById("saveStatus").textContent === "保存しました"`, "保存の返事");
+  assert.deepEqual(await seqs(), { ridge: 1, h1: 2, h2: 3 }, "畝立ては先頭のまま");
+  assert.equal(await page.run(REVERSED), false, "順番が逆の警告を出さない");
+  assert.deepEqual(page.errors, []);
+});

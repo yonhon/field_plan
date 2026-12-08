@@ -29,7 +29,7 @@ import { formatKg, formatYen, revenueByCrop } from "./revenue-view.js";
 import { chooseAction, confirmDelete, notify } from "./dialog.js";
 import { record } from "./journal.js";
 import { completeWorks, copyPlanWorks, logForWork, moveLogs, openLogEditor, openPlanEditor, revertWorks } from "./log-view.js";
-import { isBlockTarget, lateWorks, layoutBars, logEnd, plantingOnDate, withActualDates, workActuals, workStatus } from "./logs.js";
+import { isBlockTarget, lateWorks, layoutBars, logEnd, orderByDate, plantingOnDate, withActualDates, workActuals, workStatus } from "./logs.js";
 import { loadPref, savePref } from "./prefs.js";
 import { PAGE_PX, printPage } from "./print.js";
 import { initStrip, renderStrip } from "./strip-view.js";
@@ -88,6 +88,8 @@ const plantingWorks = (plantingId) => state().works.filter((work) => work.planti
 export const isActivePlan = () => state().field.active_plan_id === state().plan.id;
 // 計画の作業の実績（作業の ID → { start, end }）。実際に使うプランでなければ空
 export const currentActuals = () => (isActivePlan() ? workActuals(state().logs || []) : new Map());
+// 日程の無理を見るときの作業。取りやめた作業は見ない。実績のある作業は、実績の日で見る（全体の一覧、帯のドラッグ中、工程の計画で同じに）
+export const problemWorks = (works) => withActualDates(works.filter((work) => !work.cancelled_on), currentActuals());
 
 function formatDay(iso) {
   const [year, month, day] = iso.split("-").map(Number);
@@ -395,9 +397,7 @@ function renderOverview() {
     return;
   }
   renderWeek();
-  // 取りやめた作業は見ない。実績のある作業は、実績の日で無理を見る
-  const live = state().works.filter((work) => !work.cancelled_on);
-  problems = planProblems({ ...state(), works: isActivePlan() ? withActualDates(live, currentActuals()) : live });
+  problems = planProblems({ ...state(), works: problemWorks(state().works) });
   renderProblems();
   ctx.renderWarnings();
 }
@@ -1061,10 +1061,9 @@ function showPicked() {
 }
 
 // 区画や作付の作業を、日付の順に並べ直して番号を振る（日付のない作業は後ろ）
-function sortOwner(owner) {
-  const works = state()
-    .works.filter((work) => ownedBy(work, owner))
-    .sort((a, b) => (a.plan_start || "9999").localeCompare(b.plan_start || "9999") || a.seq - b.seq);
+// 作業を動かしたあとの順番を、日付から振り直す（logs.js の orderByDate）。moved は、いま動かした作業の ID
+function sortOwner(owner, moved) {
+  const works = orderByDate(state().works.filter((work) => ownedBy(work, owner)), currentActuals(), moved);
   works.forEach((work, index) => {
     work.seq = index + 1;
   });
@@ -1112,8 +1111,9 @@ async function shiftWorks(works, days) {
     work.plan_start = addDays(work.plan_start, days);
     work.plan_end = addDays(work.plan_end, days);
   }
+  const moved = new Set(works.map((work) => work.id));
   for (const owner of new Map(works.map((work) => [ownerKey(ownerOf(work)), ownerOf(work)])).values()) {
-    sortOwner(owner).forEach((work) => changed.add(work));
+    sortOwner(owner, moved).forEach((work) => changed.add(work));
   }
   await store().upsert("works", [...changed]);
 }
@@ -1135,8 +1135,9 @@ async function transferWorks(works, owner, days, copy) {
     return target;
   });
   const changed = new Set(placed);
+  const moved = new Set(placed.map((work) => work.id));
   for (const each of [...sources.values(), owner]) {
-    sortOwner(each).forEach((work) => changed.add(work));
+    sortOwner(each, moved).forEach((work) => changed.add(work));
   }
   picked.clear();
   placed.forEach((work) => picked.add(work.id));
@@ -1153,11 +1154,9 @@ async function deletePicked() {
     record({ kind: "work.delete", text: `${ownerName(ownerOf(works[0]))}の作業 ${works.length} 件（${works.map((work) => typeLabel(work.work_type)).join("、")}）を削除` });
     state().works = state().works.filter((work) => !ids.has(work.id));
     picked.clear();
-    const changed = new Set();
-    for (const owner of new Map(works.map((work) => [ownerKey(ownerOf(work)), ownerOf(work)])).values()) {
-      sortOwner(owner).forEach((work) => changed.add(work));
-    }
-    await Promise.all([store().remove("works", [...ids]), store().upsert("works", [...changed])]);
+    // 残りの作業の順番は振り直さない。消しても前後は変わらず、番号が飛んでも順番の比べ方は変わらない
+    // （日付で振り直すと、日付のない作業が後ろへ回ることがあった。2026-12-08 の区画4 畝1）
+    await store().remove("works", [...ids]);
   });
 }
 
@@ -1275,7 +1274,7 @@ function initGanttEditing() {
         picked.has(work.id) && work.plan_start && work.plan_end
           ? { ...work, plan_start: addDays(work.plan_start, barDrag.days), plan_end: addDays(work.plan_end, barDrag.days) }
           : work;
-      const flagged = new Set(planProblems({ ...state(), works: state().works.map(moved) }).map((problem) => problem.work_id));
+      const flagged = new Set(planProblems({ ...state(), works: problemWorks(state().works.map(moved)) }).map((problem) => problem.work_id));
       gantt.querySelectorAll(".gantt-bar").forEach((bar) => bar.classList.toggle("is-flagged", flagged.has(bar.dataset.id)));
     }
     // 動かした先の日付と、移す先を出す

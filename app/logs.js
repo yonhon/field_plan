@@ -354,6 +354,32 @@ export function lateWorks(works, actuals, today) {
     .sort((a, b) => a.plan_end.localeCompare(b.plan_end) || a.seq - b.seq);
 }
 
+// 工程表で作業を動かした（ドラッグ、貼り付け）あとの、1 つの区画か作付の作業の並び。並べた順の作業を返す（seq は呼ぶ側が振る）。
+// 日程の無理（schedule.js の planProblems）と同じ日付で並べる: 実績のある作業は実績の日（withActualDates）、ほかは計画の日。
+// 同じ日は、今の順番のまま。日付のない作業（計画の日も実績もない。工程表に帯がなく、動かせない）は並べ替えず、
+// 今の並びですぐ前にあった作業の直後に残す（最後に回すと、工程の途中の作業が後ろへ行ってしまう）。
+// moved（いま動かした作業の ID）は、すぐ前の作業として数えない（貼り付けた作業の順番は、元の作付のものなので）
+export function orderByDate(works, actuals, moved = new Set()) {
+  const start = new Map(withActualDates(works, actuals).map((work) => [work.id, work.plan_start || null]));
+  const current = [...works].sort(bySeq);
+  const leading = [];
+  const followers = new Map();
+  let anchor = null;
+  for (const work of current) {
+    if (start.get(work.id)) {
+      if (!moved.has(work.id)) {
+        anchor = work.id;
+      }
+    } else if (anchor) {
+      followers.set(anchor, [...(followers.get(anchor) || []), work]);
+    } else {
+      leading.push(work);
+    }
+  }
+  const dated = current.filter((work) => start.get(work.id)).sort((a, b) => start.get(a.id).localeCompare(start.get(b.id)));
+  return [...leading, ...dated.flatMap((work) => [work, ...(followers.get(work.id) || [])])];
+}
+
 // 計画と実績の日のずれ。終了日どうしで比べる。終わっていなければ空
 export function dayGap(work, actual) {
   if (!actual?.end || !work.plan_end) {
