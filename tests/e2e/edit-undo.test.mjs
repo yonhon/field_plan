@@ -82,6 +82,29 @@ test("同じ畝の幅を 2 回変え、元に戻すを 2 回押すと、どち�
   assert.deepEqual(page.errors, []);
 });
 
+// 同じ値を入れ直しても、何もしない。保存すると、DB は変わらないのに元に戻すの履歴に 1 件積み、
+// 次の元に戻すが「元に戻すものがありませんでした」で空振りしていた（2026-12-09、操作を乱数で選ぶテスト tests/random/strip.mjs で見つけた）
+test("畝幅を今と同じ値で入れ直しても、前後の位置を今のまま入れても、元に戻す 1 回で前の幅に戻る", options, async () => {
+  await openStrip(1);
+  await widenBed();
+  await page.advance(600);
+  await page.waitFor(`document.getElementById("saveStatus").textContent === "保存しました"`, "1 回目の保存");
+  await page.run(`document.getElementById("saveStatus").textContent = ""`);
+  // window.prompt は 150 を返したまま
+  await page.click('[data-dim="width:0"]');
+  // 選んだ畝の、前後の位置の欄は、今の値で埋まる。くわしい設定を開いて、そのまま入れる
+  await chooseBed(ID.bed1);
+  await page.click("details:has(#stripPlaceBtn) > summary");
+  await page.click("#stripPlaceBtn");
+  await page.advance(600);
+  assert.equal(await status(), "", "何も保存しない");
+  await page.click("#undoBtn");
+  await page.waitFor(`document.querySelector('[data-dim="width:0"]').textContent === "100cm"`, "1 回で前の幅に戻る");
+  await page.waitFor(`document.getElementById("undoBtn").disabled`, "もう戻すものはない");
+  assert.equal(await savedWidth(), 100);
+  assert.deepEqual(page.errors, []);
+});
+
 // アプリの更新で表の列が変わったら、それより前の操作は戻さず、履歴を空にする（docs/decisions.md の「元に戻す」）。
 // 列を足すのは本物の DB でだけできる
 test("元に戻す: 操作のあとに DB の表の列が変わったら、戻さずに知らせ、履歴を空にする", { ...options, skip: options.skip || (DB_MODE ? false : "本物の DB でだけ流すテスト") }, async () => {

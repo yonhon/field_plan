@@ -20,6 +20,8 @@ const MIN_ROW_PX = 9; // 条の印どうしを、これより近づけない
 const MIN_BED_PX = 112; // いちばん細い畝でも、下に作業の文字が入る幅にする
 const MAX_PX_PER_M = 240;
 const MIN_WIDTH_M = 0.1;
+// これより小さい違いは、同じ寸法とみなす（m。形は m の小数で持つので、計算の誤差が乗る）
+const SAME_M = 1e-6;
 const DRAG_TOLERANCE_PX = 3;
 
 // ctx = { state, queueSave, cropColor, plantingOn, selection, open, refresh, flagged,
@@ -293,6 +295,10 @@ function setDimension(key) {
     return;
   }
   const delta = value / 100 - current;
+  // 今と同じ値なら、何もしない。保存すると、DB は変わらないのに元に戻すの履歴に 1 件積み、次の元に戻すが空振りする
+  if (Math.abs(delta) < SAME_M) {
+    return;
+  }
   if (kind === "width") {
     change(strip.beds, "max", delta);
   }
@@ -371,12 +377,17 @@ function placeBeds(all) {
     return;
   }
   const target = ctx.selection().target;
-  const beds = view.strips.flatMap((strip) => strip.beds).filter((bed) => all || bed.id === target);
+  // 位置と長さが今と同じ畝は、保存しない（setDimension と同じ）。1 本も変わらなければ、何もしない
+  const beds = view.strips
+    .flatMap((strip) => strip.beds)
+    .filter((bed) => all || bed.id === target)
+    .map((bed) => ({ bed, shape: placeAlong(bed.shape, front, length) }))
+    .filter(({ bed, shape }) => shape.some((point, i) => Math.hypot(point[0] - bed.shape[i][0], point[1] - bed.shape[i][1]) >= SAME_M))
+    .map(({ bed, shape }) => Object.assign(bed, { shape }));
   if (!beds.length) {
     return;
   }
   for (const bed of beds) {
-    bed.shape = placeAlong(bed.shape, front, length);
     ctx.queueSave(`bed:${bed.id}`);
   }
   record({
