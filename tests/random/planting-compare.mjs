@@ -1,6 +1,7 @@
 // 入力の窓の工程の計画で、同じ目的の作付を、3 つの選び方で解かせて比べる（試し）。決まりの手（planting-model.mjs の toward）、
 // Jev（候補ごとの確率を尋ね、いちばん高い手を選ぶ）、でたらめ（候補から等しく選ぶ）。strip-compare.mjs の工程の計画の版。
 // 候補には、品目を選び直して保存する手も入れる。名前だけ替わり、作業は前の品目のまま残るので、目的には近づかない。
+// 書き添えの「作業を作り直す」も押す手（2026-12-10 から）は、作業も選んだ品目のひな形になる。
 // 画面の書き添え（「作業は前の品目のままです」）を Jev にも見せ、紛らわしい作りかどうかを見る。
 // 「近づく」は、決まりの手で目的に届くまでの手数が減ること（並べた作付を時期の順に突き合わせるので、手数で測る）。
 // 最初の作付も種から決め、決まりの手で作っておく（品目違いや日違いを直す場面を作るため）。
@@ -67,6 +68,10 @@ function candidates(model, target, now) {
       }
       const other = CROPS.find((crop) => crop.name !== have.crop);
       list.push({ action: { type: "process-crop", bed, planting: have.id, crop: other.id }, text: `${which}の品目を「${other.name}」に選び直して保存する` });
+      list.push({
+        action: { type: "process-rebuild", bed, planting: have.id, crop: other.id },
+        text: `${which}の品目を「${other.name}」に選び直し、書き添えの「作業を「${other.name}」に合わせて作り直す」を押して保存する`,
+      });
     });
   }
   if (now.undo) {
@@ -169,7 +174,7 @@ async function solve(page, driver, start, target, seedValue, jev, findings) {
   const log = [];
   let { now, model } = await prepare(page, start, log);
   const history = undoModel();
-  const stats = { steps: 0, reached: false, stuck: false, progress: 0, onRule: 0, massOnProgress: 0, cropPicks: 0 };
+  const stats = { steps: 0, reached: false, stuck: false, progress: 0, onRule: 0, massOnProgress: 0, cropPicks: 0, rebuildPicks: 0 };
   let same = 0;
   const seen = new Map();
   const recent = [];
@@ -200,6 +205,7 @@ async function solve(page, driver, start, target, seedValue, jev, findings) {
       stats.progress += good.includes(chosen) ? 1 : 0;
       stats.onRule += sameAction(chosen.action, rule) ? 1 : 0;
       stats.cropPicks += chosen.action.type === "process-crop" ? 1 : 0;
+      stats.rebuildPicks += chosen.action.type === "process-rebuild" ? 1 : 0;
       stats.massOnProgress += good.reduce((sum, item) => sum + (answer.probabilities[item.key] ?? 0), 0);
       if (!good.includes(chosen) || top < UNSURE) {
         const best = Object.entries(answer.probabilities)
@@ -266,7 +272,7 @@ async function main() {
       console.log(
         `種 ${seedValue}（最初 ${describe(start)}、目的 ${describe(target)}）: ${DRIVERS.map((driver) => `${driver} ${cell(result[driver])}`).join("、")}` +
           (j
-            ? `。Jev が近づく手を選んだのは ${j.progress}/${j.steps}、決まりの手と同じは ${j.onRule}/${j.steps}、品目の選び直しは ${j.cropPicks} 回、近づく手の確率の合計の平均 ${(j.massOnProgress / Math.max(j.steps, 1)).toFixed(2)}`
+            ? `。Jev が近づく手を選んだのは ${j.progress}/${j.steps}、決まりの手と同じは ${j.onRule}/${j.steps}、品目だけの選び直しは ${j.cropPicks} 回、作業も作り直すのは ${j.rebuildPicks} 回、近づく手の確率の合計の平均 ${(j.massOnProgress / Math.max(j.steps, 1)).toFixed(2)}`
             : "")
       );
     }

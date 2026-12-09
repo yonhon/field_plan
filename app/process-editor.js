@@ -225,21 +225,61 @@ function ownerNotes(owner, problems) {
   const mine = problems
     .filter((problem) => !problem.work_id && (owner.block_id ? problem.block_id === owner.block_id : problem.planting_id === owner.planting_id))
     .map((problem) => problem.message);
-  const changed = cropChangeNote(owner);
-  const notes = changed ? [changed, ...mine] : mine;
-  return notes.length ? `<ul class="pe-notes">${notes.map((message) => `<li>⚠ ${escapeHtml(message)}</li>`).join("")}</ul>` : "";
+  const items = mine.map((message) => `<li>⚠ ${escapeHtml(message)}</li>`);
+  const changed = cropChangeHtml(owner);
+  if (changed) {
+    items.unshift(`<li>⚠ ${changed}</li>`);
+  }
+  return items.length ? `<ul class="pe-notes">${items.join("")}</ul>` : "";
 }
 
 // 作業のある作付の品目を選び直すと、品目の名前だけが替わり、作業（マルチの有無、定植から収穫までの日数など）は元の品目のまま残る。
 // 作業を作り直すと、手で直した日付や、作業に付いた実績のつながりを黙って消すので、作り直さずに知らせる。
-// 作業も新しい品目に合わせるときは、作付を削除して足し直す（2026-12-09。docs/decisions.md の「作付」）
-function cropChangeNote(owner) {
+// 作業も新しい品目に合わせるときは、書き添えのボタンで作り直す（2026-12-10。docs/decisions.md の「作付」）。返すのは HTML
+function cropChangeHtml(owner) {
   const from = owner.planting_id && pd.cropFrom.get(owner.planting_id);
   const planting = from && plantingOf(owner);
   if (!planting?.crop_id || planting.crop_id === from.id) {
     return "";
   }
-  return `作業は前の品目「${from.name}」のままです（マルチの有無、定植から収穫までの日数など）。作業も「${planting.crop_name}」に合わせるときは、この作付を削除して、作付を追加し直してください。`;
+  const head = `作業は前の品目「${escapeHtml(from.name)}」のままです（マルチの有無、定植から収穫までの日数など）。`;
+  const blocker = rebuildBlocker(owner);
+  if (blocker) {
+    return head + escapeHtml(blocker);
+  }
+  return (
+    head +
+    `<br><button type="button" class="chip-btn" data-pe-act="rebuild" data-owner="${ownerKey(owner)}">作業を「${escapeHtml(planting.crop_name)}」に合わせて作り直す</button>` +
+    `<br><span class="muted">定植・播種の日はそのままです。手で直した作業の日付やメモは消えます。</span>`
+  );
+}
+
+// 作業を作り直せないわけ。実績のある作業を作り直すと、実績とのつながりが切れる。取りやめた作業は、次の作付を入れたときのもので、
+// 作り直すと次の作付と重なる。どちらもなければ空
+function rebuildBlocker(owner) {
+  const works = worksOf(owner);
+  const actuals = isActivePlan() ? currentActuals() : new Map();
+  if (works.some((work) => actuals.has(work.id))) {
+    return "実績のある作業があるので、作業は作り直せません。";
+  }
+  if (works.some((work) => work.cancelled_on)) {
+    return "取りやめた作業があるので、作業は作り直せません。";
+  }
+  return "";
+}
+
+// 作付の作業を、今の品目のひな形で作り直す。定植・播種の日を基準にし、その作業がなければ最初の作業の日から並べる。
+// 書きかけを直すだけで、「保存する」でまとめて保存する
+function rebuildPlanting(owner) {
+  const planting = plantingOf(owner);
+  if (!planting || rebuildBlocker(owner)) {
+    return;
+  }
+  const works = worksOf(owner);
+  const plant = works.find((work) => work.work_type === "plant" && work.plan_start);
+  const timing = plant ? { mode: "plant", date: plant.plan_start } : { mode: "forward", date: worksRange(works)?.start || startDefault() };
+  setWorksOf(owner, datedTemplate(planting, timing));
+  pd.cropFrom.delete(planting.id);
 }
 
 function cardsHtml(owner, problems) {
@@ -558,6 +598,8 @@ export function processClick(event, rerender) {
     if (!pd.folded.delete(owner.planting_id)) {
       pd.folded.add(owner.planting_id);
     }
+  } else if (act === "rebuild") {
+    rebuildPlanting(owner);
   } else if (act === "delete-planting") {
     pd.plantings = pd.plantings.filter((item) => item.id !== owner.planting_id);
     pd.works = pd.works.filter((work) => work.planting_id !== owner.planting_id);

@@ -250,11 +250,17 @@ async function processAction(page, action) {
     await page.setValue(`${DIALOG} [data-pe="arrange-date"]${owner}`, action.date);
     await page.click(`${DIALOG} [data-pe-act="arrange"]${owner}`);
     label = `畝 ${short(action.bed)} の作付 ${short(action.planting)} を、定植 ${action.date} で並べ直す`;
-  } else if (action.type === "process-crop" || action.type === "process-cancel") {
+  } else if (action.type === "process-crop" || action.type === "process-cancel" || action.type === "process-rebuild") {
     await page.setValue(`${DIALOG} [data-pe="crop"]${owner}`, action.crop);
     // 選び直したあとの、その作付の書き添え（作業は前の品目のまま、など）
     const note = await page.run(`document.querySelector('${DIALOG} .pe-planting${owner} .pe-notes')?.textContent || ""`);
     label = `畝 ${short(action.bed)} の作付 ${short(action.planting)} の品目を ${short(action.crop)} に選び直す`;
+    if (action.type === "process-rebuild") {
+      // 書き添えの「作業を…に合わせて作り直す」を押す。作り直すと書き添えは消える
+      await page.click(`${DIALOG} .pe-planting${owner} [data-pe-act="rebuild"]`);
+      await page.waitFor(`!document.querySelector('${DIALOG} .pe-planting${owner} [data-pe-act="rebuild"]')`, "作業を作り直す");
+      label += "し、作業も作り直す";
+    }
     if (action.type === "process-cancel") {
       // 書きかけを捨てて閉じる。DB は変わらない
       await page.click(`${DIALOG} .log-foot [data-act="close"]`);

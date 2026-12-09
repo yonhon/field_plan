@@ -81,7 +81,7 @@ async function main() {
         const { label, expectStatus, note } = await perform(page, action);
         log.push(`${total}. ${away ? "寄り道: " : ""}${label}`);
         // 作業のある作付の品目を選び直したら、作業は前の品目のままと書き添える（docs/decisions.md の「作付」）
-        if (action.type === "process-crop" || action.type === "process-cancel") {
+        if (action.type === "process-crop" || action.type === "process-cancel" || action.type === "process-rebuild") {
           const old = model[action.bed].find((item) => item.id === action.planting).crop;
           if (!note.includes(`作業は前の品目「${old}」のままです`)) {
             fail(`品目を選び直したのに、作業は前の品目のままと書き添えていない（書き添え: 「${note}」）`);

@@ -140,7 +140,7 @@ test("工程の計画: 作業のある作付の品目を選び直すと、作業
 
   await setValue(`${DIALOG} .pe-planting [data-pe="crop"]`, ID.c2);
   await page.waitFor(`(${note}).includes("作業は前の品目「試験菜」のままです")`, "前の品目のままと書き添える");
-  assert.match(await page.run(note), /「別の菜」に合わせるときは、この作付を削除して/);
+  assert.equal(await page.run(`document.querySelector('${DIALOG} .pe-notes [data-pe-act="rebuild"]')?.textContent`), "作業を「別の菜」に合わせて作り直す");
   assert.equal(await page.run(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length`), 1, "作業は作り直さない");
   // 元の品目に戻すと消える
   await setValue(`${DIALOG} .pe-planting [data-pe="crop"]`, ID.c1);
@@ -153,6 +153,62 @@ test("工程の計画: 作業のある作付の品目を選び直すと、作業
   const ridge = await savedWork(ID.w3);
   assert.deepEqual([ridge.work_type, ridge.plan_start, ridge.plan_end], ["ridge", "2026-11-01", "2026-11-02"], "作業はそのまま");
   assert.equal((await page.saved()).works.filter((work) => work.planting_id === ID.pl1).length, 2, "作業の数も変えない");
+  assert.deepEqual(page.errors, []);
+});
+
+// 書き添えのボタンで、作業も選び直した品目のひな形で作り直せる。定植・播種の日はそのまま（docs/decisions.md の「作付」）
+test("工程の計画: 品目を選び直したあと「作業を作り直す」を押すと、定植の日を保って新しい品目のひな形で作り直し、保存する", options, async () => {
+  const data = seed();
+  data.crops.push({ id: ID.c2, name: "別の菜", mulch: true, bed_width_cm: 100, aisle_width_cm: 60 });
+  data.works.push(work(ID.w4, { planting_id: ID.pl1 }, "plant", 3, "2026-11-10", "2026-11-11"));
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="schedule"]');
+  await openFromBlock();
+  await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed1}`);
+  await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 2`, "畝 1 の作業");
+  await setValue(`${DIALOG} .pe-planting [data-pe="crop"]`, ID.c2);
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe-act="rebuild"]'))`, "作り直すボタン");
+  assert.match(await page.run(`document.querySelector("${DIALOG} .pe-notes").textContent`), /定植・播種の日はそのままです。手で直した作業の日付やメモは消えます/);
+
+  await page.click(`${DIALOG} [data-pe-act="rebuild"]`);
+  const types = `[...document.querySelectorAll("${DIALOG} .pe-planting .pe-card [data-pe=work_type]")].map((el) => el.value).join()`;
+  await page.waitFor(`(${types}) === "ridge,mulch,plant,harvest,residue"`, "マルチありのひな形で作り直す");
+  assert.equal(await page.run(`[...document.querySelectorAll("${DIALOG} .pe-planting .pe-card")].find((card) => card.querySelector("[data-pe=work_type]").value === "plant").querySelector("[data-pe=plan_start]").value`), "2026-11-10", "定植の日はそのまま");
+  assert.equal(await page.run(`Boolean(document.querySelector("${DIALOG} .pe-planting .pe-notes"))`), false, "作り直すと書き添えは消える");
+  assert.equal((await page.saved()).works.filter((item) => item.planting_id === ID.pl1).length, 3, "保存するまでは DB は変わらない");
+
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`!document.querySelector("${DIALOG}")`, "保存して閉じる");
+  await page.waitSaved((saved) => saved.works.some((item) => item.planting_id === ID.pl1 && item.work_type === "mulch"), "作り直した作業が保存される");
+  const saved = await page.saved();
+  const mine = saved.works.filter((item) => item.planting_id === ID.pl1 && item.work_type !== "spray").sort((a, b) => a.seq - b.seq);
+  assert.deepEqual(mine.map((item) => item.work_type), ["ridge", "mulch", "plant", "harvest", "residue"]);
+  assert.equal(mine.find((item) => item.work_type === "plant").plan_start, "2026-11-10");
+  assert.equal(saved.plantings.find((item) => item.id === ID.pl1).crop_name, "別の菜");
+  assert.ok(await savedWork(ID.m1), "管理作業（防除）の計画は残る");
+  assert.deepEqual(page.errors, []);
+});
+
+// 実績につながった作業を作り直すと、実績とのつながりが切れるので、ボタンを出さない
+test("工程の計画: 実績のある作業がある作付は、品目を選び直しても作り直すボタンを出さず、わけを書く", options, async () => {
+  const data = seed();
+  data.crops.push({ id: ID.c2, name: "別の菜", mulch: true, bed_width_cm: 100, aisle_width_cm: 60 });
+  data.workLogs = [{
+    id: ID.l1, field_id: ID.f1, date: "2026-11-01", end_date: null, work_type: "ridge", finishes: true, spec: {}, note: "", created_at: AT,
+    targets: [{ id: ID.t1, log_id: ID.l1, planting_id: ID.pl1, bed_id: ID.bed1, block_id: null, work_id: ID.w3, label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 30, spray_l: null }],
+    inputs: [],
+  }];
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="schedule"]');
+  await openFromBlock();
+  await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed1}`);
+  await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 1`, "畝 1 の作業");
+  await setValue(`${DIALOG} .pe-planting [data-pe="crop"]`, ID.c2);
+  await page.waitFor(`(document.querySelector("${DIALOG} .pe-planting .pe-notes")?.textContent || "").includes("実績のある作業があるので、作業は作り直せません。")`, "作り直せないわけ");
+  assert.equal(await page.run(`Boolean(document.querySelector('${DIALOG} [data-pe-act="rebuild"]'))`), false, "ボタンは出さない");
+  await page.click(`${DIALOG} .log-foot [data-act="close"]`);
+  await page.click('dialog.notice [data-action="delete"]');
+  await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "捨てて閉じ、積んだ履歴が取り消される");
   assert.deepEqual(page.errors, []);
 });
 

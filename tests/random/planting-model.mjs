@@ -64,7 +64,8 @@ export function plantingLayout(data, beds) {
 const fits = (have, want) => have.crop === want.crop && have.types.join() === typesOf(want.crop)?.join();
 
 // 目的へ近づく操作。畝ごとに、時期の早い作付から突き合わせる。目的の配置なら null。
-// 品目か作業の並びが違う作付は、削除して足し直す（品目を選び直しても、作業は前の品目のまま。docs/decisions.md の「作付」）。
+// 品目が違う作付は、品目を選び直して書き添えの「作業を作り直す」を押す（定植日はそのまま。docs/decisions.md の「作付」）。
+// 品目は合っていて作業の並びが違う作付（品目だけ選び直して保存した）は、作り直すボタンが出ないので、削除して足し直す。
 // 後に始まる作付があると、それより前には足せないので、違う作付より後ろの作付を、後ろから先に削除する
 export function toward(model, target) {
   for (const [bed, wants] of Object.entries(target)) {
@@ -73,6 +74,9 @@ export function toward(model, target) {
       const have = haves[i];
       if (!have) {
         return { type: "process-add", bed, crop: CROPS.find((crop) => crop.name === want.crop).id, date: want.plant };
+      }
+      if (have.crop !== want.crop) {
+        return { type: "process-rebuild", bed, planting: have.id, crop: CROPS.find((crop) => crop.name === want.crop).id };
       }
       if (!fits(have, want)) {
         return { type: "process-delete", bed, planting: haves.at(-1).id };
@@ -102,6 +106,9 @@ export function expect(model, action) {
     next[action.bed] = list.filter((item) => item.id !== action.planting);
   } else if (action.type === "process-arrange") {
     list.find((item) => item.id === action.planting).plant = action.date;
+  } else if (action.type === "process-rebuild") {
+    // 品目のひな形で作り直す。定植日はそのまま。作業の日の細かい並びは見ない
+    Object.assign(list.find((item) => item.id === action.planting), { crop: crop.name, types: typesOf(crop.name), offsets: null });
   } else if (action.type === "process-crop") {
     // 名前だけ替わる。作業（並びと日）はそのまま
     list.find((item) => item.id === action.planting).crop = crop.name;
