@@ -92,6 +92,11 @@ function serveApp() {
   const server = createServer((request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname)).replace(/^[\\/]+/, "") || "index.html";
     try {
+      // 本物の DB のときは、Service Worker を入れない（テストのたびに配る中身を読み直すよう）。sw.js を返さなければ、登録が失敗する。
+      // ブラウザーの Network.setBlockedURLs では止まらない（Service Worker の登録の読み込みは、画面のタブの外で行われる）
+      if (DB_MODE && path === "sw.js") {
+        throw new Error("本物の DB のときは Service Worker を入れない");
+      }
       const body = config && path === "config.js" ? config : clock && path === "clock.js" ? clock : readFileSync(join(APP, path));
       response.writeHead(200, { "content-type": TYPES[extname(path)] || "application/octet-stream", "cache-control": "no-store" });
       response.end(body);
@@ -230,10 +235,10 @@ async function launch({ uuidIds = false } = {}) {
     await page.send("Runtime.enable");
     // 外のサーバーが遅いと、フォントの読み込みが待たされて起動が遅れる。テストには要らないので読まない。
     // supabase-js（app/vendor/）も、?local=1 では使わないので読まない（読むと、画面を開くたびに 0.1 秒ほど延びる）。
-    // 本物の DB のときは supabase-js を読み、Service Worker は入れない（テストのたびに配る中身を読み直すよう）
+    // 本物の DB のときは supabase-js を読む。Service Worker は、テストのサーバーが sw.js を返さないことで入れない（serveApp）
     await page.send("Network.enable");
     const fonts = ["*fonts.googleapis.com*", "*fonts.gstatic.com*"];
-    await page.send("Network.setBlockedURLs", { urls: DB_MODE ? [...fonts, "*/sw.js"] : ["*/vendor/*", ...fonts] });
+    await page.send("Network.setBlockedURLs", { urls: DB_MODE ? fonts : ["*/vendor/*", ...fonts] });
   } catch (error) {
     page?.close();
     chrome.kill();
