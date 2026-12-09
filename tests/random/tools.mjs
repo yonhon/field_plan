@@ -389,7 +389,7 @@ export async function readProcessDialog(page, counts) {
 // 縮めるときは、記録した並びの一部を外して最初から流し直し、同じ失敗が出れば外したままにする（delta debugging の簡単な形）
 
 // 失敗の種類。見込みとの違いの中身や ID は、縮めると変わるので比べない。届かない（目的のある版）は、縮めない
-const KINDS = ["結果が見込みと違う", "元に戻しても、操作の前と違う", "やり直しても、操作の後と違う", "読み直しただけで DB が変わった", "画面の畝と DB の畝が違う", "書き添えていない", "回目と違う", "使用回数が DB と違う", "キャンセルしたのに DB が変わった", "例外", "失敗の知らせ", "保存が終わらない", "思わない窓が出た"];
+const KINDS = ["結果が見込みと違う", "元に戻しても、操作の前と違う", "やり直しても、操作の後と違う", "読み直しただけで DB が変わった", "画面の畝と DB の畝が違う", "書き添えていない", "回目と違う", "使用回数が DB と違う", "収穫の計画の行が DB と違う", "キャンセルしたのに DB が変わった", "例外", "失敗の知らせ", "保存が終わらない", "思わない窓が出た"];
 export function findingKind(error, action) {
   if (!(error instanceof Finding)) {
     return null;
@@ -526,6 +526,19 @@ export async function openRecords(page) {
 const typeValue = (page, selector, value) =>
   page.run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
 
+// 対象を選ぶ。on は作付の ID の並びか、"block"（区画で選ぶ。区画は 1 つ）
+async function pickTargets(page, on) {
+  if (on === "block") {
+    await page.click(`${LOG} [data-act="mode"][data-mode="blocks"]`);
+    await page.waitFor(`Boolean(document.querySelector('${LOG} [data-act="block"]'))`, "区画で選ぶ");
+    if (!(await page.run(`document.querySelector('${LOG} [data-act="block"]').checked`))) {
+      await page.click(`${LOG} [data-act="block"]`);
+    }
+    return;
+  }
+  await pickPlantings(page, on);
+}
+
 // 対象の畝のチップを、on（作付の ID の並び）と同じになるよう押す
 async function pickPlantings(page, on) {
   const chips = await page.run(`[...document.querySelectorAll('${LOG} [data-act="bed"]')].map((chip) => [chip.dataset.id, chip.classList.contains("is-on")])`);
@@ -546,8 +559,8 @@ const sprayNth = async (page) => {
 // 窓が閉じ、開いたときに積んだ履歴が取り消されるのを待つ。待たずに画面を移ると、取り消しが移動を戻す
 const closed = (page, label) => page.waitFor(`!document.querySelector("${LOG}") && history.state?.fieldPlanDialog !== true`, label);
 
-// action: log-add { kind（作業の種類）, date, on（作付の ID の並び） }、log-edit { log, date?, on? }、log-delete { log }。
-// 防除の記録を保存するときは、窓に出た「本剤 n 回目」を nth で返す
+// action: log-add { kind（作業の種類）, date, on（作付の ID の並びか "block"）, link（計画の実績にする）, finishes（この日で終わり） }、
+// log-edit { log, date?, on? }、log-delete { log }。防除の記録を保存するときは、窓に出た「本剤 n 回目」を nth で返す
 async function recordAction(page, action) {
   await openRecords(page);
   let nth = null;
@@ -556,8 +569,24 @@ async function recordAction(page, action) {
     await page.waitFor(`Boolean(document.querySelector('${LOG} [data-act="kind"][data-kind="actual"]'))`, "入力の窓");
     await page.click(`${LOG} [data-act="kind"][data-kind="actual"]`);
     await typeValue(page, `${LOG} [data-f="date"]`, action.date);
-    await page.click(`${LOG} [data-act="type"][data-code="${action.kind}"]`);
-    await pickPlantings(page, action.on);
+    // よく使う種類はボタン、ほかは「ほか…」の選びから選ぶ
+    if (await page.run(`Boolean(document.querySelector('${LOG} [data-act="type"][data-code="${action.kind}"]'))`)) {
+      await page.click(`${LOG} [data-act="type"][data-code="${action.kind}"]`);
+    } else {
+      await typeValue(page, `${LOG} [data-f="typeOther"]`, action.kind);
+    }
+    await pickTargets(page, action.on);
+    if (action.link) {
+      // 「…の計画の実績にする」の印は、既定では付いていない。付けると「この日で終わり」が付く
+      for (const ids of await page.run(`[...document.querySelectorAll('${LOG} [data-act="link"]')].filter((el) => !el.checked).map((el) => el.dataset.ids)`)) {
+        await page.click(`${LOG} [data-act="link"][data-ids="${ids}"]`);
+        await page.waitFor(`document.querySelector('${LOG} [data-act="link"][data-ids="${ids}"]')?.checked !== false`, "計画の実績にする");
+      }
+      await page.waitFor(`Boolean(document.querySelector('${LOG} [data-f="finishes"]'))`, "この日で終わり");
+      if ((await page.run(`document.querySelector('${LOG} [data-f="finishes"]').checked`)) !== Boolean(action.finishes)) {
+        await page.click(`${LOG} [data-f="finishes"]`);
+      }
+    }
     if (action.kind === "spray") {
       // 名前で探して選ぶ（使い方は 1 つなので、それに決まる）
       await typeValue(page, `${LOG} [data-in="0"][data-k="name"]`, "試験");
@@ -573,7 +602,10 @@ async function recordAction(page, action) {
     }
     await page.click(`${LOG} [data-act="save"]`);
     await closed(page, "保存して閉じる");
-    return { label: `${action.date} の${action.kind === "spray" ? "防除" : "除草"}の実績を入れる（${action.on.map(short).join("・")}）`, expectStatus: true, nth };
+    const names = { spray: "防除", weed: "除草", harvest: "収穫" };
+    const on = action.on === "block" ? "区画" : action.on.map(short).join("・");
+    const link = action.link ? `、計画の実績にする${action.finishes ? "、この日で終わり" : ""}` : "";
+    return { label: `${action.date} の${names[action.kind] ?? action.kind}の実績を入れる（${on}${link}）`, expectStatus: true, nth };
   }
   await page.click(`#logList li[data-log="${action.log}"]`);
   await page.waitFor(`Boolean(document.querySelector('${LOG} [data-act="delete"]'))`, "実績の窓");
@@ -598,12 +630,23 @@ async function recordAction(page, action) {
   return { label: `実績 ${short(action.log)} の${what}にする`, expectStatus: true, nth };
 }
 
-// 作付の詳細の「農薬の使用回数」の表で、本剤 name の回数。表がなければ 0。見たあとは、今日のタブの実績へ戻る
-export async function usageCount(page, plantingId, name) {
+// 作付の詳細を「計画と実績」の表示で開き、「農薬の使用回数」の表の本剤 name の回数（表がなければ 0）と、
+// 計画の作業 workId の行の、つながった実績の件数（links）と、「作業中」の印があるか（going）を読む
+export async function readDetail(page, plantingId, name, workId) {
   await page.run(`location.hash = "#detail/planting/${plantingId}"`);
   await page.waitFor(`location.hash === "#detail/planting/${plantingId}" && !document.getElementById("plantingView").hidden && /農薬の使用回数/.test(document.getElementById("plantingView").textContent)`, "作付の詳細");
+  if (!(await page.run(`document.querySelector('#plantingView [data-gantt-mode="both"]').classList.contains("is-on")`))) {
+    await page.click('#plantingView [data-gantt-mode="both"]');
+    await page.waitFor(`document.querySelector('#plantingView [data-gantt-mode="both"]').classList.contains("is-on")`, "計画と実績の表示");
+  }
   return page.run(`(() => {
     const row = [...document.querySelectorAll("#plantingView .usage-table tr.usage-product")].find((tr) => tr.cells[0].textContent.includes(${JSON.stringify(name)}));
-    return row ? Number(row.cells[1].textContent) : 0;
+    const plan = document.querySelector('#plantingView td[data-plan="${workId}"]')?.closest("tr");
+    const actual = plan?.cells[2];
+    return {
+      usage: row ? Number(row.cells[1].textContent) : 0,
+      links: actual ? actual.querySelectorAll("a[data-log]").length : -1,
+      going: Boolean(actual?.querySelector(".log-going")),
+    };
   })()`);
 }
