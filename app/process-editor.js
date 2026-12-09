@@ -112,6 +112,7 @@ export function startProcess({ blockId = null, plantingId = null, bedId = null }
     template: { key: Object.keys(TEMPLATES.block)[0], start: "" },
     arrange: new Map(), // 並べ直しの欄で選んだ基準と日。持ち主ごと
     folded: new Set(), // たたんでいる作付
+    tools: new Set(), // 「並べ直す」などの欄を開いている持ち主。基準を替えると窓を描き直すので、開いたままにする
     memo: new Set(), // メモの欄を開いている作業
     adding: { cropId: "", mode: "plant", date: null }, // 次の作付を足す欄
     cropFrom: new Map(), // 作業のある作付で品目を選び直したときの、元の品目 { id, name }。作業は元の品目のまま残るので、窓で知らせる
@@ -290,11 +291,15 @@ function cardsHtml(owner, problems) {
     .join("");
 }
 
+function toolsOpen(key) {
+  return pd.tools.has(key) ? " open" : "";
+}
+
 function blockHtml(problems) {
   const owner = { block_id: pd.blockId };
   const key = ownerKey(owner);
   return (
-    `<details class="strip-detail pe-tools"><summary>ひな形から作る・並べ直す</summary>` +
+    `<details class="strip-detail pe-tools" data-owner="${key}"${toolsOpen(key)}><summary>ひな形から作る・並べ直す</summary>` +
     `<div class="pe-line"><select data-pe="template" aria-label="ひな形">${optionList(Object.entries(TEMPLATES.block).map(([name, item]) => [name, item.label]), pd.template.key)}</select>` +
     `<input type="date" data-pe="template-start" aria-label="最初の作業の日" value="${pd.template.start}" /></div>` +
     `<div class="pe-line"><button type="button" class="chip-btn" data-pe-act="template">ひな形から作る</button></div>` +
@@ -324,7 +329,7 @@ function bedHtml(problems) {
           : `<div class="pe-line"><select data-pe="crop" data-owner="${key}" aria-label="この作付の品目">${cropOptions(crop?.id)}</select>` +
             `<button type="button" class="text-btn danger" data-pe-act="delete-planting" data-owner="${key}">この作付を削除</button></div>` +
             (crop ? "" : `<input type="text" data-pe="crop_name" data-owner="${key}" placeholder="品目の名前" value="${escapeHtml(planting.crop_name)}" />`) +
-            (works.length ? `<details class="strip-detail pe-tools"><summary>並べ直す</summary>${arrangeHtml(owner)}</details>` : "") +
+            (works.length ? `<details class="strip-detail pe-tools" data-owner="${key}"${toolsOpen(key)}><summary>並べ直す</summary>${arrangeHtml(owner)}</details>` : "") +
             ownerNotes(owner, problems) +
             cardsHtml(owner, problems) +
             `<button type="button" class="text-btn pe-add" data-pe-act="add-work" data-owner="${key}">＋ 作業を追加</button>`) +
@@ -514,6 +519,15 @@ async function addPlanting(rerender) {
 
 // 写しを書き換えたら true（描き直す）。窓の外の操作は false
 export function processClick(event, rerender) {
+  // 欄の開け閉めは、ブラウザーが開け閉めする。描き直しても同じになるよう、開いている持ち主を覚えておく
+  const summary = event.target.closest("details.pe-tools > summary");
+  if (summary && pd) {
+    const key = summary.parentElement.dataset.owner;
+    if (!pd.tools.delete(key)) {
+      pd.tools.add(key);
+    }
+    return true;
+  }
   const button = event.target.closest("[data-pe-act]");
   if (!button || !pd) {
     return false;

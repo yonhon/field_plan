@@ -156,6 +156,35 @@ test("工程の計画: 作業のある作付の品目を選び直すと、作業
   assert.deepEqual(page.errors, []);
 });
 
+// 基準を替えると窓を描き直す。前は「並べ直す」の欄が閉じ、日を入れるには開き直す必要があった（2026-12-09、tests/random/planting-goal.mjs で見つけた）
+test("工程の計画: 「並べ直す」の欄を開いて基準を替えても、欄は開いたまま。たたむと、描き直しても閉じたまま", options, async () => {
+  await page.loadApp(seed());
+  await page.click('.tab-btn[data-view="schedule"]');
+  await openFromBlock();
+  await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed1}`);
+  await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 1`, "畝 1 の作業");
+  const tools = `${DIALOG} .pe-planting details.pe-tools`;
+  const mode = `${DIALOG} .pe-planting [data-pe="arrange-mode"]`;
+  await page.click(`${tools} > summary`);
+  await page.waitFor(`document.querySelector('${tools}').open`, "欄が開く");
+
+  const other = await page.run(`[...document.querySelector('${mode}').options].map((o) => o.value).find((v) => v !== document.querySelector('${mode}').value)`);
+  await setValue(mode, other);
+  await page.waitFor(`document.querySelector('${mode}').value === ${JSON.stringify(other)}`, "基準が替わる");
+  assert.equal(await page.run(`document.querySelector('${tools}').open`), true, "基準を替えても開いたまま");
+
+  // たたんでから、ほかの欄の操作で描き直しても、閉じたまま
+  await page.click(`${tools} > summary`);
+  await page.waitFor(`!document.querySelector('${tools}').open`, "欄が閉じる");
+  await page.click(`${DIALOG} .pe-planting [data-pe-act="add-work"]`);
+  await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 2`, "作業が増えて描き直す");
+  assert.equal(await page.run(`document.querySelector('${tools}').open`), false, "描き直しても閉じたまま");
+  await page.click(`${DIALOG} .log-foot [data-act="close"]`);
+  await page.click('dialog.notice [data-action="delete"]');
+  await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "捨てて閉じ、積んだ履歴が取り消される");
+  assert.deepEqual(page.errors, []);
+});
+
 test("工程の計画: 前の作付が続いている畝に作付を足すと、後の記録があれば止め、残る計画は確かめてから取りやめにする", options, async () => {
   const data = seed();
   // 作付 1 は収穫の計画が 12/31 まで。記録は 12/5 まで

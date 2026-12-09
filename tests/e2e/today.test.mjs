@@ -12,6 +12,10 @@ const AREA = [[0, 0], [40, 0], [40, 20], [0, 20]];
 const pad = (n) => String(n).padStart(2, "0");
 const localDay = (time) => `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}`;
 const today = localDay(new Date());
+// 今日の 0 時台の時刻を入れるテストは、その時刻がまだ来ていないと「止めた時刻が、今より後です」と断られる。
+// 1 時半までは流さない（ページの時計は決められない。2026-12-10 の 0 時台に流して落ちた）
+const now = new Date();
+const earlyOptions = now.getHours() * 60 + now.getMinutes() < 90 ? { skip: "今日の 1 時 30 分より後に流す（今日の 0 時台の時刻を入れるため）" } : {};
 
 // 区画 A に畝を 2 本。どちらにも試験菜を植え、今日の収穫を 1 つずつ（今週やることでは 1 行にまとまる）
 const seed = (extra = {}) => ({
@@ -218,7 +222,7 @@ test("今日: 止め忘れて日をまたいだ計測は、止めた時刻を尋
   assert.deepEqual(page.errors, []);
 });
 
-test("今日: 「直す」で時刻を直し、「＋ 時間を入れる」で準備の時間を入れる。前の日の一覧も見られる。消せる", options, async () => {
+test("今日: 「直す」で時刻を直し、「＋ 時間を入れる」で準備の時間を入れる。前の日の一覧も見られる。消せる", { ...options, ...(options.skip ? {} : earlyOptions) }, async () => {
   const start = new Date();
   start.setHours(0, 5, 0, 0);
   const stop = new Date(start);
@@ -378,7 +382,7 @@ test("起動: URL に画面がなければ、最後に開いていた上のタ�
   assert.deepEqual(page.errors, []);
 });
 
-test("今日: 計画にない作業を実績につなぐと、実績の名前で出す。時刻を変えていなければ「直した」を付けない", options, async () => {
+test("今日: 計画にない作業を実績につなぐと、実績の名前で出す。時刻を変えていなければ「直した」を付けない", { ...options, ...(options.skip ? {} : earlyOptions) }, async () => {
   const start = new Date();
   start.setHours(0, 2, 54, 0); // 秒まで入った、押して測った時刻
   const stop = new Date(start.getTime() + 79 * 60000);

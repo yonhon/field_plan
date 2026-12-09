@@ -242,11 +242,11 @@ async function processAction(page, action) {
     await page.click(`${DIALOG} [data-pe-act="delete-planting"]${owner}`);
     label = `畝 ${short(action.bed)} の作付 ${short(action.planting)} を削除する`;
   } else if (action.type === "process-arrange") {
-    // 基準は、人と同じく、違うときだけ選ぶ（選ぶと窓を描き直し、「並べ直す」の欄が閉じる。2026-12-09 に見つけた）。選んでから欄を開く
+    // 人と同じく、欄を開いてから、基準が違うときだけ選ぶ（選ぶと窓を描き直す。前は欄が閉じた。2026-12-09 に見つけて直した）
+    await page.click(`${DIALOG} .pe-planting${owner} details.pe-tools > summary`);
     if ((await page.run(`document.querySelector('${DIALOG} [data-pe="arrange-mode"]${owner}').value`)) !== "plant") {
       await page.setValue(`${DIALOG} [data-pe="arrange-mode"]${owner}`, "plant");
     }
-    await page.click(`${DIALOG} .pe-planting${owner} details.pe-tools > summary`);
     await page.setValue(`${DIALOG} [data-pe="arrange-date"]${owner}`, action.date);
     await page.click(`${DIALOG} [data-pe-act="arrange"]${owner}`);
     label = `畝 ${short(action.bed)} の作付 ${short(action.planting)} を、定植 ${action.date} で並べ直す`;
