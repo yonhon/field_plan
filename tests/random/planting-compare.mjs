@@ -6,25 +6,31 @@
 // 最初の作付も種から決め、決まりの手で作っておく（品目違いや日違いを直す場面を作るため）。
 // 操作のたびに、planting-goal.mjs と同じく見込み・元に戻す・画面と DB の畝を確かめる。寄り道はしない。
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
-// 実行: TYPESAFE_API_KEY=... node tests/random/planting-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--record ファイル] [--replay ファイル]
+// --view screen では、今の作付を要約の代わりに、窓に見えている文字で渡す（畝ごとに窓を開いて読み、何も変えずに閉じる）。
+// 実行: TYPESAFE_API_KEY=... node tests/random/planting-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen] [--drivers 決まり,Jev,でたらめ] [--record ファイル] [--replay ファイル]
 import { readFileSync, writeFileSync } from "node:fs";
 import { DB_MODE, ID, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { seed } from "../e2e/strip-tools.mjs";
 import { CROPS, WINDOWS, addDays, compare, describe, expect, newTarget, plantingLayout, reached, toward, typesOf } from "./planting-model.mjs";
 import { jevClient } from "./jev.mjs";
-import { Finding, checkBeds, fail, openSchedule, parseArgs, perform, randomTools, settle, snapshot, undoModel } from "./tools.mjs";
+import { Finding, checkBeds, fail, openSchedule, parseArgs, perform, randomTools, readProcessDialog, settle, snapshot, undoModel } from "./tools.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 const FIRST = Number(args.seed ?? 1);
 const SEEDS = Number(args.seeds ?? 3);
 const STEPS = Number(args.steps ?? 25);
-const DRIVERS = ["決まり", "Jev", "でたらめ"];
+const DRIVERS = args.drivers ? String(args.drivers).split(",") : ["決まり", "Jev", "でたらめ"];
+// Jev に渡す今の作付。summary は DB から作った要約、screen は工程の計画の窓に見えている文字（畝ごとに窓を開いて読む）
+const VIEW = args.view ?? "summary";
+if (!["summary", "screen"].includes(VIEW)) {
+  throw new Error("--view は summary か screen です");
+}
 const UNSURE = 0.4;
-// 作付が同じまま、この手数続いたら行き詰まりとして打ち切る（読み直しを繰り返すなど）
+// 作付が同じまま、この手数続いたら、または同じ作付に、この回数戻ったら、行き詰まりとして打ち切る（読み直しの繰り返し、同じ 2 つの日のあいだの並べ直しなど）
 const STUCK = 5;
 const BEDS = [ID.bed1, ID.bed2];
 const BED_NAME = Object.fromEntries(BEDS.map((bed, i) => [bed, `畝 ${i + 1}`]));
-const WORK_NAMES = { ridge: "畝立て", mulch: "マルチ張り", plant: "定植", harvest: "収穫", residue: "残渣処理" };
+const WORK_NAMES = { ridge: "畝立て", mulch: "マルチ張り", plant: "定植・播種", harvest: "収穫", residue: "残渣処理" };
 
 const replay = args.replay ? JSON.parse(readFileSync(args.replay, "utf8")) : null;
 const recorded = [];
@@ -95,7 +101,7 @@ const progresses = (model, target, action) => {
   return Boolean(after) && ruleSteps(after, target) < ruleSteps(model, target);
 };
 
-function jevState(model, target, now, recent, notes) {
+function jevState(model, target, now, recent, notes, dialog) {
   const works = (types) => types.map((type) => WORK_NAMES[type] || type);
   const show = (source, withTemplate) =>
     Object.fromEntries(
@@ -104,9 +110,18 @@ function jevState(model, target, now, recent, notes) {
         source[bed].map((item, i) => ({ planting: i + 1, crop: item.crop, plant_date: item.plant, works: works(withTemplate ? typesOf(item.crop) : item.types) })),
       ])
     );
+  const now_ = dialog
+    ? {
+        screen:
+          "畑の計画アプリの、作業を入力する窓の「工程の計画」のタブ。dialog_by_bed は、「直す相手」でその畝を選んだときに窓に見えている文字（上から順）。［ ▾］は選ぶ欄の選ばれている値、［ ］は入力欄の値、〔 〕はボタン。",
+        dialog_by_bed: Object.fromEntries(BEDS.map((bed) => [BED_NAME[bed], dialog[bed]])),
+      }
+    : {
+        screen: "畑の計画アプリの、作業を入力する窓の「工程の計画」のタブ。畝を選ぶと、その畝の作付が時期の順に並ぶ。作付ごとに品目と、作業（畝立てから残渣処理まで）がある。",
+        plantings_now: show(model, false),
+      };
   return {
-    screen: "畑の計画アプリの、作業を入力する窓の「工程の計画」のタブ。畝を選ぶと、その畝の作付が時期の順に並ぶ。作付ごとに品目と、作業（畝立てから残渣処理まで）がある。",
-    plantings_now: show(model, false),
+    ...now_,
     goal: show(target, true),
     goal_note: "目的は、畝ごとに、作付の数と時期の順、品目、定植・播種の日が goal と同じで、作業がその品目のもの（works）と同じになること。",
     notes_on_screen: notes,
@@ -156,13 +171,14 @@ async function solve(page, driver, start, target, seedValue, jev, findings) {
   const history = undoModel();
   const stats = { steps: 0, reached: false, stuck: false, progress: 0, onRule: 0, massOnProgress: 0, cropPicks: 0 };
   let same = 0;
+  const seen = new Map();
   const recent = [];
   let notes = [];
   while (!reached(model, target)) {
     if (stats.steps >= STEPS) {
       return stats;
     }
-    if (same >= STUCK) {
+    if (same >= STUCK || Math.max(0, ...seen.values()) >= STUCK) {
       stats.stuck = true;
       return stats;
     }
@@ -176,7 +192,8 @@ async function solve(page, driver, start, target, seedValue, jev, findings) {
       chosen = random.pick(list);
     } else {
       const options = Object.fromEntries(list.map((item) => [item.key, item.text]));
-      const answer = await askJev(jev, jevState(model, target, now, recent, notes), options);
+      const dialog = VIEW === "screen" ? await readProcessDialog(page, Object.fromEntries(BEDS.map((bed) => [bed, model[bed].length]))) : null;
+      const answer = await askJev(jev, jevState(model, target, now, recent, notes, dialog), options);
       chosen = list.find((item) => item.key === answer.choice);
       const good = list.filter((item) => progresses(model, target, item.action));
       const top = Math.max(...Object.values(answer.probabilities));
@@ -215,6 +232,7 @@ async function solve(page, driver, start, target, seedValue, jev, findings) {
       fail(`例外: ${page.errors.join(" / ")}`);
     }
     same = describe(actual) === describe(model) ? same + 1 : 0;
+    seen.set(describe(actual), (seen.get(describe(actual)) ?? 0) + 1);
     model = actual;
   }
   stats.reached = true;
@@ -226,8 +244,8 @@ async function main() {
     console.error("Chrome が見つかりません");
     process.exit(2);
   }
-  const jev = replay ? null : jevClient();
-  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}${replay ? "、記録した Jev の答えで" : ""}。作付は 品目の頭 2 文字＋定植日、→ は後作、/ で畝を分ける`);
+  const jev = replay || !DRIVERS.includes("Jev") ? null : jevClient();
+  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の作付は ${VIEW === "screen" ? "窓の文字" : "要約"}${replay ? "、記録した Jev の答えで" : ""}。作付は 品目の頭 2 文字＋定植日、→ は後作、/ で畝を分ける`);
   const page = await openBrowser({ uuidIds: true });
   const findings = [];
   try {
@@ -247,7 +265,9 @@ async function main() {
       const j = result.Jev;
       console.log(
         `種 ${seedValue}（最初 ${describe(start)}、目的 ${describe(target)}）: ${DRIVERS.map((driver) => `${driver} ${cell(result[driver])}`).join("、")}` +
-          `。Jev が近づく手を選んだのは ${j.progress}/${j.steps}、決まりの手と同じは ${j.onRule}/${j.steps}、品目の選び直しは ${j.cropPicks} 回、近づく手の確率の合計の平均 ${(j.massOnProgress / Math.max(j.steps, 1)).toFixed(2)}`
+          (j
+            ? `。Jev が近づく手を選んだのは ${j.progress}/${j.steps}、決まりの手と同じは ${j.onRule}/${j.steps}、品目の選び直しは ${j.cropPicks} 回、近づく手の確率の合計の平均 ${(j.massOnProgress / Math.max(j.steps, 1)).toFixed(2)}`
+            : "")
       );
     }
   } catch (error) {

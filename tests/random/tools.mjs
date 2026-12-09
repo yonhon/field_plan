@@ -335,3 +335,35 @@ export async function checkBeds(page, now) {
     fail(`画面の畝と DB の畝が違う\n  画面: ${now.beds.map(short).join(", ")}\n  DB:   ${shown.map(short).join(", ")}`);
   }
 }
+
+// 入力の窓の工程の計画を開き、畝ごとに、窓に見えている文字を読む（tests/random/planting-compare.mjs の --view screen）。
+// 見えない所（閉じた欄の中など）は読まない。選ぶ欄は選ばれている値を［ ▾］、入力欄は値を［ ］、ボタンは名前を〔 〕で書く。
+// counts は畝ごとの作付の数（窓が描き終わったかを見る）。読んだら、何も変えずに閉じる。返すのは { 畝の ID: 文字 }
+export async function readProcessDialog(page, counts) {
+  const result = {};
+  await page.click('#blockHead [data-act="record"]');
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe="target"]'))`, "工程の計画の窓");
+  for (const [bed, count] of Object.entries(counts)) {
+    await page.setValue(`${DIALOG} [data-pe="target"]`, `bed:${bed}`);
+    await page.waitFor(
+      `document.querySelector('${DIALOG} [data-pe="target"]').value === "bed:${bed}" && Boolean(document.querySelector('${DIALOG} [data-pe="add-crop"]')) && document.querySelectorAll("${DIALOG} .pe-planting").length === ${count}`,
+      "畝の工程の計画"
+    );
+    result[bed] = await page.run(`(() => {
+      const read = (node) => {
+        if (node.nodeType === 3) return node.textContent;
+        if (node.nodeType !== 1 || !node.checkVisibility()) return "";
+        const tag = node.tagName;
+        if (tag === "SELECT") return "［" + (node.selectedOptions[0]?.textContent.trim() || "") + " ▾］";
+        if (tag === "INPUT") return node.type === "checkbox" ? (node.checked ? "☑" : "☐") : "［" + (node.value || node.placeholder || "") + "］";
+        if (tag === "BUTTON") return "〔" + (node.textContent.trim() || node.getAttribute("aria-label") || "") + "〕";
+        const inner = [...node.childNodes].map(read).join(" ");
+        return getComputedStyle(node).display.startsWith("inline") ? inner : "\\n" + inner + "\\n";
+      };
+      return read(document.querySelector(${JSON.stringify(DIALOG)})).split("\\n").map((line) => line.replace(/\\s+/g, " ").trim()).filter(Boolean).join("\\n");
+    })()`);
+  }
+  await page.click(`${DIALOG} .log-foot [data-act="close"]`);
+  await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "閉じて、積んだ履歴が取り消される");
+  return result;
+}
