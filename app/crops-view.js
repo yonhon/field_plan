@@ -33,11 +33,12 @@ const CROP_FIELDS = [
   ["market_item_name", "市況での品目名", "market"],
   ["note", "メモ", "text"],
 ];
+// 4 つ目が true の欄は、空にできない（DB の列が not null。空にしたら保存せず、元の値に戻す）
 const FERTILIZER_FIELDS = [
   ["name", "銘柄", "text"],
-  ["n_pct", "窒素（%）", "number"],
-  ["p_pct", "リン酸（%）", "number"],
-  ["k_pct", "カリ（%）", "number"],
+  ["n_pct", "窒素（%）", "number", true],
+  ["p_pct", "リン酸（%）", "number", true],
+  ["k_pct", "カリ（%）", "number", true],
 ];
 
 let ctx = null; // { state, setStatus, showView }
@@ -241,8 +242,8 @@ function bind(tableId, storeTable, fields, rowsOf, afterDelete) {
       return;
     }
     const value = parse(event.target, field[2]);
-    if (value === undefined || (field[0] === "name" && !value)) {
-      notify(field[0] === "name" ? "名前を入れてください。" : field[2] === "pct" ? "0 から 100 までの数を入れてください。" : "0 以上の数を入れてください。");
+    if (value === undefined || (field[0] === "name" && !value) || (field[3] && value === null)) {
+      notify(field[0] === "name" ? "名前を入れてください。" : value === null ? "数を入れてください。" : field[2] === "pct" ? "0 から 100 までの数を入れてください。" : "0 以上の数を入れてください。");
       renderCrops();
       return;
     }

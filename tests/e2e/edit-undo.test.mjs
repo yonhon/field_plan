@@ -82,6 +82,25 @@ test("同じ畝の幅を 2 回変え、元に戻すを 2 回押すと、どち�
   assert.deepEqual(page.errors, []);
 });
 
+// アプリの更新で表の列が変わったら、それより前の操作は戻さず、履歴を空にする（docs/decisions.md の「元に戻す」）。
+// 列を足すのは本物の DB でだけできる
+test("元に戻す: 操作のあとに DB の表の列が変わったら、戻さずに知らせ、履歴を空にする", { ...options, skip: options.skip || (DB_MODE ? false : "本物の DB でだけ流すテスト") }, async () => {
+  await openStrip(1);
+  await widenBed();
+  await page.waitFor(`document.getElementById("saveStatus").textContent === "保存しました"`, "保存");
+  changeInDb("alter table field.beds add column e2e_extra text not null default '';");
+  try {
+    await page.click("#undoBtn");
+    await page.waitFor(`document.getElementById("saveStatus").textContent.includes("DB の作りが変わった")`, "戻せないと知らせる");
+    assert.equal(await page.run(`document.getElementById("undoBtn").disabled`), true, "履歴を空にする");
+    assert.equal(await page.run(`document.querySelector('[data-dim="width:0"]').textContent`), "150cm", "画面は変えない");
+    assert.equal(await savedWidth(), 150, "DB も変えない");
+  } finally {
+    changeInDb("alter table field.beds drop column if exists e2e_extra;");
+  }
+  assert.deepEqual(page.errors, []);
+});
+
 // 元に戻す・やり直すは、その操作をした画面に移り、戻した行を選んで、少しのあいだ光らせる
 test("元に戻す: 別の画面から押すと、操作をした日程の画面に移り、戻した畝を選んで光らせる", options, async () => {
   await openStrip(2);

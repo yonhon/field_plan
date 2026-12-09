@@ -208,6 +208,10 @@ async function step(from, to, label) {
   }
   if (result?.status === "conflict") {
     ctx.setStatus(`${label}せませんでした: ほかの画面や端末で、あとから変わっているので、戻せません`);
+  } else if (result?.status === "schema") {
+    // 操作のあとに DB の表の列が変わった（アプリの更新）。それより前の操作も戻せないので、履歴を空にする（docs/decisions.md の「元に戻す」）
+    resetHistory();
+    ctx.setStatus(`${label}せませんでした: アプリの更新で DB の作りが変わったので、それより前の操作は戻せません。履歴を空にしました`);
   } else if (result?.status === "empty") {
     ctx.setStatus(`${label}すものがありませんでした`);
   } else if (result?.status === "done") {

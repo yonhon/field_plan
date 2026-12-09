@@ -463,6 +463,23 @@ def check_undo_op(c):
     result = undo(copied)
     expect("プランのコピーを戻すと、写したプランが消える（上限を渡すと、先に数を返す）", limited["status"] == "confirm" and limited["removed"].get("plans") == 1 and result["status"] == "done" and snapshot() == start)
 
+    # 操作のあとに表の列が変わったら（not null の列を足した）、消した操作も直した操作も戻さない。列を戻せば、戻せる
+    spare = str(uuid.uuid4())
+    run(OWNER, None, [("insert into field.beds (id, plan_id, block_id, seq, shape) values (%s, %s, %s, 9, %s)", (spare, plan, block, SHAPE))])
+    start = snapshot()
+    removed_bed = operation([("delete from field.beds where id = %s", (spare,))])
+    moved_bed = operation([("update field.beds set seq = 5 where id = %s", (bed,))])
+    c.execute("alter table field.beds add column check_extra text not null default ''")
+    before, count = snapshot(), audit_count()
+    a, b = undo(moved_bed), undo(removed_bed)
+    expect(
+        "操作のあとに表の列が変わったら、直した操作も消した操作も戻さずに知らせる",
+        a["status"] == "schema" and a["tables"] == ["beds"] and b["status"] == "schema" and snapshot() == before and audit_count() == count,
+    )
+    c.execute("alter table field.beds drop column check_extra")
+    a, b = undo(moved_bed), undo(removed_bed)
+    expect("列を元に戻せば、戻せる", a["status"] == "done" and b["status"] == "done" and snapshot() == start)
+
     # 他人は戻せない
     try:
         undo(renamed, uid=OTHER)

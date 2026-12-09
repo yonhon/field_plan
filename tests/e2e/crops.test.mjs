@@ -2,24 +2,24 @@
 // 値を変えると保存して表を作り直す。作り直したあとも、Tab で移った先の欄にカーソルが残ることを確かめる
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { findChrome, openBrowser } from "./browser.mjs";
+import { findChrome, ID, openBrowser } from "./browser.mjs";
 
 const AT = "2026-01-01T00:00:00Z";
 const AREA = [[0, 0], [40, 0], [40, 20], [0, 20]];
 
 const seed = () => ({
-  fields: [{ id: "f1", name: "試験の圃場", outline: AREA, note: "", created_at: AT }],
-  plans: [{ id: "p1", field_id: "f1", name: "プラン1" }],
+  fields: [{ id: ID.f1, name: "試験の圃場", outline: AREA, note: "", created_at: AT }],
+  plans: [{ id: ID.p1, field_id: ID.f1, name: "プラン1" }],
   zones: [],
   blocks: [],
   beds: [],
   plantings: [],
   works: [],
   crops: [
-    { id: "c1", name: "一の菜", variety: "", bed_width_cm: 100, aisle_width_cm: 60 },
-    { id: "c2", name: "二の菜", variety: "", bed_width_cm: 100, aisle_width_cm: 60 },
+    { id: ID.c1, name: "一の菜", variety: "", bed_width_cm: 100, aisle_width_cm: 60 },
+    { id: ID.c2, name: "二の菜", variety: "", bed_width_cm: 100, aisle_width_cm: 60 },
   ],
-  fertilizers: [{ id: "fe1", name: "試験の肥料", n_pct: 10, p_pct: 10, k_pct: 10 }],
+  fertilizers: [{ id: ID.fe1, name: "試験の肥料", n_pct: 10, p_pct: 10, k_pct: 10 }],
 });
 
 const options = { skip: findChrome() ? false : "Chrome が見つかりません" };
@@ -27,7 +27,7 @@ let page;
 
 before(async () => {
   if (!options.skip) {
-    page = await openBrowser();
+    page = await openBrowser({ uuidIds: true });
   }
 });
 
@@ -46,30 +46,30 @@ test("品目の表: 値を変えて Tab を押すと、保存して作り直し�
   await page.loadApp(seed());
   await page.openView("master");
   // 2 行目の品目の名前を変えて、Tab で品種の欄へ
-  await page.run(`document.querySelector('#cropTable tr[data-id="c2"] [data-field="name"]').select()`);
+  await page.run(`document.querySelector('#cropTable tr[data-id="${ID.c2}"] [data-field="name"]').select()`);
   await clearStatus();
   await page.type("三の菜");
   await page.press("Tab");
   await saved();
-  assert.equal(await page.run(`document.querySelector('#cropTable tr[data-id="c2"] [data-field="name"]').value`), "三の菜");
-  assert.equal(await focused(), "c2:variety");
+  assert.equal(await page.run(`document.querySelector('#cropTable tr[data-id="${ID.c2}"] [data-field="name"]').value`), "三の菜");
+  assert.equal(await focused(), `${ID.c2}:variety`);
   // 欄に入ったあとで、ほかの欄の保存が終わって作り直したときも、入っている欄に残る（DB への保存が遅いとき）
   await clearStatus();
   await page.run(`(() => {
-    const note = document.querySelector('#cropTable tr[data-id="c1"] [data-field="note"]');
+    const note = document.querySelector('#cropTable tr[data-id="${ID.c1}"] [data-field="note"]');
     note.value = "メモ";
     note.dispatchEvent(new Event("change", { bubbles: true }));
   })()`);
   await saved();
-  assert.equal(await focused(), "c2:variety");
+  assert.equal(await focused(), `${ID.c2}:variety`);
   // 数の欄でも同じ。畝幅を変えて Tab で隙間の欄へ
-  await page.run(`document.querySelector('#cropTable tr[data-id="c1"] [data-field="bed_width_cm"]').select()`);
+  await page.run(`document.querySelector('#cropTable tr[data-id="${ID.c1}"] [data-field="bed_width_cm"]').select()`);
   await clearStatus();
   await page.type("120");
   await page.press("Tab");
   await saved();
-  assert.equal(await focused(), "c1:aisle_width_cm");
-  assert.equal((await page.saved()).crops.find((crop) => crop.id === "c1").bed_width_cm, 120);
+  assert.equal(await focused(), `${ID.c1}:aisle_width_cm`);
+  assert.equal((await page.saved()).crops.find((crop) => crop.id === ID.c1).bed_width_cm, 120);
   assert.deepEqual(page.errors, []);
 });
 
@@ -120,11 +120,11 @@ test("台帳: 品目の表を横に送っても、品目の名前の列は左に
     await page.loadApp(seed());
     await page.openView("master");
     await openOn("crops");
-    const left = () => page.run(`Math.round(document.querySelector('#cropTable tr[data-id="c1"] td').getBoundingClientRect().left - document.querySelector("#cropTable").closest(".table-scroll").getBoundingClientRect().left)`);
+    const left = () => page.run(`Math.round(document.querySelector('#cropTable tr[data-id="${ID.c1}"] td').getBoundingClientRect().left - document.querySelector("#cropTable").closest(".table-scroll").getBoundingClientRect().left)`);
     // 入力欄の代わりに、名前の文字を出す（欄の幅で切れない）
-    assert.equal(await page.run(`getComputedStyle(document.querySelector('#cropTable tr[data-id="c1"] [data-field="name"]')).display`), "none");
-    assert.equal(await page.run(`document.querySelector('#cropTable tr[data-id="c1"] .cell-value').textContent`), await page.run(`document.querySelector('#cropTable tr[data-id="c1"] [data-field="name"]').value`));
-    assert.ok(await page.run(`document.querySelector('#cropTable tr[data-id="c1"] .cell-value').offsetWidth > 0`));
+    assert.equal(await page.run(`getComputedStyle(document.querySelector('#cropTable tr[data-id="${ID.c1}"] [data-field="name"]')).display`), "none");
+    assert.equal(await page.run(`document.querySelector('#cropTable tr[data-id="${ID.c1}"] .cell-value').textContent`), await page.run(`document.querySelector('#cropTable tr[data-id="${ID.c1}"] [data-field="name"]').value`));
+    assert.ok(await page.run(`document.querySelector('#cropTable tr[data-id="${ID.c1}"] .cell-value').offsetWidth > 0`));
     const before = await left();
     await page.run(`document.querySelector("#cropTable").closest(".table-scroll").scrollLeft = 300`);
     assert.equal(await page.run(`document.querySelector("#cropTable").closest(".table-scroll").scrollLeft > 0`), true, "横に送れる");
@@ -147,49 +147,49 @@ const names = (table) => page.run(`[...document.querySelectorAll('#${table} tbod
 test("台帳: 見出しを押すとその列で並べ替え、もう一度押すと逆の順。肥料の列は銘柄で並ぶ", options, async () => {
   const data = seed();
   data.crops = [
-    { id: "c1", name: "あの菜", bed_width_cm: 100, grow_days: 50, fertilizer_id: "fe2" },
-    { id: "c2", name: "いの菜", bed_width_cm: 80, grow_days: null, fertilizer_id: "fe1" },
-    { id: "c3", name: "うの菜", bed_width_cm: 120, grow_days: 30, fertilizer_id: null },
+    { id: ID.c1, name: "あの菜", bed_width_cm: 100, grow_days: 50, fertilizer_id: ID.fe2 },
+    { id: ID.c2, name: "いの菜", bed_width_cm: 80, grow_days: null, fertilizer_id: ID.fe1 },
+    { id: ID.c3, name: "うの菜", bed_width_cm: 120, grow_days: 30, fertilizer_id: null },
   ];
   data.fertilizers = [
-    { id: "fe1", name: "あ肥料", n_pct: 8, p_pct: 0, k_pct: 0 },
-    { id: "fe2", name: "い肥料", n_pct: 15, p_pct: 0, k_pct: 0 },
+    { id: ID.fe1, name: "あ肥料", n_pct: 8, p_pct: 0, k_pct: 0 },
+    { id: ID.fe2, name: "い肥料", n_pct: 15, p_pct: 0, k_pct: 0 },
   ];
   await page.loadApp(data);
   await page.openView("master");
   await openOn("crops");
-  assert.equal(await order("cropTable"), "c1,c2,c3");
+  assert.equal(await order("cropTable"), `${ID.c1},${ID.c2},${ID.c3}`);
   await page.click('#cropTable [data-sort="bed_width_cm"]');
-  assert.equal(await order("cropTable"), "c2,c1,c3");
+  assert.equal(await order("cropTable"), `${ID.c2},${ID.c1},${ID.c3}`);
   assert.equal(await page.run(`document.querySelector('#cropTable [data-sort="bed_width_cm"]').closest("th").getAttribute("aria-sort")`), "ascending");
   await page.click('#cropTable [data-sort="bed_width_cm"]');
-  assert.equal(await order("cropTable"), "c3,c1,c2");
+  assert.equal(await order("cropTable"), `${ID.c3},${ID.c1},${ID.c2}`);
   // 空の値は、どちらの向きでも最後
   await page.click('#cropTable [data-sort="grow_days"]');
-  assert.equal(await order("cropTable"), "c3,c1,c2");
+  assert.equal(await order("cropTable"), `${ID.c3},${ID.c1},${ID.c2}`);
   await page.click('#cropTable [data-sort="grow_days"]');
-  assert.equal(await order("cropTable"), "c1,c3,c2");
+  assert.equal(await order("cropTable"), `${ID.c1},${ID.c3},${ID.c2}`);
   assert.equal(await page.run(`document.querySelectorAll('#cropTable th[aria-sort]').length`), 1, "印は並べ替えている列だけ");
   await page.click('#cropTable [data-sort="fertilizer_id"]');
-  assert.equal(await order("cropTable"), "c2,c1,c3");
+  assert.equal(await order("cropTable"), `${ID.c2},${ID.c1},${ID.c3}`);
 
   await page.click('[data-mastertab="fertilizers"]');
   await openOn("fertilizers");
   await page.click('#fertilizerTable [data-sort="n_pct"]');
   await page.click('#fertilizerTable [data-sort="n_pct"]');
-  assert.equal(await order("fertilizerTable"), "fe2,fe1");
+  assert.equal(await order("fertilizerTable"), `${ID.fe2},${ID.fe1}`);
   assert.deepEqual(page.errors, []);
 });
 
 test("台帳: 行の「＋」で、その行のすぐ下に新しい行を足して名前の欄を選ぶ。「✕」で確かめてから消す", options, async () => {
   const data = seed();
   // 読み込みは名前の順
-  data.crops = ["あの菜", "いの菜", "うの菜"].map((name, i) => ({ id: `c${i + 1}`, name, variety: "", bed_width_cm: 100, aisle_width_cm: 60 }));
+  data.crops = ["あの菜", "いの菜", "うの菜"].map((name, i) => ({ id: ID[`c${i + 1}`], name, variety: "", bed_width_cm: 100, aisle_width_cm: 60 }));
   await page.loadApp(data);
   await page.openView("master");
   await openOn("crops");
   await clearStatus();
-  await page.click('#cropTable tr[data-id="c1"] [data-action="add"]');
+  await page.click(`#cropTable tr[data-id="${ID.c1}"] [data-action="add"]`);
   await saved();
   assert.equal(await names("cropTable"), "あの菜,新しい品目,いの菜,うの菜");
   assert.equal(await page.run(`document.activeElement.value`), "新しい品目", "名前の欄を選んでいる");
@@ -204,15 +204,15 @@ test("台帳: 行の「＋」で、その行のすぐ下に新しい行を足し
   assert.equal(await names("cropTable"), "あの菜,いの菜,うの菜,新しい品目,新しい品目 2");
 
   // 「✕」は、キャンセルなら消さない
-  await page.click('#cropTable tr[data-id="c2"] [data-action="delete"]');
+  await page.click(`#cropTable tr[data-id="${ID.c2}"] [data-action="delete"]`);
   await page.click('dialog[open] [data-action="cancel"]');
   assert.equal(await page.run(`document.querySelectorAll('#cropTable tbody tr[data-id]').length`), 5);
   await clearStatus();
-  await page.click('#cropTable tr[data-id="c2"] [data-action="delete"]');
+  await page.click(`#cropTable tr[data-id="${ID.c2}"] [data-action="delete"]`);
   await page.click('dialog[open] [data-action="delete"]');
   await saved();
-  assert.equal(await page.run(`Boolean(document.querySelector('#cropTable tr[data-id="c2"]'))`), false);
-  assert.equal((await page.saved()).crops.some((crop) => crop.id === "c2"), false);
+  assert.equal(await page.run(`Boolean(document.querySelector('#cropTable tr[data-id="${ID.c2}"]'))`), false);
+  assert.equal((await page.saved()).crops.some((crop) => crop.id === ID.c2), false);
   assert.deepEqual(page.errors, []);
 });
 
@@ -228,5 +228,21 @@ test("台帳: 肥料がないときは、表の中の「肥料を追加」で足
   await saved();
   assert.equal(await names("fertilizerTable"), "新しい肥料");
   assert.equal((await page.saved()).fertilizers.length, 1);
+  assert.deepEqual(page.errors, []);
+});
+
+test("台帳: 肥料の窒素・リン酸・カリの欄は空にできない。空にすると知らせて、元の値に戻す", options, async () => {
+  await page.loadApp(seed());
+  await page.openView("master");
+  await page.click('[data-mastertab="fertilizers"]');
+  await openOn("fertilizers");
+  const INPUT = `#fertilizerTable tr[data-id="${ID.fe1}"] [data-field="n_pct"]`;
+  await clearStatus();
+  await page.run(`(() => { const el = document.querySelector('${INPUT}'); el.value = ""; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await page.waitFor(`document.querySelector("dialog.notice[open] .notice-text")?.textContent === "数を入れてください。"`, "知らせ");
+  assert.equal(await page.run(`document.querySelector('${INPUT}').value`), "10", "元の値に戻る");
+  await page.click('dialog.notice[open] [data-action="close"]');
+  assert.equal(await page.run(`document.getElementById("saveStatus").textContent`), "", "保存は送らない");
+  assert.equal((await page.saved()).fertilizers.find((row) => row.id === ID.fe1).n_pct, 10);
   assert.deepEqual(page.errors, []);
 });

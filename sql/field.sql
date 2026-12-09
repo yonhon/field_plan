@@ -940,6 +940,8 @@ $$;
 --   1. 戻す行の今の中身が、その操作のあとの中身と違う（ほかの画面や端末で変わった）。
 --      あとの操作を先に戻して、操作のあとの中身に戻っていれば、ぶつからない
 --   2. 戻すと、操作に入っていない行まで変わる（操作で足した行を、あとから別の行が指していて、連鎖で消える、など）
+--   { status: 'schema', tables: [表] }（戻さない）。操作のあとに、表の列が変わった（列を足した、消した）。
+--     写しから行を作り直すと、写しにない列が null になる。列が変わった操作は戻さず、画面は履歴を空にする（docs/decisions.md の「元に戻す」）
 -- 監査の対象でない表（changes など）と Storage のファイルは戻さない。
 drop function if exists field.undo_op(uuid);
 create or replace function field.undo_op(p_op uuid, p_limits jsonb default null) returns jsonb
@@ -991,6 +993,17 @@ begin
   if exists (select 1 from jsonb_array_elements(v_rows) r where not (r ->> 't') = any (v_order)) then
     raise exception '戻し方を決めていない表の変更があります: %',
       (select string_agg(distinct r ->> 't', ', ') from jsonb_array_elements(v_rows) r where not (r ->> 't') = any (v_order));
+  end if;
+
+  -- 0. 操作のあとに表の列が変わっていれば、戻さない（写しの列と、今の表の列を比べる）
+  select jsonb_agg(distinct x ->> 't') into v_conflicts
+  from jsonb_array_elements(v_rows) e(x), lateral (values (x -> 'before'), (x -> 'after')) s(snap)
+  where jsonb_typeof(s.snap) = 'object'
+    and (select array_agg(k order by k) from jsonb_object_keys(s.snap) k) is distinct from
+        (select array_agg(a.attname::text order by a.attname::text) from pg_attribute a
+         where a.attrelid = format('field.%I', x ->> 't')::regclass and a.attnum > 0 and not a.attisdropped);
+  if v_conflicts is not null then
+    return jsonb_build_object('status', 'schema', 'tables', v_conflicts);
   end if;
 
   -- 1. 今の中身が、その操作のあとの中身と違う行があれば、戻さない

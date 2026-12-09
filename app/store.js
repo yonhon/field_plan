@@ -365,7 +365,8 @@ export function createSupabaseStore(client, options) {
     },
     // 1 回の操作（DB の変更の記録の op_id）で変わった行を、操作の前に戻す（DB の関数 field.undo_op）。
     // 返すのは { status: "done", op_id, changes: [{ table, id, row }], logs: [{ id, row }] }、{ status: "empty" }、
-    // { status: "confirm", removed }（limits 以上に消える表があった。戻していない）、{ status: "conflict", rows }。
+    // { status: "confirm", removed }（limits 以上に消える表があった。戻していない）、{ status: "conflict", rows }、
+    // { status: "schema", tables }（操作のあとに表の列が変わった。戻していない）。
     // logs の row は、loadLogs の 1 件と同じ形（消えた記録は null）
     async undoOp(opId, limits = null) {
       const result = check(await client.rpc("undo_op", { p_op: opId, p_limits: limits }));
