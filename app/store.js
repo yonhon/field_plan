@@ -1462,12 +1462,19 @@ const AUDITED_LOCAL = ["fields", "backdrops", "plans", "zones", "blocks", "beds"
 // "readHold": true は、変更の履歴の読み込み（SLOW_READS）を、テストが readHold を外すまで止めておく（起動がそれを待たないことを確かめる）。
 // 前は "readDelay": ミリ秒 で時間だけ遅らせていたが、PC が忙しいときに
 // テストの操作が終わる前に読み終えてしまい、読んでいるあいだの様子を確かめられなかった（2026-11-24。journal.test.mjs）。
+// "uploadHold": true は、日記の写真を上げる処理（diaryUploadPhoto）を、テストが uploadHold を外すまで止めておく。
+// strict では写真を上げるのに 1 秒かけるが、PC が忙しいときに、テストが上げているあいだの様子を読む前に上げ終えていた（2026-12-09。diary.test.mjs）。
 // 圃場の読み込み（loadFields。起動と、戻ってきたときの読み直しで読む）の回数を LOCAL_READS_KEY に、
 // ニュースの読み込み（loadNews）の回数を LOCAL_NEWS_READS_KEY に数える
 const LOCAL_TEST_KEY = "field_plan_local_test";
 const LOCAL_READS_KEY = "field_plan_local_reads";
 const LOCAL_NEWS_READS_KEY = "field_plan_local_reads_news";
 const SLOW_READS = ["listChanges", "listNotes", "planLastChanges"];
+// 試験の設定のキーと、それが止めておく処理
+const HELD = [
+  ["readHold", SLOW_READS],
+  ["uploadHold", ["diaryUploadPhoto"]],
+];
 
 function withTestControl(store) {
   const control = () => {
@@ -1491,15 +1498,20 @@ function withTestControl(store) {
       return write(...args);
     },
   ]);
-  const reads = SLOW_READS.filter((name) => store[name]).map((name) => [name, store[name]]).map(([name, read]) => [
-    name,
-    async (...args) => {
-      while (control().readHold) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      return read(...args);
-    },
-  ]);
+  const held = HELD.flatMap(([key, names]) =>
+    names.filter((name) => store[name]).map((name) => {
+      const run = store[name];
+      return [
+        name,
+        async (...args) => {
+          while (control()[key]) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          return run(...args);
+        },
+      ];
+    })
+  );
   const counted = [
     ["loadFields", LOCAL_READS_KEY],
     ["loadNews", LOCAL_NEWS_READS_KEY],
@@ -1515,5 +1527,5 @@ function withTestControl(store) {
         },
       ];
     });
-  return Object.defineProperties(store, Object.fromEntries([...writes, ...reads, ...counted].map(([name, wrapped]) => [name, { value: wrapped, enumerable: true }])));
+  return Object.defineProperties(store, Object.fromEntries([...writes, ...held, ...counted].map(([name, wrapped]) => [name, { value: wrapped, enumerable: true }])));
 }

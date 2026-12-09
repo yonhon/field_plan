@@ -67,6 +67,8 @@ test("日記: 写真を入れて書き、保存して読み、探し、種類を
   await page.type("トマトに追肥した。");
   // 打っているあいだ、入力欄は作り直さない（日本語の変換が切れるため）
   assert.equal(await page.run(`document.getElementById("diaryBody").marked`), true);
+  // 上げているあいだの様子を確かめ終えるまで、写真を上げる処理を止めておく（止めないと、PC が忙しいときに、読む前に上げ終える）
+  await page.run(`localStorage.setItem("field_plan_local_test", JSON.stringify({ uploadHold: true }))`);
   await choosePhoto();
   // 選んですぐ、入れる所に仮の行が入り、ボタンは押せなくなり、お知らせに進み具合が出る（送るのに時間がかかっても、押したことが分かる）
   assert.match(await page.run(`document.getElementById("diaryBody").value`), /（写真を上げています…）/);
@@ -76,6 +78,7 @@ test("日記: 写真を入れて書き、保存して読み、探し、種類を
   // 上げているあいだにプレビューを開いても、上げ終えたら写真が出る
   await page.click('#diaryMain [data-action="preview-mode"]');
   assert.match(await page.run(`document.querySelector("#diaryMain .diary-preview").textContent`), /写真を上げています/);
+  await page.run(`localStorage.removeItem("field_plan_local_test")`);
   await page.waitFor(`Boolean(document.querySelector("#diaryMain .diary-preview .diary-photo"))`, "プレビューを描き直す");
   assert.doesNotMatch(await page.run(`document.querySelector("#diaryMain .diary-preview").textContent`), /写真を上げています/);
   await page.click('#diaryMain [data-action="edit-mode"]');
