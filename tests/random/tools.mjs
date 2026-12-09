@@ -373,3 +373,134 @@ export async function readProcessDialog(page, counts) {
   await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "閉じて、積んだ履歴が取り消される");
   return result;
 }
+
+// ---- 失敗した並びを縮める（--shrink） ----
+// 版ごとに「checker」を作って渡す。checker は次の 4 つを持つ。
+//   start(page, log) → state: 最初のデータを読み込み、確かめを始める（元に戻すの見本などを state に持つ）
+//   step(page, state, action, log) → state: 操作を 1 つ行って確かめる。おかしければ fail で Finding を投げる
+//   record(state, action) → 記録する形: 画面が作った行の ID を、位置（左から何本目、何作目）に置き換える。
+//     途中を外して流し直すと、画面が作る ID が替わるため
+//   resolve(state, recorded) → action か null: 位置を今の ID に戻す。今はできない操作（消えた畝、戻すもののない元に戻す）は null
+//   simpler(recorded) → 記録する形の並び（なくてもよい）: 同じ操作の、より単純な形（1 本目の畝を指す、1 本だけ足す、など）。
+//     外せない操作も、単純にすると前の操作が要らなくなることがある
+// 縮めるときは、記録した並びの一部を外して最初から流し直し、同じ失敗が出れば外したままにする（delta debugging の簡単な形）
+
+// 失敗の種類。見込みとの違いの中身や ID は、縮めると変わるので比べない。届かない（目的のある版）は、縮めない
+const KINDS = ["結果が見込みと違う", "元に戻しても、操作の前と違う", "やり直しても、操作の後と違う", "読み直しただけで DB が変わった", "画面の畝と DB の畝が違う", "書き添えていない", "キャンセルしたのに DB が変わった", "例外", "失敗の知らせ", "保存が終わらない", "思わない窓が出た"];
+export function findingKind(error, action) {
+  if (!(error instanceof Finding)) {
+    return null;
+  }
+  const kind = KINDS.find((text) => error.message.includes(text));
+  return kind ? `${kind}（${action?.type ?? "?"}）` : null;
+}
+
+// 記録した並びを、最初から流す。返すのは、失敗したら { at, kind, error }、通れば null。
+// テストの道具の失敗（Finding でない例外）は、そのまま投げる
+export async function replayActions(page, checker, list, log = []) {
+  // 前の流しの最後で窓を閉じたとき、積んだ履歴の取り消しを待つ（待たずに読み込むと、取り消しが読み込みを止める）
+  await page.waitFor(`Boolean(document.querySelector("dialog.log-dialog[open]")) || history.state?.fieldPlanDialog !== true`, "積んだ履歴が取り消される");
+  let state = await checker.start(page, log);
+  for (const [at, recorded] of list.entries()) {
+    const action = checker.resolve(state, recorded);
+    if (!action) {
+      log.push(`${at + 1}. （今はできないので飛ばす: ${JSON.stringify(recorded)}）`);
+      continue;
+    }
+    try {
+      state = await checker.step(page, state, action, log);
+    } catch (error) {
+      const kind = findingKind(error, action);
+      if (!kind) {
+        throw error;
+      }
+      return { at, kind, error };
+    }
+  }
+  return null;
+}
+
+// 失敗した並び trail を、同じ種類の失敗が出るいちばん短い並びに縮める。操作を外す段と、操作を単純にする段を、
+// どちらも変わらなくなるまで繰り返す。返すのは { list, error, runs }
+export async function shrinkTrail(page, checker, trail, kind, { limit = 150, progress = () => {} } = {}) {
+  let list = trail;
+  let error = null;
+  let runs = 0;
+  // 同じ種類の失敗が出れば、その操作までに切り詰めて返す
+  const same = async (candidate) => {
+    runs += 1;
+    let result;
+    try {
+      result = await replayActions(page, checker, candidate);
+    } catch {
+      return null; // テストの道具の失敗（待ちの切れなど）は、同じ失敗とみなさない
+    }
+    return result?.kind === kind ? { list: candidate.slice(0, result.at + 1), error: result.error } : null;
+  };
+  const first = await same(list);
+  if (!first) {
+    return { list, error: null, runs };
+  }
+  ({ list, error } = first);
+  for (let changed = true; changed && runs < limit; ) {
+    changed = false;
+    // 外す段。半分、4 分の 1… と外し、最後は 1 手ずつ
+    let parts = 2;
+    while (list.length >= 2 && runs < limit) {
+      const size = Math.ceil(list.length / parts);
+      let found = null;
+      for (let start = 0; start < list.length && runs < limit; start += size) {
+        found = await same([...list.slice(0, start), ...list.slice(start + size)]);
+        if (found) {
+          break;
+        }
+      }
+      if (found) {
+        ({ list, error } = found);
+        parts = Math.max(parts - 1, 2);
+        changed = true;
+        progress(list.length, runs);
+      } else if (parts >= list.length) {
+        break;
+      } else {
+        parts = Math.min(parts * 2, list.length);
+      }
+    }
+    // 単純にする段。1 手ずつ、単純な形に置き換えて流し直す。後ろに同じ指し方の操作（同じ畝の幅をもう一度直すなど）があれば、
+    // それも同じに替える（片方だけ替えると、別の畝を直すことになり、失敗が消える）
+    for (let i = 0; i < list.length && runs < limit; i += 1) {
+      for (const variant of checker.simpler?.(list[i]) ?? []) {
+        const keys = Object.keys(variant).filter((key) => variant[key] !== list[i][key]);
+        const alike = (item) => item.type === list[i].type && keys.every((key) => item[key] === list[i][key]);
+        const changeAll = list.map((item, j) => (j >= i && alike(item) ? { ...item, ...Object.fromEntries(keys.map((key) => [key, variant[key]])) } : item));
+        const candidates = [changeAll];
+        if (list.slice(i + 1).some(alike)) {
+          candidates.push([...list.slice(0, i), variant, ...list.slice(i + 1)]);
+        }
+        let found = null;
+        for (const candidate of candidates) {
+          found = runs < limit ? await same(candidate) : null;
+          if (found) {
+            break;
+          }
+        }
+        if (found) {
+          ({ list, error } = found);
+          changed = true;
+          progress(list.length, runs);
+          break;
+        }
+      }
+    }
+  }
+  return { list, error, runs };
+}
+
+// 縮めた並びを、人が読める操作の名前と、流し直せるファイルで出す
+export async function reportShrunk(page, checker, { list, error, runs }, file) {
+  const { writeFileSync } = await import("node:fs");
+  writeFileSync(file, JSON.stringify(list, null, 1));
+  const log = [];
+  await replayActions(page, checker, list, log);
+  return [`縮めた並び（${list.length} 手、流し直し ${runs} 回）:`, ...log.filter((line) => /^\d+\./.test(line)).map((line) => `  ${line}`), `失敗: ${error?.message ?? "（再現しなかった）"}`, `この並びで流す: --replay ${file}`].join("\n");
+}
