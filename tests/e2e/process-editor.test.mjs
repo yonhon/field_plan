@@ -43,6 +43,12 @@ const DIALOG = "dialog.log-dialog[open]";
 const savedWork = (id) => page.run(`JSON.parse(localStorage.getItem("field_plan_local")).works.find((work) => work.id === "${id}") || null`);
 const setValue = (selector, value) =>
   page.run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+// 窓を閉じて、開いたときに積んだ履歴が取り消されるのを待つ。待たずに次のテストが読み直すと、
+// 閉じたときの history.back() が読み直しの移動を取り消すことがある（PC が忙しいときに起きた）
+const closeDialog = async () => {
+  await page.click(`${DIALOG} .log-foot [data-act="close"]`);
+  await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "閉じて、積んだ履歴が取り消される");
+};
 const openFromBlock = async () => {
   await page.click('#blockHead [data-act="record"]');
   await page.waitFor(`Boolean(document.querySelector("${DIALOG} .pe-card"))`, "工程の計画のタブ");
@@ -198,6 +204,64 @@ test("工程の計画: 実績のある作業は、全体の一覧と同じく実
   await setValue(`${DIALOG} [data-pe="target"]`, "bed:bed1");
   await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 2`, "畝 1 の作業");
   assert.equal(await page.run(`document.querySelector("${DIALOG} .pe-planting").textContent.includes("日付の入っていない作業")`), false, "実績の日があるので、日付のない作業として数えない");
-  await page.click(`${DIALOG} .log-foot [data-act="close"]`);
+  await closeDialog();
+  assert.deepEqual(page.errors, []);
+});
+
+// 保存の遅れと失敗は、ローカルの保存の試験の設定（field_plan_local_test）で作る
+const slowSaves = (control) => page.run(`localStorage.setItem("field_plan_local_test", ${JSON.stringify(JSON.stringify(control))})`);
+const SAVING = 'document.body.classList.contains("schedule-saving")';
+const status = () => page.run('document.getElementById("saveStatus").textContent');
+const cardStart = (id) => page.run(`document.querySelector('${DIALOG} .pe-card[data-id="${id}"] [data-pe="plan_start"]').value`);
+
+test("工程の計画: 保存するを押すと、返事を待たずに窓を閉じ、返事までは窓の保存を止める", options, async () => {
+  await page.loadApp(seed());
+  await page.click('.tab-btn[data-view="schedule"]');
+  await openFromBlock();
+  await setValue(`${DIALOG} .pe-card[data-id="w2"] [data-pe="plan_start"]`, "2026-10-08");
+  await slowSaves({ delay: 1500 });
+  await page.click(`${DIALOG} [data-act="save"]`);
+
+  // 返事の前: 窓は閉じ、画面のデータは直したあとの内容。保存はまだ
+  await page.waitFor(`!document.querySelector("${DIALOG}")`, "返事を待たずに閉じる");
+  assert.equal(await status(), "保存中…");
+  assert.equal(await page.run(SAVING), true, "書き換えの操作を止めている");
+  assert.equal((await savedWork("w2")).plan_start, "2026-10-05", "まだ保存していない");
+
+  // 返事の前に窓を開き直すと、直したあとの内容が出る。保存するは止めて、知らせる
+  await openFromBlock();
+  assert.equal(await cardStart("w2"), "2026-10-08");
+  await page.click(`${DIALOG} [data-act="save"]`);
+  assert.ok(await page.run(`Boolean(document.querySelector("${DIALOG}"))`), "止めたので窓は開いたまま");
+  assert.match(await status(), /保存が終わってから操作してください/);
+  await closeDialog();
+
+  // 返事のあと: 保存される
+  await page.waitFor(`!${SAVING}`, "保存の返事");
+  assert.equal((await savedWork("w2")).plan_start, "2026-10-08");
+  assert.equal(await status(), "保存しました");
+  await slowSaves({});
+  assert.deepEqual(page.errors, []);
+});
+
+test("工程の計画: 保存に失敗したら知らせ、画面を保存されている内容に戻す", options, async () => {
+  await page.loadApp(seed());
+  await page.click('.tab-btn[data-view="schedule"]');
+  await openFromBlock();
+  await setValue(`${DIALOG} .pe-card[data-id="w2"] [data-pe="plan_start"]`, "2026-10-08");
+  await slowSaves({ delay: 300, fail: true });
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`!document.querySelector("${DIALOG}")`, "返事を待たずに閉じる");
+
+  await page.waitFor(`document.querySelector("dialog.notice[open] .notice-text")?.textContent.includes("保存できませんでした。画面を、保存されている内容に戻します。")`, "失敗の知らせ");
+  await page.waitFor(`!${SAVING}`, "読み直しを終える");
+  await slowSaves({});
+  await page.click('dialog.notice [data-action="close"]');
+  assert.equal((await savedWork("w2")).plan_start, "2026-10-05", "保存されていない");
+
+  // 開き直すと、保存されている内容に戻っている
+  await openFromBlock();
+  assert.equal(await cardStart("w2"), "2026-10-05");
+  await closeDialog();
   assert.deepEqual(page.errors, []);
 });

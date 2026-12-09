@@ -120,7 +120,8 @@ function placeOf(work) {
 // state は、action の中で最初に何かを待つより前に変え終える（action を呼んだすぐあとに描くので、待ったあとに変えた分は描かれない）。
 // 保存の返事を待つあいだは、工程表などの書き換えの操作を止める（state().scheduleSaving。止めるのは app.js の SAVE_GUARDED）。
 // 前の変更が保存できなかったのに、その上で次の変更をしてしまわないように。
-// 成功したら描き直さない（画面はもう変えたあとの内容）。失敗したら、DB から読み直して、画面を保存されている内容に戻す
+// 成功したら描き直さない（画面はもう変えたあとの内容）。失敗したら、DB から読み直して、画面を保存されている内容に戻す。
+// redraw は、action のすぐあとに描く関数。入力の窓の「工程の計画」の保存は、作付の詳細なども描き直す（process-editor.js の saveProcess）
 let saving = 0;
 
 function setSaving(change) {
@@ -129,12 +130,12 @@ function setSaving(change) {
   document.body.classList.toggle("schedule-saving", saving > 0);
 }
 
-async function run(action) {
+export async function runScheduleSave(action, redraw = renderSchedule) {
   ctx.setStatus("保存中…");
   setSaving(1);
   try {
     const pending = action();
-    renderSchedule();
+    redraw();
     await pending;
     ctx.setStatus("保存しました");
   } catch (error) {
@@ -1149,7 +1150,7 @@ async function deletePicked() {
   if (!works.length || !(await confirmDelete("選んだ作業を削除します。", `${ownerName(ownerOf(works[0]))}の作業 ${works.length} 件`))) {
     return;
   }
-  run(async () => {
+  runScheduleSave(async () => {
     const ids = new Set(works.map((work) => work.id));
     record({ kind: "work.delete", text: `${ownerName(ownerOf(works[0]))}の作業 ${works.length} 件（${works.map((work) => typeLabel(work.work_type)).join("、")}）を削除` });
     state().works = state().works.filter((work) => !ids.has(work.id));
@@ -1181,7 +1182,7 @@ function pastePicked() {
   }
   const { works, cut } = clipboard;
   const [kind, id] = rowSel.split(":");
-  run(async () => {
+  runScheduleSave(async () => {
     const first = works.map((work) => work.plan_start).filter(Boolean).sort()[0] || null;
     const source = state().plantings.find((planting) => planting.id === works[0].planting_id);
     const { owner, saved } = ownerForRow({ dataset: kind === "block" ? { block: id } : { bed: id } }, first, source);
@@ -1319,7 +1320,7 @@ function initGanttEditing() {
       return;
     }
     if (target) {
-      run(async () => {
+      runScheduleSave(async () => {
         const first = works.map((work) => addDays(work.plan_start, drag.days)).sort()[0];
         const source = state().plantings.find((planting) => planting.id === works[0].planting_id);
         const from = ownerName(ownerOf(works[0]));
@@ -1334,7 +1335,7 @@ function initGanttEditing() {
         target: ["work", works[0].id],
         text: `${ownerName(ownerOf(works[0]))}の作業 ${works.length} 件（${works.map((work) => typeLabel(work.work_type)).join("、")}）を、${Math.abs(drag.days)} 日${drag.days > 0 ? "後ろ" : "前"}へずらした`,
       });
-      run(() => shiftWorks(works, drag.days));
+      runScheduleSave(() => shiftWorks(works, drag.days));
     } else {
       renderSchedule();
     }
@@ -1501,7 +1502,7 @@ export function initSchedule(context) {
     assignCrop: (beds, cropId, start) => {
       const crop = state().crops.find((item) => item.id === cropId);
       if (crop && beds.length) {
-        run(async () => {
+        runScheduleSave(async () => {
           // すべての畝の作付と作業を先に作り、保存はまとめて待つ（書き込みは呼んだ順に 1 つずつ届くので、作付が作業より先に入る）
           const saves = beds.flatMap((bed) => {
             const { planting, saved } = newPlanting(bed.id, crop.name, crop.id);
@@ -1611,6 +1612,6 @@ export function initSchedule(context) {
       before: `${was} 日`,
       after: `${Math.round(value)} 日`,
     });
-    run(() => store().saveWorkType(type));
+    runScheduleSave(() => store().saveWorkType(type));
   });
 }

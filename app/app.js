@@ -124,7 +124,7 @@ const state = {
   store: null,
   mapEditing: false, // 図の編集中（「図を編集」を押してから「完了」まで）。ふだんの図は、選ぶ・見るだけ
   planBusy: false, // プランの作成・切り替えなどの途中
-  scheduleSaving: false, // 日程の操作（工程表の帯を動かすなど）の保存の返事を待っているあいだ（schedule-view.js の run）
+  scheduleSaving: false, // 日程の操作（工程表の帯を動かす、入力の窓の工程の計画を保存するなど）の保存の返事を待っているあいだ（schedule-view.js の runScheduleSave）
   client: null,
   fields: [],
   field: null,
@@ -3550,6 +3550,8 @@ const SAVE_GUARDED = [
   "#strip",
   ".strip-tools",
   "#typeRows :is(input, select, textarea, button)",
+  // 入力の窓の保存、削除、取りやめ（工程の計画の保存は、返事を待たずに窓を閉じる。log-view.js の saveProcessDraft）
+  '.log-dialog :is([data-act="save"], [data-act="delete"], [data-act="cancelWork"])',
 ].join(", ");
 const SAVE_GUARD_TEXT = "日程の変更を保存しています。保存が終わってから操作してください。";
 

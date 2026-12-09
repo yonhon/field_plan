@@ -21,7 +21,7 @@ import {
 import { cropLabel } from "./crops.js";
 import { confirmAction, notify } from "./dialog.js";
 import { record } from "./journal.js";
-import { ARRANGE_MODES, SCOPE_LABELS, currentActuals, isActivePlan, placeAroundPreps, problemWorks } from "./schedule-view.js";
+import { ARRANGE_MODES, SCOPE_LABELS, currentActuals, isActivePlan, placeAroundPreps, problemWorks, runScheduleSave } from "./schedule-view.js";
 import { bedRemoval, withBlockShares } from "./logs.js";
 import { escapeHtml } from "./html.js";
 
@@ -635,8 +635,18 @@ function targetName() {
   return `${block?.name || ""} 畝${bed?.seq ?? ""}`;
 }
 
-// 書きかけをまとめて保存する。作付を先に入れ、作業を入れてから、消した作業と作付を消す
-export async function saveProcess() {
+// 書きかけをまとめて保存する。保存の返事は待たずに描き、待つあいだは日程の書き換えを止める。
+// 失敗したら、DB から読み直して画面を保存されている内容に戻す（schedule-view.js の runScheduleSave）。
+// 返す Promise は、保存が終わるか、失敗して戻し終えたときに解決する
+export function saveProcess() {
+  return runScheduleSave(sendProcess, ctx.refresh);
+}
+
+// 画面のデータを入れ替えてから、書き込みを待たずに続けて送る。作付を先に入れ、作業を入れてから、消した作業と作付を消す
+// （inOrder が呼んだ順に 1 つずつ送るので、親の作付が子の作業より先に届く）。
+// 書き込みは押した操作の中で呼ぶ（待ったあとに呼ぶと、元に戻すの操作の ID が次の操作のものになる）。
+// 返す Promise は、すべての書き込みが終わるのを待ち、1 つでも失敗していれば、その誤りで断る
+function sendProcess() {
   const s = state();
   const store = s.store;
   pd.works = ordered();
@@ -645,19 +655,12 @@ export async function saveProcess() {
   const changedWorks = pd.works.filter((work) => pd.origWorks.get(work.id) !== JSON.stringify(work));
   const removedWorks = [...pd.origWorks.keys()].filter((id) => !pd.works.some((work) => work.id === id));
   const added = changedWorks.filter((work) => !pd.origWorks.has(work.id)).length;
-  ctx.setStatus("保存中…");
-  if (changedPlantings.length) {
-    await store.upsert("plantings", changedPlantings);
-  }
-  if (changedWorks.length) {
-    await store.upsert("works", changedWorks);
-  }
-  if (removedWorks.length) {
-    await store.remove("works", removedWorks);
-  }
-  if (removedPlantings.length) {
-    await store.remove("plantings", removedPlantings);
-  }
+  const writes = [
+    changedPlantings.length && store.upsert("plantings", changedPlantings),
+    changedWorks.length && store.upsert("works", changedWorks),
+    removedWorks.length && store.remove("works", removedWorks),
+    removedPlantings.length && store.remove("plantings", removedPlantings),
+  ].filter(Boolean);
   // 画面のデータも入れ替える（消した作付の作業は、管理作業も一緒に消える）
   const gone = new Set(removedPlantings);
   if (pd.target.kind === "bed") {
@@ -675,6 +678,10 @@ export async function saveProcess() {
     target: pd.target.kind === "block" ? ["block", pd.target.id] : ["bed", pd.target.id],
     text: `${targetName()}の工程の計画を保存${parts.length ? `（${parts.join("、")}）` : ""}`,
   });
-  ctx.setStatus("保存しました");
-  ctx.refresh();
+  return Promise.allSettled(writes).then((results) => {
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed) {
+      throw failed.reason;
+    }
+  });
 }

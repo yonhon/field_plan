@@ -1651,16 +1651,12 @@ function onInput(event) {
   }
 }
 
-// 「工程の計画」のタブの書きかけを保存して、窓を閉じる
-async function saveProcessDraft() {
-  try {
-    await saveProcess();
-  } catch (error) {
-    showError(`保存できませんでした: ${error.message}`);
-    ctx.setStatus("");
-    return;
-  }
+// 「工程の計画」のタブの書きかけを保存して、窓を閉じる。保存の返事は待たずに閉じる。
+// 待つあいだは日程の書き換えとこの窓の保存を止め、失敗したら知らせて DB の内容に戻す（書きかけは残らない。docs/decisions.md）
+function saveProcessDraft() {
+  const saving = saveProcess();
   dialog.close();
+  return saving;
 }
 
 function showError(text) {
