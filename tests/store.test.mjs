@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { createLocalStore, createSupabaseStore, currentOperation, duringOperation, fetchWithOperation, forgetImageUrls, inOrder, startOperation } from "../app/store.js";
 
-const bed = { id: "bed1", plan_id: "p1", block_id: "b1", seq: 1 };
+const bed = { id: "bed1", plan_id: "p1", block_id: "b1", seq: 1, shape: [[0, 0], [1, 0], [1, 1], [0, 1]] };
 const planting = { id: "pl1", plan_id: "p1", bed_id: "bed1", seq: 1 };
 
 beforeEach(() => {
@@ -170,7 +170,40 @@ test("inOrder は、持っていない書き込みの関数を足さない", () 
 
 test("strict でも、親を指さない行は入る", async () => {
   const store = createLocalStore({ strict: true });
-  await store.upsert("works", [{ id: "w1", plan_id: "p1", block_id: "b1", planting_id: null, seq: 1 }]);
+  await store.upsert("works", [{ id: "w1", plan_id: "p1", block_id: "b1", planting_id: null, work_type: "rotary", seq: 1 }]);
+  assert.equal((await store.list("works", "p1")).length, 1);
+});
+
+// DB の not null をまねる（2026-12-09 に、作業の cancel_note と肥料の n_pct が、ローカルの保存でだけ通っていた）
+const work = { id: "w1", plan_id: "p1", block_id: "b1", planting_id: null, work_type: "rotary", seq: 1 };
+
+test("strict では、not null の列に null を入れる行を 23502 で断る（既定値のある列でも）", async () => {
+  const store = createLocalStore({ strict: true });
+  await assert.rejects(store.upsert("works", [{ ...work, cancel_note: null }]), { code: "23502", message: /"cancel_note" of relation "works"/ });
+  await assert.rejects(store.upsert("fertilizers", [{ id: "fe1", name: "肥料", n_pct: null }]), { code: "23502", message: /"n_pct"/ });
+  assert.equal((await store.list("works", "p1")).length, 0);
+});
+
+test("strict では、新しい行に既定値のない not null の列がなければ断る。前からある行や既定値のある列は、なくてよい", async () => {
+  const store = createLocalStore({ strict: true });
+  const noType = { ...work, work_type: undefined }; // 列を送らない
+  await assert.rejects(store.upsert("works", [noType]), { code: "23502", message: /"work_type"/ });
+  await store.upsert("works", [work]); // note、cancel_note、detail は DB の既定値になる
+  await store.upsert("works", [noType]); // 前からある行
+  assert.equal((await store.list("works", "p1")).length, 1);
+});
+
+test("strict では、作業時間と変更の記録の書き込みも not null を確かめる", async () => {
+  const store = createLocalStore({ strict: true });
+  await assert.rejects(store.saveSession({ field_id: "f1", started_at: "2026-01-01T00:00:00Z", label: null }), { code: "23502" });
+  await assert.rejects(store.saveSession({ field_id: "f1" }), { code: "23502", message: /"started_at"/ });
+  await assert.rejects(store.addChange({ id: "ch1", no: null, day: "2026-01-01", kind: "k" }), { code: "23502", message: /"text"/ });
+  assert.equal(await store.addChange({ id: "ch1", no: null, day: "2026-01-01", kind: "k", text: "t" }), 1);
+});
+
+test("ふつうのローカルの保存は、not null を確かめない", async () => {
+  const store = createLocalStore();
+  await store.upsert("works", [{ ...work, cancel_note: null }]);
   assert.equal((await store.list("works", "p1")).length, 1);
 });
 

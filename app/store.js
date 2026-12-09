@@ -97,7 +97,8 @@ const auditView = (data) =>
 
 // strict のローカルの保存。ふつうのローカルの保存はすぐ終わり、行のつながりも確かめないので、保存の順序の誤りが出ない。
 // 親の表ほど保存を遅くし（delay × STRICT_DELAY_MS）、親の保存を待たない書き方が必ず失敗するようにする。
-// parents は [親の表, 親を指す列]。親のない行は、DB と同じ 23503 で断る
+// parents は [親の表, 親を指す列]。親のない行は、DB と同じ 23503 で断る。
+// not null の列（NOT_NULL）に null を入れる行も、DB と同じ 23502 で断る（strictNotNull。どの表の書き込みでも確かめる）
 const STRICT_DELAY_MS = 100;
 const STRICT_TABLES = {
   zones: { delay: 4, parents: [] },
@@ -107,6 +108,47 @@ const STRICT_TABLES = {
   works: { delay: 0, parents: [["blocks", "block_id"], ["plantings", "planting_id"]] },
   planting_forecasts: { delay: 0, parents: [["plantings", "planting_id"]] },
 };
+
+// strict のローカルの保存で確かめる、DB の not null の列。値は、その列に DB の既定値があるか。
+// 画面が直接書く表だけ（作業の記録は DB の関数 save_work_log が空の値を受けるので、入れない）。
+// sql/field.sql と食い違えば、scripts/check_field_sql.py が止まる。not null の列を足したら、ここにも足す
+export const NOT_NULL = {
+  fields: { id: true, name: false, outline: true, note: true, created_at: true, weather: true },
+  backdrops: { id: true, field_id: false, storage_path: false, m_per_px: true, origin_px: true, rotation_deg: true, created_at: true, fitted: true },
+  plans: { id: true, field_id: false, name: false, note: true, created_at: true },
+  zones: { id: true, plan_id: false, kind: false, name: true, shape: false, note: true, created_at: true },
+  blocks: { id: true, plan_id: false, zone_id: false, name: true, shape: false, created_at: true },
+  beds: { id: true, plan_id: false, block_id: false, seq: false, shape: false, created_at: true },
+  plantings: { id: true, plan_id: false, bed_id: false, seq: false, crop_name: true, note: true },
+  works: { id: true, plan_id: false, work_type: false, seq: false, note: true, cancel_note: true, detail: true },
+  planting_forecasts: { id: true, plan_id: false, planting_id: false, set_on: false, note: true, created_at: true },
+  crops: { id: true, name: false, variety: true, staggered: true, mulch: true, note: true, market_item_name: true },
+  fertilizers: { id: true, name: false, n_pct: false, p_pct: true, k_pct: true },
+  work_types: { code: false, label: false, sort: false, default_days: true, min_gap_days: true, scope: true, plannable: true },
+  work_sessions: { id: true, field_id: false, kind: true, work_ids: true, label: true, started_at: false, source: true, created_at: true },
+  changes: { id: true, no: true, at: true, last_at: true, day: false, plan_name: true, kind: false, text: false },
+  dev_notes: { day: false, body: true, updated_at: true },
+};
+
+// rows を table に書いたら、DB の not null で断られるか。断られるなら、DB と同じ文と番号（23502）の Error を返す。
+// null を明示した列は、既定値があっても断られる（既定値が使われるのは、列を送らなかったときだけ）。
+// known は、表にもうある行の ID。ない行（新しい行）で、既定値のない列を送らなければ断られる。known が null なら、新しい行を見ない
+export function notNullViolation(table, rows, known = null) {
+  const columns = NOT_NULL[table];
+  if (!columns) {
+    return null;
+  }
+  for (const row of rows) {
+    const added = known !== null && !known.has(row.id);
+    for (const [column, hasDefault] of Object.entries(columns)) {
+      const missing = row[column] === undefined;
+      if ((!missing && row[column] === null) || (missing && added && !hasDefault)) {
+        return Object.assign(new Error(`null value in column "${column}" of relation "${table}" violates not-null constraint`), { code: "23502" });
+      }
+    }
+  }
+  return null;
+}
 
 // 起動、戻ってきたときの読み直し、圃場の切り替えで読む中身を、表ごとの読み込みを組み合わせて返す。
 // DB の関数 field.load_field（sql/field.sql）と同じ形を返す。?local=1 の店と、DB の関数がないときに使う。
@@ -736,6 +778,14 @@ function createLocalTables({ strict = false } = {}) {
     }
     write(data);
   };
+  // not null の列に null を入れる行を断る（strict のときだけ）。known は notNullViolation と同じ
+  const strictNotNull = (table, rows, known = null) => {
+    const error = strict ? notNullViolation(table, rows, known) : null;
+    if (error) {
+      throw error;
+    }
+  };
+  const idsOf = (rows) => new Set((rows || []).map((row) => row.id));
   const strictWrite = async (table, rows) => {
     const rules = STRICT_TABLES[table];
     if (!strict || !rules || !rows.length) {
@@ -780,6 +830,7 @@ function createLocalTables({ strict = false } = {}) {
       return read().fields || [];
     },
     async createField(field) {
+      strictNotNull("fields", [field], new Set());
       const created = { id: crypto.randomUUID(), outline: [], note: "", created_at: new Date().toISOString(), ...field };
       update((data) => {
         data.fields = [...(data.fields || []), created];
@@ -787,6 +838,8 @@ function createLocalTables({ strict = false } = {}) {
       return created;
     },
     async saveField(field) {
+      // DB には、名前・外形・メモ・視点だけを送る（createSupabaseStore の saveField）
+      strictNotNull("fields", [{ name: field.name, outline: field.outline, note: field.note }]);
       update((data) => {
         data.fields = data.fields.map((item) => (item.id === field.id ? field : item));
       });
@@ -812,6 +865,7 @@ function createLocalTables({ strict = false } = {}) {
       return 0;
     },
     async saveBackdrop(backdrop) {
+      strictNotNull("backdrops", [backdrop], idsOf(Object.values(read().backdrops || {})));
       update((data) => {
         data.backdrops = { ...data.backdrops, [backdrop.field_id]: backdrop };
       });
@@ -863,6 +917,7 @@ function createLocalTables({ strict = false } = {}) {
       return copy;
     },
     async createPlan(plan) {
+      strictNotNull("plans", [plan], new Set());
       const created = { id: crypto.randomUUID(), ...plan };
       update((data) => {
         data.plans = [...(data.plans || []), created];
@@ -870,6 +925,7 @@ function createLocalTables({ strict = false } = {}) {
       return created;
     },
     async renamePlan(id, name) {
+      strictNotNull("plans", [{ name }]);
       update((data) => {
         data.plans.find((plan) => plan.id === id).name = name;
       });
@@ -889,6 +945,7 @@ function createLocalTables({ strict = false } = {}) {
         .sort((a, b) => (a[order] < b[order] ? -1 : a[order] > b[order] ? 1 : 0));
     },
     async upsert(table, rows) {
+      strictNotNull(table, rows, idsOf(read()[table]));
       await strictWrite(table, rows);
       const ids = rows.map((row) => row.id);
       update((data) => {
@@ -944,6 +1001,7 @@ function createLocalTables({ strict = false } = {}) {
       return [...last].map(([plan_id, last_at]) => ({ plan_id, last_at }));
     },
     async addChange(entry) {
+      strictNotNull("changes", [{ ...entry, no: undefined }], new Set()); // 番号は DB が振る（送らない）
       let no = 0;
       update((data) => {
         no = Math.max(0, ...(data.changes || []).map((item) => item.no)) + 1;
@@ -952,6 +1010,7 @@ function createLocalTables({ strict = false } = {}) {
       return no;
     },
     async saveChange(entry) {
+      strictNotNull("changes", [entry]);
       update((data) => {
         data.changes = (data.changes || []).map((item) => (item.id === entry.id ? entry : item));
       });
@@ -960,11 +1019,13 @@ function createLocalTables({ strict = false } = {}) {
       return read().notes || [];
     },
     async saveNote(note) {
+      strictNotNull("dev_notes", [note]);
       update((data) => {
         data.notes = [...(data.notes || []).filter((item) => item.day !== note.day), note];
       });
     },
     async saveWorkType(type) {
+      strictNotNull("work_types", [type]);
       update((data) => {
         const types = data.workTypes || DEFAULT_WORK_TYPES.map((item) => ({ ...item }));
         data.workTypes = types.some((item) => item.code === type.code)
@@ -1017,6 +1078,7 @@ function createLocalTables({ strict = false } = {}) {
         .sort((a, b) => a.started_at.localeCompare(b.started_at) || a.id.localeCompare(b.id));
     },
     async saveSession(session) {
+      strictNotNull("work_sessions", [session], idsOf(read().workSessions));
       let result;
       update((data) => {
         const id = session.id || crypto.randomUUID();

@@ -10,6 +10,7 @@ on:
     paths:
       - "sql/**"
       - "scripts/check_field_sql.py"
+      - "app/store.js"
       - ".github/workflows/check_sql.yml"
 
 permissions:
@@ -39,6 +40,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+
+      # app/store.js の NOT_NULL を読む（check_field_sql.py の check_not_null）
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
 
       - name: Install psycopg
         run: pip install "psycopg[binary]==3.2.3"

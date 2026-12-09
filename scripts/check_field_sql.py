@@ -3,7 +3,7 @@
 #   docker run -d --rm --name fp-empty -e POSTGRES_PASSWORD=local -p 127.0.0.1:55432:5432 postgres:17-alpine
 #   python scripts/check_field_sql.py sql/field.sql [--times N] [--whole] [--dump out.txt]
 # 文ごとに流して失敗した文を出す。--whole は、SQL Editor と同じにファイル全体を 1 回で流す。--dump は、できた定義を書き出す
-import json, re, sys
+import json, re, shutil, subprocess, sys
 from pathlib import Path
 import psycopg
 
@@ -117,6 +117,7 @@ def main():
         if "--dump" in sys.argv:
             out = sys.argv[sys.argv.index("--dump") + 1]
             dump(c, out)
+        failures += not check_not_null(c)
         failures += not check_copy_plan(c)
         failures += not check_undo_op(c)
         if diary:
@@ -163,6 +164,42 @@ select jsonb_build_object(
   'planting_forecasts', (select jsonb_agg(to_jsonb(f) - 'id' - 'plan_id' - 'planting_id' order by gn, set_on, created_at) from f))
 """
 COUNTS = "select (select count(*) from field.plans), (select count(*) from field.zones), (select count(*) from field.blocks), (select count(*) from field.beds), (select count(*) from field.plantings), (select count(*) from field.works), (select count(*) from field.planting_forecasts)"
+
+
+def check_not_null(c):
+    """app/store.js の NOT_NULL（strict のローカルの保存がまねる not null の列）が、DB と同じかを確かめる。Node が要る"""
+    node = shutil.which("node")
+    if not node:
+        print("not_null: FAIL Node が見つかりません（app/store.js の NOT_NULL を読むのに使う）")
+        return False
+    store = (Path(__file__).resolve().parent.parent / "app" / "store.js").as_uri()
+    out = subprocess.run(
+        [node, "--input-type=module", "-e", f"const m = await import({json.dumps(store)}); console.log(JSON.stringify(m.NOT_NULL));"],
+        capture_output=True, text=True, encoding="utf-8",
+    )
+    if out.returncode != 0:
+        print("not_null: FAIL app/store.js を読めませんでした:", out.stderr.strip())
+        return False
+    expected = json.loads(out.stdout)
+    ok = True
+    for table, columns in expected.items():
+        rows = c.execute(
+            """select column_name, column_default is not null or is_identity = 'YES' from information_schema.columns
+            where table_schema = 'field' and table_name = %s and is_nullable = 'NO' and is_generated = 'NEVER'""",
+            (table,),
+        ).fetchall()
+        actual = dict(rows)
+        if not actual:
+            print(f"not_null: FAIL field.{table} がありません")
+            ok = False
+        elif actual != columns:
+            missing = sorted(set(actual) - set(columns))
+            extra = sorted(set(columns) - set(actual))
+            wrong = sorted(k for k in set(actual) & set(columns) if actual[k] != columns[k])
+            print(f"not_null: FAIL field.{table}: NOT_NULL にない列 {missing}、DB では not null でない列 {extra}、既定値の有無が違う列 {wrong}")
+            ok = False
+    print("not_null:", f"ok   app/store.js の NOT_NULL（{len(expected)} 表）が DB と同じ" if ok else "FAILED（app/store.js の NOT_NULL を直す）")
+    return ok
 
 
 def check_copy_plan(c):
