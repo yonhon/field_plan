@@ -258,9 +258,11 @@ export function createSupabaseStore(client, options) {
     async listAll(table) {
       return allRows(() => client.from(table).select("*").order("name").order("id"));
     },
+    // 行ごとにない列は、null ではなく DB の既定値にする（defaultToNull: false）。
+    // 前からある行と、列の少ない新しい行を一緒に送ると、既定では null が入り、not null の列で断られる
     async upsert(table, rows) {
       if (rows.length) {
-        check(await client.from(table).upsert(rows));
+        check(await client.from(table).upsert(rows, { defaultToNull: false }));
       }
     },
     async remove(table, ids) {

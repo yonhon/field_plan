@@ -1,6 +1,8 @@
 // ローカルの保存（app/store.js）のテスト。実行: node --test "tests/*.test.mjs"
 import { beforeEach, test } from "./test-api.mjs";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import { createLocalStore, createSupabaseStore, currentOperation, duringOperation, fetchWithOperation, forgetImageUrls, inOrder, startOperation } from "../app/store.js";
 
 const bed = { id: "bed1", plan_id: "p1", block_id: "b1", seq: 1 };
@@ -235,4 +237,20 @@ test("市況: 品目ごとの日付と値の並びを、1 日 1 行に広げる�
   const read = await store.marketItems();
   assert.equal(read.length, 1500);
   assert.deepEqual(calls.slice(1).map((call) => call.slice(2)), [[0, 999], [1000, 1999]]);
+});
+
+test("前からある行と列の少ない新しい行を一緒に送るとき、足りない列は DB の既定値にする（null にしない）", async () => {
+  // 画面と同じ supabase-js を読み、送る要求を見る。missing=default がないと、足りない列（cancel_note など）に null が入り、not null で断られる
+  const code = readFileSync(new URL("../app/vendor/supabase-js-2.119.0.js", import.meta.url), "utf8");
+  const supabase = vm.runInThisContext(`${code}\n;supabase`);
+  const sent = [];
+  const fetch = async (url, init) => {
+    sent.push({ url: decodeURIComponent(String(url)), prefer: new Headers(init.headers).get("Prefer") });
+    return new Response("", { status: 201 });
+  };
+  const client = supabase.createClient("https://example.test", "key", { global: { fetch }, auth: { persistSession: false, autoRefreshToken: false } });
+  await createSupabaseStore(client, {}).upsert("works", [{ id: "w1", cancel_note: "" }, { id: "w2" }]);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].url, /columns="id","cancel_note"/);
+  assert.match(sent[0].prefer, /missing=default/);
 });
