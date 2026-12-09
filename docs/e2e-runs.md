@@ -283,3 +283,6 @@
 | 2026-12-09 | 188 | すべて通った | 42 秒 | 上と同じ変更で、続けてもう 1 回流した |
 | 2026-12-09 | 188 | すべて通った | 62 秒 | 本物の DB（手元の Supabase）でも通しテストを流せるようにしたあと（browser.mjs と db.mjs。process-editor.test.mjs を saved・waitSaved と uuid の ID に書き換えた）。ふだんより遅いのは、手元の Supabase が 2 つ（field_plan と、ほかのプロジェクト）動いていたためと見ている。単体テストも 370 件通った。コミットの前 |
 | 2026-12-09 | 7（本物の DB） | 5 件通った、2 件は流さない | 9 秒 | 上と同じ変更で、FIELD_PLAN_E2E_DB=local-supabase で process-editor.test.mjs だけを流した。流さない 2 件は、保存を遅らせる・失敗させるローカルの保存の試験の設定を使うもの。store.upsert の defaultToNull: false を外したコードでは、作付を足す 1 件が落ちることを確かめた（ローカルの保存では通る） |
+| 2026-12-09 | 188 | すべて通った | 38 秒 | 本物の DB の通しテストを、ほかの 8 ファイル（schedule-save、strip、log-dialog、planting-detail、edit-undo、undo-pad、field-plans、reload）に広げたあと（uuid の ID、saved・waitSaved、ほかの端末の変更は DB へじかに入れる形に書き換え、db.mjs に農薬の使用基準の表と insertInDb を足した）。単体テストも 370 件通った。コミットの前 |
+| 2026-12-09 | 82（本物の DB） | 45 件落ちた | 73 秒 | 上と同じ変更で、FIELD_PLAN_E2E_DB=local-supabase で 9 ファイルを流した。落ちたのは、node --test が 9 ファイルを並べて流し、どのファイルも同じ DB を空にして種を入れるので、互いの中身を消したため（「アプリの起動」が終わらない、など）。1 ファイルずつなら、どれも通っていた。コードの誤りではないので、--test-concurrency=1 で流すことにし、docs/development.md に書いた |
+| 2026-12-09 | 82（本物の DB） | 70 件通った、12 件は流さない | 104 秒 | 上を --test-concurrency=1 で流し直した。流さない 12 件は、ローカルの保存の試験の設定や、ローカルの保存が数える読んだ回数を使うもの。コミットの前 |

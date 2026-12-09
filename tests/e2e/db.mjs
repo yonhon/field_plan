@@ -29,6 +29,8 @@ const TABLES = [
   ["changes", "changes"],
   ["notes", "dev_notes"],
 ];
+// 主キーが id でない表の主キー（読むときの並び）
+const KEY = { work_types: "code", dev_notes: "day" };
 // 中身を入れ替えない表。持ち主、版の決まり、作業の種類（field.sql が入れる。テストのあとに元へ戻す）
 const KEPT = ["owners", "app_compat", "work_types"];
 
@@ -106,14 +108,15 @@ function insertRows(table, rows) {
     .map((row) => {
       const keys = Object.keys(row).filter((key) => known.has(key));
       const list = keys.map((key) => `"${key}"`).join(", ");
-      return `insert into field.${table} (${list}) select ${list} from jsonb_populate_record(null::field.${table}, ${literal(row)}::jsonb);`;
+      // 使用基準の id は DB が振る列（generated always）。テストの値をそのまま入れる
+      return `insert into field.${table} (${list}) overriding system value select ${list} from jsonb_populate_record(null::field.${table}, ${literal(row)}::jsonb);`;
     })
     .join("\n");
 }
 
 // DB の field と diary の表を空にし（持ち主、版の決まり、作業の種類は残す）、data（ローカルの保存と同じ形）を入れる
 export function seed(data) {
-  const known = new Set([...TABLES.map(([key]) => key), "audit"]);
+  const known = new Set([...TABLES.map(([key]) => key), "audit", "famic"]);
   const unknown = Object.keys(data).filter((key) => !known.has(key) && data[key] != null);
   if (unknown.length) {
     throw new Error(`本物の DB の通しテストでは、まだ入れられない値があります: ${unknown.join(", ")}（tests/e2e/db.mjs の TABLES）`);
@@ -144,8 +147,10 @@ export function seed(data) {
     } else if (key === "workLogs") {
       const logs = data.workLogs || [];
       parts.push(insertRows("work_logs", logs.map(({ targets, inputs, ...log }) => log)));
-      parts.push(insertRows("work_log_targets", logs.flatMap((log) => log.targets || [])));
-      parts.push(insertRows("work_log_inputs", logs.flatMap((log) => log.inputs || [])));
+      // 対象と資材に log_id がなければ、入れ物の実績の ID を付ける（ローカルの保存は入れ子なので、省いたテストがある）
+      const children = (log, key) => (log[key] || []).map((row) => ({ log_id: log.id, ...row }));
+      parts.push(insertRows("work_log_targets", logs.flatMap((log) => children(log, "targets"))));
+      parts.push(insertRows("work_log_inputs", logs.flatMap((log) => children(log, "inputs"))));
     } else {
       parts.push(insertRows(table, data[key] || []));
     }
@@ -158,16 +163,23 @@ export function seed(data) {
       );
     }
   }
+  // 農薬の使用基準（ローカルの保存では famic: { products, uses, rac }）。RAC の出どころは、手で足した扱いにする
+  const { products = [], uses = [], rac = [] } = data.famic || {};
+  parts.push(insertRows("famic_products", products));
+  parts.push(insertRows("famic_uses", uses));
+  parts.push(insertRows("rac_codes", rac.map((row) => ({ source: "manual", ...row }))));
   psql(`begin;\n${parts.join("\n")}\ncommit;`);
 }
 
-// DB の中身を、ローカルの保存と同じ形で返す（実績は、対象と資材を中に入れる）
+// DB の中身を、ローカルの保存と同じ形で返す（実績は、対象と資材を中に入れる）。
+// 行は主キーの順に並べる（Postgres は行を直すと中の並びが変わる。テストの ID は名前の順になり、画面が作った行はその後ろ）
 export function saved() {
-  const tables = TABLES.map(([key, table]) => `'${key}', coalesce((select json_agg(t) from field.${table} t), '[]'::json)`).join(", ");
+  const rows = (table) => `coalesce((select json_agg(t order by t.${KEY[table] || "id"}) from field.${table} t), '[]'::json)`;
+  const tables = TABLES.map(([key, table]) => `'${key}', ${rows(table)}`).join(", ");
   const data = JSON.parse(
     psql(`select json_build_object(${tables},
-      'workLogTargets', coalesce((select json_agg(t) from field.work_log_targets t), '[]'::json),
-      'workLogInputs', coalesce((select json_agg(t) from field.work_log_inputs t), '[]'::json));`)
+      'workLogTargets', ${rows("work_log_targets")},
+      'workLogInputs', ${rows("work_log_inputs")});`)
   );
   const { workLogTargets, workLogInputs, ...rest } = data;
   rest.workLogs = rest.workLogs.map((log) => ({
@@ -176,4 +188,15 @@ export function saved() {
     inputs: workLogInputs.filter((input) => input.log_id === log.id).sort((a, b) => a.seq - b.seq),
   }));
   return rest;
+}
+
+// ほかの端末が行を足したように、DB に直接入れる。table は field の表、rows はローカルの保存と同じ形
+export function insertInDb(table, rows) {
+  psql(insertRows(table, rows));
+}
+
+// ほかの端末の変更のように、DB を直接変える（持ち主の権限。変更の記録のトリガーは動く）。
+// 「ほかの画面や端末で変わった」ときの動きを試すテストで使う
+export function changeInDb(sql) {
+  psql(sql);
 }

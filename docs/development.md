@@ -282,19 +282,24 @@ Docker と bun が要ります。Docker のデータは D ドライブ（Docker 
 
 ```
 bun x supabase start
-FIELD_PLAN_E2E_DB=local-supabase node --test tests/e2e/process-editor.test.mjs
+FIELD_PLAN_E2E_DB=local-supabase node --test --test-concurrency=1 tests/e2e/process-editor.test.mjs tests/e2e/schedule-save.test.mjs tests/e2e/strip.test.mjs tests/e2e/log-dialog.test.mjs tests/e2e/planting-detail.test.mjs tests/e2e/edit-undo.test.mjs tests/e2e/undo-pad.test.mjs tests/e2e/field-plans.test.mjs tests/e2e/reload.test.mjs
 bun x supabase stop
 ```
 
+- **1 ファイルずつ流します**（`--test-concurrency=1`）。どのファイルも同じ DB を空にしてテストのデータを入れるので、並べて流すと互いの中身を消します。9 ファイルで 100 秒ほどかかります（2026-12-09）。
 - **手元の Supabase**: 設定は `supabase/config.toml` です。ほかのプロジェクトの手元の Supabase と同時に動かせるよう、ポートを 553xx にし（API 55321、DB 55322）、テストに要らない部品（studio、realtime、メール、Edge Functions、ログ、pooler）は動かしません。初めての `start` で、`supabase/local/extensions.sql`（本番でダッシュボードから入れている拡張）、`sql/field.sql`、`sql/diary.sql` の順に流します。
 - **SQL を直したら**、`bun x supabase db reset` で作り直します（DB の中身はすべて消えます）。`stop` と `start` では作り直しません。
 - **テストの土台**（`tests/e2e/browser.mjs`、`tests/e2e/db.mjs`）: 環境変数 `FIELD_PLAN_E2E_DB=local-supabase` のときだけ、`loadApp` が DB の field と diary の表を空にしてテストのデータを入れ、試しのユーザー（`e2e@example.test`。初めに作り、`field.owners` に入れる）でログインして開きます。表の出し入れは DB のコンテナの psql で行います（本番と同じく、service_role は field の表を使えません）。画面に配る `config.js` は手元の Supabase を指すものに差し替え、`app/config.js` は変えません。
 - **テストの書き方**: 両方の保存先で動くテストは、次のように書きます。
   - 保存された中身は `page.saved()` で読み、保存を待つときは `page.waitSaved((data) => …)` を使います。ブラウザーの保存（`localStorage` の `field_plan_local`）を直接読まないでください。
-  - テストのデータの ID は、`ID.w2` のように、名前から決まる uuid にします（本物の DB の ID の列は uuid）。
-  - ローカルの保存の試験の設定（`field_plan_local_test`）で保存を遅らせたり失敗させたりするテストは、本物の DB では流せないので `{ skip: LOCAL_ONLY }` を付けます。
-  - 本物の DB に入れられないテストのデータ（日記、FAMIC、市況、ニュース、気象など）を渡すと、`loadApp` が止まります（`tests/e2e/db.mjs` の `TABLES`）。
-- **流せるファイル**: いまは `tests/e2e/process-editor.test.mjs` だけです。
+  - テストのデータの ID は、`ID.w2` のように、名前から決まる uuid にします（本物の DB の ID の列は uuid）。画面に出た ID を名前に戻すときは `idName` を使います。
+  - `openBrowser({ uuidIds: true })` で開くと、`loadApp` に渡したデータの `id` と `…_id` の値のうち、uuid でないものを `ID` の uuid に替えます。名前から ID を組み立てる種（`` `bed${seq}` ``）は、そのまま書けます。
+  - ほかの端末の変更を試すときは、本物の DB では `changeInDb(sql)` か `insertInDb(table, rows)`（`tests/e2e/db.mjs`）で DB を直接変え、ローカルの保存ではこれまでどおり `localStorage` を書き換えます（`DB_MODE` で分けます）。
+  - 本物の DB の通しテストでも、`app/clock.js` の時計はテストの時計に替わるので、`page.advance(ms)` が使えます。
+  - ローカルの保存の試験の設定（`field_plan_local_test`）で保存を遅らせたり失敗させたりするテストや、ローカルの保存が数える読んだ回数を見るテストは、本物の DB では流せないので `{ skip: LOCAL_ONLY }` を付けます。
+  - 本物の DB に入れられないテストのデータ（日記、市況、ニュース、気象など）を渡すと、`loadApp` が止まります（`tests/e2e/db.mjs` の `TABLES`）。農薬の使用基準（`famic`）は入れられます。
+- **流せるファイル**: 上のコマンドの 9 ファイルです（保存の流れを通すもの）。ほかのファイルは、まだローカルの保存でだけ流します。
+- **いつ流すか**: `AGENTS.md` の「Checks」に書いてあります（SQL、`load_field`、保存の流れを直したときと、1 月と 7 月の確かめ）。
 
 ## Supabase の Advisors
 

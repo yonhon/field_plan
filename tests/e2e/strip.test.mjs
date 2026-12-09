@@ -3,7 +3,7 @@
 // 保存は ?local=1&strict=1 なので、保存の順序を誤ると、DB と同じように失敗する
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { findChrome, openBrowser } from "./browser.mjs";
+import { ID, findChrome, openBrowser } from "./browser.mjs";
 import { AT, CANCEL, CONFIRM, bed, seed, stripTools } from "./strip-tools.mjs";
 
 const options = { skip: findChrome() ? false : "Chrome が見つかりません" };
@@ -11,7 +11,7 @@ let page;
 
 before(async () => {
   if (!options.skip) {
-    page = await openBrowser();
+    page = await openBrowser({ uuidIds: true });
   }
 });
 
@@ -41,7 +41,7 @@ test("選んだ畝を完全に削除: キャンセルなら残り、削除する
   await waitBeds("bed2,bed3");
   assert.equal(await labels(), "2/3", "残った畝の番号は変えない");
   assert.equal(await page.run(`document.getElementById("stripDeleteBtn").disabled`), true);
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).beds.length === 2`, "削除の保存");
+  await page.waitSaved((data) => data.beds.length === 2, "削除の保存");
   assert.deepEqual(page.errors, []);
 });
 
@@ -64,24 +64,23 @@ test("記録のある畝を削除: 記録の対象から外し、ほかに対象
   assert.match(await page.run(`document.querySelector("dialog.notice").textContent`), /残る記録の畝の面積は、この畝がないものとして求め直します/);
   await page.click(CONFIRM);
   await waitBeds("bed2");
-  const logsSaved = `JSON.parse(localStorage.getItem("field_plan_local")).workLogs`;
-  await page.waitFor(`${logsSaved}.length === 1 && ${logsSaved}[0].targets.length === 1`, "記録から畝 1 が外れる");
+  await page.waitSaved((saved) => saved.workLogs.length === 1 && saved.workLogs[0].targets.length === 1, "記録から畝 1 が外れる");
   const [left] = (await page.saved()).workLogs;
-  assert.equal(left.id, "both");
-  assert.deepEqual(left.targets.map((item) => item.bed_id), ["bed2"]);
+  assert.equal(left.id, ID.both);
+  assert.deepEqual(left.targets.map((item) => item.bed_id), [ID.bed2]);
   // 残った畝 2 の面積は、畝 1 のない並びで求め直す（入れておいた 10 ㎡ ではなくなり、区画の畝 1 本ぶんの面積になる）
-  const expected = await page.run(`import("./logs.js").then(({ bedAreas }) => Math.round(bedAreas(${JSON.stringify(data.blocks[0])}, ${JSON.stringify(data.beds.filter((bed) => bed.id === "bed2"))}).get("bed2") * 100) / 100)`);
+  const expected = await page.run(`import("./logs.js").then(({ bedAreas }) => Math.round(bedAreas(${JSON.stringify(data.blocks[0])}, ${JSON.stringify(data.beds.filter((bed) => bed.id === ID.bed2))}).get(${JSON.stringify(ID.bed2)}) * 100) / 100)`);
   assert.ok(expected > 10);
   assert.equal(left.targets[0].area_m2, expected);
 
   await page.waitFor(`!document.getElementById("undoBtn").disabled`, "元に戻すが使える");
   await page.click("#undoBtn");
-  await page.waitFor(`${logsSaved}.length === 2`, "消えた記録が戻る");
+  await page.waitSaved((saved) => saved.workLogs.length === 2, "消えた記録が戻る");
   const saved = await page.saved();
   assert.equal(saved.beds.length, 2);
-  assert.deepEqual(saved.workLogs.find((item) => item.id === "both").targets.map((item) => item.bed_id).sort(), ["bed1", "bed2"]);
-  assert.deepEqual(saved.workLogs.find((item) => item.id === "both").targets.map((item) => item.area_m2), [10, 10]);
-  assert.deepEqual(saved.workLogs.find((item) => item.id === "only1").targets.map((item) => item.bed_id), ["bed1"]);
+  assert.deepEqual(saved.workLogs.find((item) => item.id === ID.both).targets.map((item) => item.bed_id).sort(), [ID.bed1, ID.bed2]);
+  assert.deepEqual(saved.workLogs.find((item) => item.id === ID.both).targets.map((item) => item.area_m2), [10, 10]);
+  assert.deepEqual(saved.workLogs.find((item) => item.id === ID.only1).targets.map((item) => item.bed_id), [ID.bed1]);
   assert.deepEqual(page.errors, []);
 });
 
@@ -95,14 +94,15 @@ test("記録のある畝の幅を変える: 今までの記録の面積にも当
   await page.loadApp(data);
   await page.click('.tab-btn[data-view="schedule"]');
   await page.waitFor(`document.querySelectorAll("#strip .strip-bed").length === 2`, "図に畝が 2 本出る");
-  const areas = () => page.run(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs[0].targets.map((item) => item.area_m2)`);
+  const areas = async () => (await page.saved()).workLogs[0].targets.map((item) => item.area_m2);
   // 今の畝の形で求めた、2 本の畝の面積
-  const expected = () =>
-    page.run(`import("./logs.js").then(({ bedAreas }) => {
-      const local = JSON.parse(localStorage.getItem("field_plan_local"));
-      const areas = bedAreas(local.blocks[0], local.beds);
-      return ["bed1", "bed2"].map((id) => Math.round(areas.get(id) * 100) / 100);
+  const expected = async () => {
+    const saved = await page.saved();
+    return page.run(`import("./logs.js").then(({ bedAreas }) => {
+      const areas = bedAreas(${JSON.stringify(saved.blocks[0])}, ${JSON.stringify(saved.beds)});
+      return ${JSON.stringify([ID.bed1, ID.bed2])}.map((id) => Math.round(areas.get(id) * 100) / 100);
     })`);
+  };
   const ASK = `document.querySelector("dialog.notice[open]")?.textContent.includes("記録にも当てはめる")`;
 
   // 畝 1 の幅を 150 cm にする。少し待つと、記録 1 件の面積が変わると尋ねる。当てはめると、畝 1 と畝 2 の面積を今の形で求め直す
@@ -114,7 +114,7 @@ test("記録のある畝の幅を変える: 今までの記録の面積にも当
   assert.match(await page.run(`document.querySelector("dialog.notice[open]").textContent`), /今までの作業の記録 1 件（.+）で、畝の面積（畝＋通路）が変わります/);
   await page.click(CONFIRM);
   const applied = await expected();
-  await page.waitFor(`JSON.stringify(JSON.parse(localStorage.getItem("field_plan_local")).workLogs[0].targets.map((item) => item.area_m2)) === ${JSON.stringify(JSON.stringify(applied))}`, "記録の面積が求め直される");
+  await page.waitSaved((saved) => JSON.stringify(saved.workLogs[0].targets.map((item) => item.area_m2)) === JSON.stringify(applied), "記録の面積が求め直される");
   assert.notDeepEqual(applied, [10, 10]);
 
   // もう一度幅を変えて、当てはめないと、記録の面積はそのまま。そのあと別の畝を触っても、同じ変更で尋ね直さない
@@ -168,10 +168,10 @@ test("記録と計画のある畝を表示日でなくす: その日の記録は
   await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("計画の作業 1 件（収穫）は、取りやめにします")`, "取りやめる計画を知らせる");
   await page.click(CONFIRM);
   await waitBeds("bed2");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).works[0].cancelled_on === ${JSON.stringify(DAY)}`, "収穫の計画を取りやめにする");
+  await page.waitSaved((saved) => saved.works[0].cancelled_on === DAY, "収穫の計画を取りやめにする");
   const saved = await page.saved();
-  assert.equal(saved.beds.find((item) => item.id === "bed1").removed_on, DAY);
-  assert.equal(saved.beds.find((item) => item.id === "bed2").removed_on, null);
+  assert.equal(saved.beds.find((item) => item.id === ID.bed1).removed_on, DAY);
+  assert.equal(saved.beds.find((item) => item.id === ID.bed2).removed_on, null);
   assert.deepEqual(page.errors, []);
 });
 
@@ -197,7 +197,7 @@ test("選んだ畝の入れ替わる日を変える: 前へは古い計画を取
     await chooseBed("bed1");
     await page.click("#stripHandoverBtn");
     await page.waitFor(`Boolean(document.querySelector('dialog.notice[open] input[name="date"]'))`, "日を選ぶ窓が開く");
-    assert.equal(await page.run(`document.querySelector('dialog.notice[open] input[name="date"]').value`), (await page.saved()).beds.find((item) => item.id === "bed1").removed_on, "今の日が入っている");
+    assert.equal(await page.run(`document.querySelector('dialog.notice[open] input[name="date"]').value`), (await page.saved()).beds.find((item) => item.id === ID.bed1).removed_on, "今の日が入っている");
     await page.setValue('dialog.notice[open] input[name="date"]', date);
     await page.click('dialog.notice[open] [data-action="ok"]');
   };
@@ -210,7 +210,7 @@ test("選んだ畝の入れ替わる日を変える: 前へは古い計画を取
   await changeTo("2026-03-08");
   await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("計画の作業 1 件（収穫）は、取りやめにします")`, "取りやめる計画を知らせ、ずらすかを尋ねる");
   await page.click('dialog.notice[open] [data-action="keep"]');
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).beds[0].removed_on === "2026-03-08"`, "保存する");
+  await page.waitSaved((data) => data.beds[0].removed_on === "2026-03-08", "保存する");
   assert.deepEqual(await saved(), ["2026-03-08,2026-03-08", "2026-03-01~2026-03-09x,2026-03-11~2026-03-11"]);
   await waitNoDialog();
 
@@ -223,7 +223,7 @@ test("選んだ畝の入れ替わる日を変える: 前へは古い計画を取
   // 後ろへ: 新しい計画も 2 日ずらす。取りやめた古い計画は、取りやめのまま
   await changeTo("2026-03-10");
   await page.click('dialog.notice[open] [data-action="shift"]');
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).beds[0].removed_on === "2026-03-10"`, "保存する");
+  await page.waitSaved((data) => data.beds[0].removed_on === "2026-03-10", "保存する");
   assert.deepEqual(await saved(), ["2026-03-10,2026-03-10", "2026-03-01~2026-03-09x,2026-03-13~2026-03-13"]);
   assert.deepEqual(page.errors, []);
 });
@@ -241,7 +241,8 @@ test("品目を選んで右端に足す: 畝と作付と作業が保存される
   await chooseCrop("#stripCrop");
   await page.setValue("#stripCount", "2");
   await page.click("#stripAddBtn");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).works.length > 0 && document.getElementById("saveStatus").textContent === "保存しました"`, "作付と作業の保存");
+  await page.waitSaved((data) => data.works.length > 0, "作付と作業の保存");
+  await page.waitFor(`document.getElementById("saveStatus").textContent === "保存しました"`, "保存しましたと出る");
   const data = await page.saved();
   assert.equal(data.beds.length, 4);
   assert.deepEqual(data.plantings.map((planting) => planting.crop_name), ["試験菜", "試験菜"]);
@@ -254,7 +255,7 @@ test("品目を選んで図の＋で足す: 畝と作付が保存される", opt
   await openStrip(2);
   await chooseCrop("#stripCrop");
   await page.click('.strip-insert[data-insert="1"]');
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).plantings.length === 1`, "作付の保存");
+  await page.waitSaved((data) => data.plantings.length === 1, "作付の保存");
   const data = await page.saved();
   assert.equal(data.beds.length, 3);
   assert.equal(data.plantings[0].crop_name, "試験菜");
@@ -276,7 +277,7 @@ test("右端に足す: 番号のいちばん大きい畝が途中にあっても
   await page.click('.tab-btn[data-view="schedule"]');
   await page.waitFor(`document.querySelectorAll("#strip .strip-bed").length === 3`, "図に 3 本");
   await page.click("#stripAddBtn");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).beds.length === 4`, "畝の保存");
+  await page.waitSaved((data) => data.beds.length === 4, "畝の保存");
   const added = (await page.saved()).beds.find((item) => item.seq === 4);
   const ys = added.shape.map((point) => point[1]);
   assert.deepEqual([Math.min(...ys), Math.max(...ys)], [2, 18], "畝2 と同じ長さと前後の位置");
@@ -288,7 +289,7 @@ test("品目を決めずに足す: 畝だけが保存される", options, async 
   await openStrip(1);
   await page.click("#stripAddBtn");
   await page.waitFor(`document.querySelectorAll("#strip .strip-bed").length === 2`, "図に 2 本");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).beds.length === 2`, "畝の保存");
+  await page.waitSaved((data) => data.beds.length === 2, "畝の保存");
   assert.equal((await page.saved()).plantings.length, 0);
   assert.deepEqual(page.errors, []);
 });
@@ -296,12 +297,12 @@ test("品目を決めずに足す: 畝だけが保存される", options, async 
 // 作付のない畝の欄を押すと、窓の工程の計画がその畝で開き、そこで作付を足せる
 test("畝に作付を追加する: 作付と作業が保存される", options, async () => {
   await openStrip(1);
-  await page.click('.strip-column-bed[data-open="bed1"]');
+  await page.click(`.strip-column-bed[data-open="${ID.bed1}"]`);
   await page.waitFor(`Boolean(document.querySelector('dialog.log-dialog[open] [data-pe="add-crop"]'))`, "窓の工程の計画");
   await chooseCrop('dialog.log-dialog[open] [data-pe="add-crop"]');
   await page.click('dialog.log-dialog[open] [data-pe-act="add-planting"]');
   await page.click('dialog.log-dialog[open] [data-act="save"]');
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).works.length > 0`, "作付と作業の保存");
+  await page.waitSaved((data) => data.works.length > 0, "作付と作業の保存");
   assert.equal((await page.saved()).plantings[0].crop_name, "試験菜");
   assert.deepEqual(page.errors, []);
 });
@@ -336,8 +337,8 @@ test("株の並びと苗数: 定植の実績に株間と条数があれば、そ
       return { plants: box.querySelectorAll(".strip-plant").length, spacing: box.querySelector(".strip-spacing")?.innerHTML };
     })()`);
   // 〇は条の数 × 2 株
-  assert.deepEqual(await box("bed1"), { plants: 6, spacing: "条間20cm<br>株間20cm" });
-  assert.deepEqual(await box("bed2"), { plants: 8, spacing: "条間15cm<br>株間15cm" });
+  assert.deepEqual(await box(ID.bed1), { plants: 6, spacing: "条間20cm<br>株間20cm" });
+  assert.deepEqual(await box(ID.bed2), { plants: 8, spacing: "条間15cm<br>株間15cm" });
   // 苗数: 16 m ÷ 0.2 m = 80 株 × 3 条、16 m ÷ 0.15 m = 106 株 × 4 条
   const numbers = await page.run(`[...document.querySelectorAll("#strip .strip-numbers")].map((line) => line.textContent).join("/")`);
   assert.equal(numbers, "苗 240/苗 424");
@@ -348,15 +349,15 @@ test("日程で開いていた畝を、次に開いたときも開く（URL に�
   await openStrip(3);
   await chooseBed("bed2");
   const prefs = await page.run(`localStorage.getItem("field_plan_prefs")`);
-  assert.equal(JSON.parse(prefs).f1.schedulePlace.p1.target, "bed2");
+  assert.equal(JSON.parse(prefs)[ID.f1].schedulePlace[ID.p1].target, ID.bed2);
 
-  await page.loadApp(seed(3), { field_plan_current_field: "f1", field_plan_prefs: prefs });
+  await page.loadApp(seed(3), { field_plan_current_field: ID.f1, field_plan_prefs: prefs });
   await page.click('.tab-btn[data-view="schedule"]');
-  await page.waitFor(`document.querySelector('.strip-bed[data-bed="bed2"]')?.classList.contains("is-selected")`, "前に開いていた bed2 を開く");
+  await page.waitFor(`document.querySelector('.strip-bed[data-bed="${ID.bed2}"]')?.classList.contains("is-selected")`, "前に開いていた bed2 を開く");
 
   // 再読み込み（URL は #schedule/block/b1）でも、畝に戻す
   await page.run(`location.reload()`);
-  await page.waitFor(`document.querySelector('.strip-bed[data-bed="bed2"]')?.classList.contains("is-selected")`, "再読み込みでも bed2 を開く");
-  assert.equal(await page.run(`location.hash`), "#schedule/block/b1");
+  await page.waitFor(`document.querySelector('.strip-bed[data-bed="${ID.bed2}"]')?.classList.contains("is-selected")`, "再読み込みでも bed2 を開く");
+  assert.equal(await page.run(`location.hash`), `#schedule/block/${ID.b1}`);
   assert.deepEqual(page.errors, []);
 });

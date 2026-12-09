@@ -2,15 +2,15 @@
 // 実行: node --test "tests/e2e/*.test.mjs"
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { findChrome, openBrowser } from "./browser.mjs";
+import { findChrome, ID, openBrowser } from "./browser.mjs";
 
 const AT = "2026-01-01T00:00:00Z";
 const AREA = [[0, 0], [40, 0], [40, 20], [0, 20]];
 
 const bed = (seq) => ({
-  id: `bed${seq}`,
-  plan_id: "p1",
-  block_id: "b1",
+  id: ID[`bed${seq}`],
+  plan_id: ID.p1,
+  block_id: ID.b1,
   seq,
   shape: [[seq * 3, 2], [seq * 3 + 1, 2], [seq * 3 + 1, 18], [seq * 3, 18]],
   start_date: null,
@@ -20,9 +20,10 @@ const bed = (seq) => ({
 // 品目の設定値は株間 15cm・条間 15cm・4 条。
 // 畝1 は、計画に株間 30cm を入れ、30cm で植えた（計画の欄にも実績の欄にも添え書きが出る）。
 // 畝2 は、品目の設定値のまま計画し、そのとおりに植えた（どちらにも出ない）
-const plantLog = (id, planting, bedId, workId, spec) => ({
-  id,
-  field_id: "f1",
+// name は実績の名前。ID と、対象の ID（名前に t を足す）を、そこから作る
+const plantLog = (name, planting, bedId, workId, spec) => ({
+  id: ID[name],
+  field_id: ID.f1,
   date: "2026-10-15",
   end_date: null,
   work_type: "plant",
@@ -30,25 +31,25 @@ const plantLog = (id, planting, bedId, workId, spec) => ({
   spec,
   note: "",
   created_at: AT,
-  targets: [{ id: `${id}t`, log_id: id, planting_id: planting, bed_id: bedId, block_id: null, work_id: workId, label: "", crop_name: "試験菜", area_m2: null }],
+  targets: [{ id: ID[`${name}t`], log_id: ID[name], planting_id: planting, bed_id: bedId, block_id: null, work_id: workId, label: "", crop_name: "試験菜", area_m2: null }],
   inputs: [],
 });
 
 const seed = () => ({
-  fields: [{ id: "f1", name: "試験の圃場", outline: AREA, note: "", active_plan_id: "p1", created_at: AT }],
-  plans: [{ id: "p1", field_id: "f1", name: "プラン1" }],
-  zones: [{ id: "z1", plan_id: "p1", kind: "tillable", name: "", shape: AREA, created_at: AT }],
-  blocks: [{ id: "b1", plan_id: "p1", zone_id: "z1", name: "A", shape: [[1, 1], [39, 1], [39, 19], [1, 19]], start_date: null, end_date: null, created_at: AT }],
+  fields: [{ id: ID.f1, name: "試験の圃場", outline: AREA, note: "", active_plan_id: ID.p1, created_at: AT }],
+  plans: [{ id: ID.p1, field_id: ID.f1, name: "プラン1" }],
+  zones: [{ id: ID.z1, plan_id: ID.p1, kind: "tillable", name: "", shape: AREA, created_at: AT }],
+  blocks: [{ id: ID.b1, plan_id: ID.p1, zone_id: ID.z1, name: "A", shape: [[1, 1], [39, 1], [39, 19], [1, 19]], start_date: null, end_date: null, created_at: AT }],
   beds: [bed(1), bed(2)],
   plantings: [
-    { id: "pl1", plan_id: "p1", bed_id: "bed1", seq: 1, crop_id: "c1", crop_name: "試験菜", plant_gap_cm: 30 },
-    { id: "pl2", plan_id: "p1", bed_id: "bed2", seq: 1, crop_id: "c1", crop_name: "試験菜" },
+    { id: ID.pl1, plan_id: ID.p1, bed_id: ID.bed1, seq: 1, crop_id: ID.c1, crop_name: "試験菜", plant_gap_cm: 30 },
+    { id: ID.pl2, plan_id: ID.p1, bed_id: ID.bed2, seq: 1, crop_id: ID.c1, crop_name: "試験菜" },
   ],
   works: ["pl1", "pl2"].map((planting) => ({
-    id: `w-${planting}`,
-    plan_id: "p1",
+    id: ID[`w-${planting}`],
+    plan_id: ID.p1,
     block_id: null,
-    planting_id: planting,
+    planting_id: ID[planting],
     work_type: "plant",
     seq: 1,
     plan_start: "2026-10-15",
@@ -56,10 +57,10 @@ const seed = () => ({
     note: "",
   })),
   workLogs: [
-    plantLog("l1", "pl1", "bed1", "w-pl1", { plant_gap_cm: 30, row_gap_cm: 15, row_count: 4 }),
-    plantLog("l2", "pl2", "bed2", "w-pl2", { plant_gap_cm: 15, row_gap_cm: 15, row_count: 4 }),
+    plantLog("l1", ID.pl1, ID.bed1, ID["w-pl1"], { plant_gap_cm: 30, row_gap_cm: 15, row_count: 4 }),
+    plantLog("l2", ID.pl2, ID.bed2, ID["w-pl2"], { plant_gap_cm: 15, row_gap_cm: 15, row_count: 4 }),
   ],
-  crops: [{ id: "c1", name: "試験菜", mulch: false, bed_width_cm: 100, aisle_width_cm: 60, plant_gap_cm: 15, row_gap_cm: 15, row_count: 4, staggered: false }],
+  crops: [{ id: ID.c1, name: "試験菜", mulch: false, bed_width_cm: 100, aisle_width_cm: 60, plant_gap_cm: 15, row_gap_cm: 15, row_count: 4, staggered: false }],
 });
 
 const options = { skip: findChrome() ? false : "Chrome が見つかりません" };
@@ -67,7 +68,7 @@ let page;
 
 before(async () => {
   if (!options.skip) {
-    page = await openBrowser();
+    page = await openBrowser({ uuidIds: true });
   }
 });
 
@@ -99,7 +100,7 @@ async function openFromMap(planting) {
 
 test("圃場図の品目名を押すと、その作付の詳細が開く", options, async () => {
   await page.loadApp(seed());
-  await openFromMap("pl1");
+  await openFromMap(ID.pl1);
   assert.match(await page.run(`document.querySelector("#plantingBody .detail-title h2").textContent`), /^A 畝1 試験菜/);
   // 日程のタブが選ばれた形になる
   assert.equal(await page.run(`document.querySelector(".tab-btn.is-active").dataset.view`), "schedule");
@@ -108,10 +109,10 @@ test("圃場図の品目名を押すと、その作付の詳細が開く", optio
 test("畝の番号の所を押すと、作付の詳細には移らず、畝を選ぶ", options, async () => {
   await page.loadApp(seed());
   await page.click('.tab-btn[data-view="map"]');
-  await page.waitFor(`Boolean(document.querySelector('#map text[data-detail="pl1"]'))`, "品目名のある文字");
+  await page.waitFor(`Boolean(document.querySelector('#map text[data-detail="${ID.pl1}"]'))`, "品目名のある文字");
   // 番号（1 文字目）の位置を、本物のマウスの操作で押す
-  await page.clickMap(await charPoint('#map text[data-detail="pl1"]', 0));
-  await page.waitFor(`document.querySelector('#map polygon[data-shape="bed1"]').classList.contains("is-selected")`, "畝を選ぶ");
+  await page.clickMap(await charPoint(`#map text[data-detail="${ID.pl1}"]`, 0));
+  await page.waitFor(`document.querySelector('#map polygon[data-shape="${ID.bed1}"]').classList.contains("is-selected")`, "畝を選ぶ");
   assert.equal(await page.run(`location.hash`), "#map");
 });
 
@@ -124,7 +125,7 @@ test("圃場図で畝を選ぶと「作付の詳細を開く」、区画を選�
   assert.equal(await page.run(`document.getElementById("bedFields").textContent.includes("日程の「区画と畝」で行います")`), false);
   assert.equal(await page.run(`document.getElementById("openScheduleBtn").textContent`), "作付の詳細を開く");
   await page.click("#openScheduleBtn");
-  await page.waitFor(`location.hash === "#detail/planting/pl1" && !document.getElementById("plantingView").hidden`, "作付の詳細が開く");
+  await page.waitFor(`location.hash === "#detail/planting/${ID.pl1}" && !document.getElementById("plantingView").hidden`, "作付の詳細が開く");
 
   // 区画は、これまでどおり日程の画面で開く
   await page.click('.tab-btn[data-view="map"]');
@@ -133,25 +134,25 @@ test("圃場図で畝を選ぶと「作付の詳細を開く」、区画を選�
   assert.equal(await page.run(`document.getElementById("openScheduleBtn").textContent`), "日程で開く");
   await page.click("#openScheduleBtn");
   // URL には、開いた区画が付く
-  await page.waitFor(`location.hash === "#schedule/block/b1" && !document.getElementById("scheduleView").hidden`, "日程が開く");
-  assert.equal(await page.run(`document.getElementById("schedulePicker").value`), "block:b1");
+  await page.waitFor(`location.hash === "#schedule/block/${ID.b1}" && !document.getElementById("scheduleView").hidden`, "日程が開く");
+  assert.equal(await page.run(`document.getElementById("schedulePicker").value`), `block:${ID.b1}`);
 
   // 区画・畝の欄で畝を選ぶと、その畝の作付の詳細を開き、欄も詳細の上に移る。区画を選ぶと、日程の画面に戻る
   const pick = (value) =>
     page.run(`(() => { const s = document.getElementById("schedulePicker"); s.value = "${value}"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
-  await pick("bed:bed2");
-  await page.waitFor(`location.hash === "#detail/planting/pl2" && !document.getElementById("plantingView").hidden`, "畝2 の作付の詳細");
+  await pick(`bed:${ID.bed2}`);
+  await page.waitFor(`location.hash === "#detail/planting/${ID.pl2}" && !document.getElementById("plantingView").hidden`, "畝2 の作付の詳細");
   assert.equal(await page.run(`document.getElementById("pickerPanel").parentElement.id`), "pickerSlotPlanting");
-  assert.equal(await page.run(`document.getElementById("schedulePicker").value`), "bed:bed2");
-  await pick("block:b1");
-  await page.waitFor(`location.hash === "#schedule/block/b1" && !document.getElementById("scheduleView").hidden`, "区画の日程に戻る");
+  assert.equal(await page.run(`document.getElementById("schedulePicker").value`), `bed:${ID.bed2}`);
+  await pick(`block:${ID.b1}`);
+  await page.waitFor(`location.hash === "#schedule/block/${ID.b1}" && !document.getElementById("scheduleView").hidden`, "区画の日程に戻る");
   assert.equal(await page.run(`document.getElementById("pickerPanel").parentElement.id`), "pickerSlotSchedule");
   assert.deepEqual(page.errors, []);
 });
 
 test("定植の仕様が品目の設定値と違えば、計画と実績の欄に添え書きが出る", options, async () => {
   await page.loadApp(seed());
-  await openFromMap("pl1");
+  await openFromMap(ID.pl1);
   // 「計画」の表示では、計画の欄の添え書きだけ
   await page.click('#plantingBody [data-gantt-mode="plan"]');
   await page.waitFor(`document.querySelectorAll("#plantingBody .detail-crop-diff").length === 1`, "添え書きが 1 つ出る");
@@ -164,37 +165,37 @@ test("定植の仕様が品目の設定値と違えば、計画と実績の欄�
   assert.equal(await page.run(`Boolean(document.querySelector("#plantingBody .detail-diff"))`), false);
 
   // 品目の設定値どおりに計画し、植えた作付には出ない
-  await openFromMap("pl2");
+  await openFromMap(ID.pl2);
   assert.deepEqual(await notes(), []);
 });
 
 test("作付の詳細から別のタブに移って日程のタブに戻ると、その作付の詳細を開く。次に開いたときも同じ", options, async () => {
   await page.loadApp(seed());
-  await openFromMap("pl2");
+  await openFromMap(ID.pl2);
   const detailOf = (planting) => `location.hash === "#detail/planting/${planting}" && !document.getElementById("plantingView").hidden`;
 
   for (const view of ["map", "master"]) {
     await page.openView(view);
     await page.waitFor(`document.getElementById("plantingView").hidden`, `${view} に移る`);
     await page.click('.tab-btn[data-view="schedule"]');
-    await page.waitFor(detailOf("pl2"), `${view} から戻ると、作付の詳細`);
+    await page.waitFor(detailOf(ID.pl2), `${view} から戻ると、作付の詳細`);
   }
 
   await page.loadApp(seed(), { field_plan_prefs: await page.run(`localStorage.getItem("field_plan_prefs")`) });
   await page.click('.tab-btn[data-view="schedule"]');
-  await page.waitFor(detailOf("pl2"), "次に開いたときも、作付の詳細");
+  await page.waitFor(detailOf(ID.pl2), "次に開いたときも、作付の詳細");
 
   // 作付の詳細で日程のタブを押すと、これまでどおり日程の画面。そのあとは、日程の画面に戻る
   await page.click('.tab-btn[data-view="schedule"]');
-  await page.waitFor(`!document.getElementById("scheduleView").hidden && location.hash === "#schedule/block/b1"`, "日程の画面");
+  await page.waitFor(`!document.getElementById("scheduleView").hidden && location.hash === "#schedule/block/${ID.b1}"`, "日程の画面");
   await page.click('.tab-btn[data-view="map"]');
   await page.click('.tab-btn[data-view="schedule"]');
-  await page.waitFor(`!document.getElementById("scheduleView").hidden && document.querySelector('.strip-bed[data-bed="bed2"]')?.classList.contains("is-selected")`, "日程の画面で、畝2 を選んだまま");
+  await page.waitFor(`!document.getElementById("scheduleView").hidden && document.querySelector('.strip-bed[data-bed="${ID.bed2}"]')?.classList.contains("is-selected")`, "日程の画面で、畝2 を選んだまま");
   assert.deepEqual(page.errors, []);
 });
 
 // 防除の記録。standard は記録した時点の使用基準の写し。totals と total_max は成分の順
-const sprayLog = (id, date, inputs) => ({ ...plantLog(id, "pl2", "bed2", null, {}), date, work_type: "spray", finishes: false, inputs });
+const sprayLog = (id, date, inputs) => ({ ...plantLog(id, ID.pl2, ID.bed2, null, {}), date, work_type: "spray", finishes: false, inputs });
 const sprayInput = (seq, regNo, name, ingredients, totals, totalMax, timesMax) => ({
   id: `${regNo}-${seq}`,
   seq,
@@ -218,7 +219,7 @@ test("農薬の使用回数: 最初に使った順に、成分の下にその成
     sprayLog("s1", "2026-10-20", [sprayInput(1, 1001, "甲粒剤", ["成分A", ""], ["4回以内(粒剤は3回以内)", ""], [4, null], 1)])
   );
   await page.loadApp(data);
-  await openFromMap("pl2");
+  await openFromMap(ID.pl2);
   await page.waitFor(`Boolean(document.querySelector(".usage-table"))`, "使用回数の表");
   // 名前の後ろの作用機構分類のアイコンは除いて読む
   const rows = await page.run(`[...document.querySelectorAll(".usage-table tbody tr")].map((row) => row.className + "|" + (() => { const cell = row.cells[0].cloneNode(true); cell.querySelectorAll("svg").forEach((icon) => icon.remove()); return cell.textContent.trim(); })() + "|" + row.cells[1].textContent + "/" + row.cells[2].textContent)`);
@@ -238,58 +239,58 @@ test("農薬の使用回数: 最初に使った順に、成分の下にその成
 // 元に戻すは、その操作をした作付の詳細に移り、戻した計画の作業の日付の欄を光らせる
 test("作付の詳細で計画の日付を直し、別の画面で元に戻すと、作付の詳細に戻って、計画の日付の欄が光る", options, async () => {
   await page.loadApp(seed());
-  await openFromMap("pl1");
-  await page.waitFor(`location.hash === "#detail/planting/pl1" && !document.getElementById("plantingView").hidden`, "作付の詳細が開く");
-  await page.click('[data-plan-edit="w-pl1"]');
+  await openFromMap(ID.pl1);
+  await page.waitFor(`location.hash === "#detail/planting/${ID.pl1}" && !document.getElementById("plantingView").hidden`, "作付の詳細が開く");
+  await page.click(`[data-plan-edit="${ID["w-pl1"]}"]`);
   await page.waitFor(`Boolean(document.querySelector("dialog.plan-edit[open]"))`, "計画を直す窓");
   await page.run(`(() => { const input = document.querySelector('dialog.plan-edit [data-k="start"]'); input.value = "2026-10-20"; input.dispatchEvent(new Event("change", { bubbles: true })); })()`);
   await page.click('dialog.plan-edit [data-action="save"]');
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).works.find((work) => work.id === "w-pl1").plan_start === "2026-10-20"`, "計画の保存");
+  await page.waitSaved((data) => data.works.find((work) => work.id === ID["w-pl1"]).plan_start === "2026-10-20", "計画の保存");
   await page.click('.tab-btn[data-view="map"]');
   await page.waitFor(`!document.getElementById("appView").hidden`, "圃場図");
 
   await page.click("#undoBtn");
-  await page.waitFor(`location.hash === "#detail/planting/pl1" && !document.getElementById("plantingView").hidden`, "作付の詳細に戻る");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).works.find((work) => work.id === "w-pl1").plan_start === "2026-10-15"`, "計画が戻る");
-  await page.waitFor(`document.querySelector('td.detail-plan[data-plan="w-pl1"]')?.classList.contains("undo-flash")`, "計画の日付の欄が光る");
+  await page.waitFor(`location.hash === "#detail/planting/${ID.pl1}" && !document.getElementById("plantingView").hidden`, "作付の詳細に戻る");
+  await page.waitSaved((data) => data.works.find((work) => work.id === ID["w-pl1"]).plan_start === "2026-10-15", "計画が戻る");
+  await page.waitFor(`document.querySelector('td.detail-plan[data-plan="${ID["w-pl1"]}"]')?.classList.contains("undo-flash")`, "計画の日付の欄が光る");
   assert.deepEqual(page.errors, []);
 });
 
-const savedLogs = () => page.run(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs`);
+const savedLogs = async () => (await page.saved()).workLogs;
 
 test("作付の詳細の「計画に戻す」: つながった実績を消して未完了に戻し、元に戻すで実績が戻る", options, async () => {
   await page.loadApp(seed());
-  await openFromMap("pl1");
+  await openFromMap(ID.pl1);
   await page.click('#plantingBody [data-gantt-mode="both"]');
-  await page.click('#plantingBody [data-revert="w-pl1"]');
+  await page.click(`#plantingBody [data-revert="${ID["w-pl1"]}"]`);
   await page.waitFor(`document.querySelector("dialog.notice[open] .notice-text")?.textContent.includes("未完了に戻します")`, "確かめの窓");
   await page.click('dialog.notice[open] [data-action="delete"]');
-  await page.waitFor(`!JSON.parse(localStorage.getItem("field_plan_local")).workLogs.some((log) => log.id === "l1")`, "実績が消える");
-  assert.deepEqual((await savedLogs()).map((log) => log.id), ["l2"], "ほかの作付の実績は残る");
-  await page.waitFor(`!document.querySelector('#plantingBody [data-revert="w-pl1"]')`, "計画に戻すのボタンが消える");
+  await page.waitSaved((data) => !data.workLogs.some((log) => log.id === ID.l1), "実績が消える");
+  assert.deepEqual((await savedLogs()).map((log) => log.id), [ID.l2], "ほかの作付の実績は残る");
+  await page.waitFor(`!document.querySelector('#plantingBody [data-revert="${ID["w-pl1"]}"]')`, "計画に戻すのボタンが消える");
   assert.equal(await page.run(`Boolean(document.querySelector("#plantingBody .detail-badge.is-missing"))`), true, "予定日を過ぎた未実施の計画に戻る");
 
   await page.click("#undoBtn");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs.some((log) => log.id === "l1")`, "元に戻すで実績が戻る");
-  await page.waitFor(`Boolean(document.querySelector('#plantingBody [data-revert="w-pl1"]'))`, "完了の表示に戻る");
+  await page.waitSaved((data) => data.workLogs.some((log) => log.id === ID.l1), "元に戻すで実績が戻る");
+  await page.waitFor(`Boolean(document.querySelector('#plantingBody [data-revert="${ID["w-pl1"]}"]'))`, "完了の表示に戻る");
   assert.deepEqual(page.errors, []);
 });
 
 test("「計画に戻す」: 実績がほかの畝にも付いていれば範囲を尋ね、この畝だけなら実績からその畝を外す", options, async () => {
   const data = seed();
   // 2 本の畝をまとめて完了にした実績 1 件
-  data.workLogs = [{ ...data.workLogs[0], targets: [data.workLogs[0].targets[0], { ...data.workLogs[1].targets[0], id: "l1t2", log_id: "l1" }] }];
+  data.workLogs = [{ ...data.workLogs[0], targets: [data.workLogs[0].targets[0], { ...data.workLogs[1].targets[0], id: ID.l1t2, log_id: ID.l1 }] }];
   await page.loadApp(data);
-  await openFromMap("pl1");
+  await openFromMap(ID.pl1);
   await page.click('#plantingBody [data-gantt-mode="both"]');
-  await page.click('#plantingBody [data-revert="w-pl1"]');
+  await page.click(`#plantingBody [data-revert="${ID["w-pl1"]}"]`);
   await page.waitFor(`document.querySelector("dialog.notice[open] .notice-text")?.textContent.includes("ほかの 1 か所")`, "範囲を尋ねる");
   assert.equal(await page.run(`document.querySelector('dialog.notice[open] [data-scope="all"]').textContent`), "実績ごと消して計画に戻す（2 か所）");
   await page.click('dialog.notice[open] [data-scope="one"]');
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs[0]?.targets.length === 1`, "その畝だけ外す");
+  await page.waitSaved((data) => data.workLogs[0]?.targets.length === 1, "その畝だけ外す");
   const [log] = await savedLogs();
-  assert.equal(log.id, "l1", "実績は残す");
-  assert.deepEqual(log.targets.map((target) => target.work_id), ["w-pl2"], "ほかの畝の計画は完了のまま");
+  assert.equal(log.id, ID.l1, "実績は残す");
+  assert.deepEqual(log.targets.map((target) => target.work_id), [ID["w-pl2"]], "ほかの畝の計画は完了のまま");
   assert.deepEqual(page.errors, []);
 });
 
@@ -297,15 +298,15 @@ test("なくした畝と新しい畝: 欄と前後のリンクは表示日にあ
   const data = seed();
   // 畝1 は 12/4 でなくし、同じ場所に 12/4 から畝3 を置いた。区画の耕うん（9/1）と、区画を対象にした収穫の記録（11/1）は、畝1・畝2 の作付のもの
   data.beds[0] = { ...data.beds[0], removed_on: "2026-12-04" };
-  data.beds.push({ ...bed(1), id: "bed3", seq: 3, start_date: "2026-12-04" });
-  data.plantings.push({ id: "pl3", plan_id: "p1", bed_id: "bed3", seq: 1, crop_id: "c1", crop_name: "新菜" });
+  data.beds.push({ ...bed(1), id: ID.bed3, seq: 3, start_date: "2026-12-04" });
+  data.plantings.push({ id: ID.pl3, plan_id: ID.p1, bed_id: ID.bed3, seq: 1, crop_id: ID.c1, crop_name: "新菜" });
   data.works.push(
-    { id: "wb", plan_id: "p1", block_id: "b1", planting_id: null, work_type: "rotary", seq: 1, plan_start: "2026-09-01", plan_end: "2026-09-01", note: "" },
-    { id: "w-pl3", plan_id: "p1", block_id: null, planting_id: "pl3", work_type: "ridge", seq: 1, plan_start: "2026-12-10", plan_end: "2026-12-10", note: "" }
+    { id: ID.wb, plan_id: ID.p1, block_id: ID.b1, planting_id: null, work_type: "rotary", seq: 1, plan_start: "2026-09-01", plan_end: "2026-09-01", note: "" },
+    { id: ID["w-pl3"], plan_id: ID.p1, block_id: null, planting_id: ID.pl3, work_type: "ridge", seq: 1, plan_start: "2026-12-10", plan_end: "2026-12-10", note: "" }
   );
   data.workLogs.push({
-    id: "lb", field_id: "f1", date: "2026-11-01", end_date: null, work_type: "harvest", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
-    targets: [{ id: "lbt", log_id: "lb", planting_id: null, bed_id: null, block_id: "b1", work_id: null, label: "A", crop_name: "", area_m2: 100 }],
+    id: ID.lb, field_id: ID.f1, date: "2026-11-01", end_date: null, work_type: "harvest", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+    targets: [{ id: ID.lbt, log_id: ID.lb, planting_id: null, bed_id: null, block_id: ID.b1, work_id: null, label: "A", crop_name: "", area_m2: 100 }],
   });
   await page.loadApp(data);
   await page.setValue("#viewDate", "2026-12-07");
@@ -319,36 +320,36 @@ test("なくした畝と新しい畝: 欄と前後のリンクは表示日にあ
   const goLinks = () => page.run(`[...document.querySelectorAll("#plantingBody .detail-go")].map((button) => button.dataset.id).join()`);
   const tableText = () => page.run(`document.querySelector("#plantingBody table")?.textContent || ""`);
 
-  await open("pl3");
+  await open(ID.pl3);
   await page.click('#plantingBody [data-gantt-mode="both"]');
   await page.waitFor(`document.querySelector('#plantingBody [data-gantt-mode="both"]').classList.contains("is-on") || document.querySelector('#plantingBody [data-gantt-mode="both"]').getAttribute("aria-pressed") === "true"`, "計画と実績");
   // 新しい畝の作付: 欄と前後のリンクに畝1（12/4 でなくした）は出ない。前の作付の区画の作業と記録は出ない
-  await open("pl3");
-  assert.equal(await pickerBeds(), "bed:bed2,bed:bed3");
-  assert.equal(await goLinks(), "pl2");
+  await open(ID.pl3);
+  assert.equal(await pickerBeds(), `bed:${ID.bed2},bed:${ID.bed3}`);
+  assert.equal(await goLinks(), ID.pl2);
   assert.equal(await laneNames(), "畝立て");
   assert.doesNotMatch(await tableText(), /ロータリー|収穫/);
 
   // なくした畝の作付: 開いている畝は欄に残す。区画の耕うんと収穫の記録は、この作付のものとして出る
-  await open("pl1");
-  assert.equal(await pickerBeds(), "bed:bed1,bed:bed2,bed:bed3");
+  await open(ID.pl1);
+  assert.equal(await pickerBeds(), `bed:${ID.bed1},bed:${ID.bed2},bed:${ID.bed3}`);
   assert.match(await laneNames(), /^区画の作業/);
   assert.match(await tableText(), /ロータリー/);
   assert.match(await tableText(), /収穫/);
 
   // 表示日がなくした日（12/4）: 畝1 は、区画の最後に印を付けて欄と前後のリンクに出る（その日の区画の作業は畝1 の作付の分）
   // 表示日は、作付の詳細の「計画／実績／計画と実績」の左隣の欄で変える
-  await open("pl3");
+  await open(ID.pl3);
   await page.setValue("#plantingBody .view-date-input", "2026-12-04");
   await page.waitFor(`document.querySelector("#plantingBody .view-date-input").value === "2026-12-04" && document.getElementById("viewDate").value === "2026-12-04"`, "表示日が変わる");
   const pickerLabels = () => page.run(`[...document.getElementById("schedulePicker").options].filter((option) => option.value.startsWith("bed:")).map((option) => option.textContent).join("/")`);
   await page.waitFor(`document.getElementById("schedulePicker").textContent.includes("でなくした")`, "なくした畝が欄に出る");
   // 畝の番号は振り直さない（畝3 は、なくした畝1 の場所でも 3 のまま）。欄は番号ではなく位置の順で、畝3 は畝2 より左
   assert.equal(await pickerLabels(), "A 畝3 新菜/A 畝2 試験菜/A 畝1 試験菜（12/4 でなくした）");
-  assert.equal(await goLinks(), "pl2", "畝3 が先頭なので、次の畝2 だけ");
+  assert.equal(await goLinks(), ID.pl2, "畝3 が先頭なので、次の畝2 だけ");
   // 欄から開いて日程の画面に戻ると、図にない畝1 ではなく区画を選び、畝のボタンは使えない
-  await page.setValue("#schedulePicker", "bed:bed1");
-  await page.waitFor(`location.hash === "#detail/planting/pl1"`, "畝1 の作付を開く");
+  await page.setValue("#schedulePicker", `bed:${ID.bed1}`);
+  await page.waitFor(`location.hash === "#detail/planting/${ID.pl1}"`, "畝1 の作付を開く");
   await page.click('.tab-btn[data-view="schedule"]');
   await page.waitFor(`document.querySelectorAll("#strip .strip-bed").length === 2`, "図は表示日にある畝だけ");
   assert.equal(await page.run(`document.querySelector("#strip .strip-bed.is-selected")`), null);
@@ -357,9 +358,9 @@ test("なくした畝と新しい畝: 欄と前後のリンクは表示日にあ
   await page.setValue("#schedulePicker", "all");
   const ganttBeds = () => page.run(`[...document.querySelectorAll("#gantt .gantt-row[data-bed]")].map((row) => row.dataset.bed).join()`);
   await page.waitFor(`document.querySelectorAll("#gantt .gantt-row[data-bed]").length === 3`, "12/4 は畝1 も出る");
-  assert.equal(await ganttBeds(), "bed3,bed2,bed1", "工程表も欄と同じ位置の順");
+  assert.equal(await ganttBeds(), `${ID.bed3},${ID.bed2},${ID.bed1}`, "工程表も欄と同じ位置の順");
   await page.setValue("#ganttDate .view-date-input", "2026-12-07");
   await page.waitFor(`document.querySelectorAll("#gantt .gantt-row[data-bed]").length === 2`, "12/7 は前になくした畝1 を出さない");
-  assert.equal(await ganttBeds(), "bed3,bed2");
+  assert.equal(await ganttBeds(), `${ID.bed3},${ID.bed2}`);
   assert.deepEqual(page.errors, []);
 });

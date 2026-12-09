@@ -2,16 +2,17 @@
 // 実行: node --test "tests/e2e/*.test.mjs"
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { findChrome, openBrowser } from "./browser.mjs";
+import { DB_MODE, findChrome, ID, openBrowser } from "./browser.mjs";
+import { changeInDb } from "./db.mjs";
 
 const AT = "2026-01-01T00:00:00Z";
 const AREA = [[0, 0], [40, 0], [40, 20], [0, 20]];
 const BEDS = 12;
 
 const bed = (seq) => ({
-  id: `bed${seq}`,
-  plan_id: "p1",
-  block_id: "b1",
+  id: ID[`bed${seq}`],
+  plan_id: ID.p1,
+  block_id: ID.b1,
   seq,
   shape: [[seq * 3, 2], [seq * 3 + 1, 2], [seq * 3 + 1, 18], [seq * 3, 18]],
   start_date: null,
@@ -20,14 +21,14 @@ const bed = (seq) => ({
 
 // 区画 1 つに、試験菜を植えた畝。農薬の使用基準は、ブラウザーの保存に入れた 1 剤だけ（使い方が 2 つ）
 const seed = () => ({
-  fields: [{ id: "f1", name: "試験の圃場", outline: AREA, note: "", active_plan_id: "p1", created_at: AT }],
-  plans: [{ id: "p1", field_id: "f1", name: "プラン1" }],
-  zones: [{ id: "z1", plan_id: "p1", kind: "tillable", name: "", shape: AREA, created_at: AT }],
-  blocks: [{ id: "b1", plan_id: "p1", zone_id: "z1", name: "A", shape: [[1, 1], [39, 1], [39, 19], [1, 19]], start_date: null, end_date: null, created_at: AT }],
+  fields: [{ id: ID.f1, name: "試験の圃場", outline: AREA, note: "", active_plan_id: ID.p1, created_at: AT }],
+  plans: [{ id: ID.p1, field_id: ID.f1, name: "プラン1" }],
+  zones: [{ id: ID.z1, plan_id: ID.p1, kind: "tillable", name: "", shape: AREA, created_at: AT }],
+  blocks: [{ id: ID.b1, plan_id: ID.p1, zone_id: ID.z1, name: "A", shape: [[1, 1], [39, 1], [39, 19], [1, 19]], start_date: null, end_date: null, created_at: AT }],
   beds: Array.from({ length: BEDS }, (_, index) => bed(index + 1)),
-  plantings: Array.from({ length: BEDS }, (_, index) => ({ id: `pl${index + 1}`, plan_id: "p1", bed_id: `bed${index + 1}`, seq: 1, crop_id: "c1", crop_name: "試験菜" })),
+  plantings: Array.from({ length: BEDS }, (_, index) => ({ id: ID[`pl${index + 1}`], plan_id: ID.p1, bed_id: ID[`bed${index + 1}`], seq: 1, crop_id: ID.c1, crop_name: "試験菜" })),
   works: [],
-  crops: [{ id: "c1", name: "試験菜", mulch: false, bed_width_cm: 100, aisle_width_cm: 60 }],
+  crops: [{ id: ID.c1, name: "試験菜", mulch: false, bed_width_cm: 100, aisle_width_cm: 60 }],
   famic: {
     products: [{ reg_no: 90001, ord: 1, name: "試験乳剤", name_search: "試験乳剤", kind: "殺虫剤", use_type: "殺虫剤", formulation: "乳剤", ingredient: "試験成分", count_ingredient: "試験成分" }],
     uses: ["アブラムシ類", "ハダニ類"].map((target, index) => ({
@@ -52,7 +53,7 @@ let page;
 
 before(async () => {
   if (!options.skip) {
-    page = await openBrowser();
+    page = await openBrowser({ uuidIds: true });
   }
 });
 
@@ -119,12 +120,12 @@ test("防除の入力: 農薬・作物名・使い方を選んでも、窓の中
 test("農薬名の後ろのアイコン: 実績の一覧、検索の結果、選んだ農薬", options, async () => {
   const data = seed();
   data.workLogs = [{
-    id: "log1", field_id: "f1", date: "2026-01-05", end_date: null, work_type: "spray", finishes: false, spec: {}, note: "", created_at: AT,
+    id: ID.log1, field_id: ID.f1, date: "2026-01-05", end_date: null, work_type: "spray", finishes: false, spec: {}, note: "", created_at: AT,
     inputs: [
-      { id: "i1", log_id: "log1", seq: 0, kind: "pesticide", name: "試験乳剤", reg_no: "90001", dilution: 1000, method: "散布", amount: null, unit: "mL" },
-      { id: "i2", log_id: "log1", seq: 1, kind: "pesticide", name: "手で入れた農薬", reg_no: null, dilution: null, method: "散布", amount: null, unit: "mL" },
+      { id: ID.i1, log_id: ID.log1, seq: 0, kind: "pesticide", name: "試験乳剤", reg_no: "90001", dilution: 1000, method: "散布", amount: null, unit: "mL" },
+      { id: ID.i2, log_id: ID.log1, seq: 1, kind: "pesticide", name: "手で入れた農薬", reg_no: null, dilution: null, method: "散布", amount: null, unit: "mL" },
     ],
-    targets: [{ id: "t1", log_id: "log1", planting_id: "pl1", bed_id: "bed1", block_id: null, work_id: null, label: "", crop_name: "試験菜", area_m2: null, spray_l: null }],
+    targets: [{ id: ID.t1, log_id: ID.log1, planting_id: ID.pl1, bed_id: ID.bed1, block_id: null, work_id: null, label: "", crop_name: "試験菜", area_m2: null, spray_l: null }],
   }];
   await page.loadApp(data);
   // 実績の一覧は、「今日」のタブの「最近の実績」のタブの中。初めは「今週やること」のタブが開いているので、タブを押して開く
@@ -209,7 +210,7 @@ test("入力の窓: 戻るで窓だけが閉じ、ボタンで閉じると履歴
   await page.run("history.back()");
   await page.waitFor(`!${isOpen}`, "戻るで窓が閉じる");
   await page.run("new Promise((resolve) => setTimeout(resolve, 200))");
-  assert.equal(await page.run("location.hash"), "#schedule/block/b1");
+  assert.equal(await page.run("location.hash"), `#schedule/block/${ID.b1}`);
   assert.equal(await page.run('document.querySelector(".tab-btn.is-active").dataset.view'), "schedule");
 
   // もう一度開いて、閉じるボタンで閉じる: 積んだ履歴を取り消し、そのあとの戻るは前の画面（圃場図）へ
@@ -257,13 +258,13 @@ test("1 穴あたりの量: 選んだ畝の穴の数を掛けた量で記録し�
   const data = seed();
   // 畝は 16 m。株間 20 cm・2 条なら 80 株 × 2 条 = 160 穴。12 本で 1,920 穴
   Object.assign(data.crops[0], { plant_gap_cm: 20, row_count: 2 });
-  data.fertilizers = [{ id: "fe1", name: "試験の肥料", n_pct: 10, p_pct: 10, k_pct: 10 }];
+  data.fertilizers = [{ id: ID.fe1, name: "試験の肥料", n_pct: 10, p_pct: 10, k_pct: 10 }];
   await page.loadApp(data);
   await page.click("#logAddBtn");
   await page.click('dialog.log-dialog [data-act="kind"][data-kind="actual"]');
   await page.click('dialog.log-dialog [data-act="type"][data-code="topdress"]');
   await page.click('dialog.log-dialog [data-act="group"]');
-  await page.setValue('dialog.log-dialog select[data-in="0"][data-k="fertilizer_id"]', "fe1");
+  await page.setValue('dialog.log-dialog select[data-in="0"][data-k="fertilizer_id"]', ID.fe1);
   const PER_HOLE = 'dialog.log-dialog [data-in="0"][data-k="per_hole"]';
   const AMOUNT = 'dialog.log-dialog [data-in="0"][data-k="amount"]';
   await page.run(`(() => {
@@ -364,13 +365,13 @@ test("区画の管理作業の計画: 開き直すと区画で選ぶになり、
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   };
   const data = seed();
-  data.works = [{ id: "wb", plan_id: "p1", block_id: "b1", planting_id: null, work_type: "spray", seq: 1, plan_start: day(10), plan_end: day(10), note: "", batch_id: "batch1", cancelled_on: null, detail: { spec: {}, inputs: [] } }];
+  data.works = [{ id: ID.wb, plan_id: ID.p1, block_id: ID.b1, planting_id: null, work_type: "spray", seq: 1, plan_start: day(10), plan_end: day(10), note: "", batch_id: ID.batch1, cancelled_on: null, detail: { spec: {}, inputs: [] } }];
   await page.loadApp(data);
   await page.click('.tab-btn[data-view="schedule"]');
-  await page.click('#gantt .gantt-bar[data-id="wb"]');
+  await page.click(`#gantt .gantt-bar[data-id="${ID.wb}"]`);
   const DIALOG = "dialog.log-dialog[open]";
   await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-act="mode"][data-mode="blocks"].is-on'))`, "区画で選ぶで開く");
-  assert.equal(await page.run(`document.querySelector('${DIALOG} [data-act="block"][data-id="b1"]').checked`), true);
+  assert.equal(await page.run(`document.querySelector('${DIALOG} [data-act="block"][data-id="${ID.b1}"]').checked`), true);
   await page.run(`(() => {
     const el = document.querySelector('${DIALOG} [data-f="date"]');
     el.value = "${day(11)}";
@@ -380,7 +381,7 @@ test("区画の管理作業の計画: 開き直すと区画で選ぶになり、
   await page.click(`${DIALOG} [data-act="save"]`);
   await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "保存して窓が閉じる");
   const works = (await page.saved()).works;
-  assert.deepEqual(works.map((work) => [work.id, work.block_id, work.plan_start]), [["wb", "b1", day(11)]]);
+  assert.deepEqual(works.map((work) => [work.id, work.block_id, work.plan_start]), [[ID.wb, ID.b1, day(11)]]);
   await page.waitFor(`history.state?.fieldPlanDialog !== true`, "積んだ履歴が取り消される");
   assert.deepEqual(page.errors, []);
 });
@@ -393,11 +394,11 @@ test("入力の窓の開き方: どこから開いても、開いた対象が選
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   };
   const data = seed();
-  const work = (id, owner, start, batch) => ({ id, plan_id: "p1", block_id: null, planting_id: null, ...owner, work_type: "spray", seq: 1, plan_start: start, plan_end: start, note: "", batch_id: batch, cancelled_on: null, detail: { spec: {}, inputs: [] } });
-  data.works = [work("wb", { block_id: "b1" }, day(0), "bb"), work("wp", { planting_id: "pl1" }, day(10), "bp")];
+  const work = (id, owner, start, batch) => ({ id, plan_id: ID.p1, block_id: null, planting_id: null, ...owner, work_type: "spray", seq: 1, plan_start: start, plan_end: start, note: "", batch_id: batch, cancelled_on: null, detail: { spec: {}, inputs: [] } });
+  data.works = [work(ID.wb, { block_id: ID.b1 }, day(0), ID.bb), work(ID.wp, { planting_id: ID.pl1 }, day(10), ID.bp)];
   data.workLogs = [{
-    id: "lb", field_id: "f1", date: day(-1), end_date: null, work_type: "water", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
-    targets: [{ id: "t1", log_id: "lb", planting_id: null, bed_id: null, block_id: "b1", work_id: null, label: "A", crop_name: "", area_m2: null, spray_l: null }],
+    id: ID.lb, field_id: ID.f1, date: day(-1), end_date: null, work_type: "water", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+    targets: [{ id: ID.t1, log_id: ID.lb, planting_id: null, bed_id: null, block_id: ID.b1, work_id: null, label: "A", crop_name: "", area_m2: null, spray_l: null }],
   }];
   await page.loadApp(data);
   const DIALOG = "dialog.log-dialog[open]";
@@ -418,21 +419,21 @@ test("入力の窓の開き方: どこから開いても、開いた対象が選
   // 今週やることの「修正」（区画の計画の作業から実績を入れる）
   await page.openView("today");
   await page.click('.wt-tab[data-wtab="week"]');
-  await page.click('#weekList [data-week="edit"][data-ids="wb"]');
+  await page.click(`#weekList [data-week="edit"][data-ids="${ID.wb}"]`);
   await page.waitFor(`Boolean(document.querySelector("${DIALOG}"))`, "計画の作業から開く");
-  assert.deepEqual(await opened(), { kind: "actual", switchable: false, mode: "blocks", blocks: ["b1"], beds: 0 });
+  assert.deepEqual(await opened(), { kind: "actual", switchable: false, mode: "blocks", blocks: [ID.b1], beds: 0 });
   await close();
 
   // 最近の実績から、区画の実績を直す
   await page.click('.wt-tab[data-wtab="log"]');
-  await page.click('#logList li[data-log="lb"]');
+  await page.click(`#logList li[data-log="${ID.lb}"]`);
   await page.waitFor(`Boolean(document.querySelector("${DIALOG}"))`, "実績を開く");
-  assert.deepEqual(await opened(), { kind: "actual", switchable: false, mode: "blocks", blocks: ["b1"], beds: 0 });
+  assert.deepEqual(await opened(), { kind: "actual", switchable: false, mode: "blocks", blocks: [ID.b1], beds: 0 });
   await close();
 
   // 工程表の帯から、作付の管理作業の計画を直す
   await page.click('.tab-btn[data-view="schedule"]');
-  await page.click('#gantt .gantt-bar[data-id="wp"]');
+  await page.click(`#gantt .gantt-bar[data-id="${ID.wp}"]`);
   await page.waitFor(`Boolean(document.querySelector("${DIALOG}"))`, "計画を直す窓");
   assert.deepEqual(await opened(), { kind: "plan", switchable: false, mode: "crops", blocks: [], beds: 1 });
   await close();
@@ -441,21 +442,26 @@ test("入力の窓の開き方: どこから開いても、開いた対象が選
   await page.click('#blockHead [data-act="record"]');
   await page.click(`${DIALOG} [data-act="kind"][data-kind="actual"]`);
   await page.waitFor(`document.querySelector('${DIALOG} [data-act="kind"].is-on')?.dataset.kind === "actual"`, "実績へ切り替える");
-  assert.deepEqual(await opened(), { kind: "actual", switchable: true, mode: "blocks", blocks: ["b1"], beds: 0 });
+  assert.deepEqual(await opened(), { kind: "actual", switchable: true, mode: "blocks", blocks: [ID.b1], beds: 0 });
   await close();
   assert.deepEqual(page.errors, []);
 });
 
 test("実績の保存・削除のあとは、記録を全件読み直さず、その 1 件だけを差し替える", options, async () => {
   await page.loadApp(seed());
-  // ほかの画面で入れた記録のつもりで、ブラウザーの保存にだけ 1 件足す。読み直すと、一覧に出てしまう
-  await page.run(`(() => {
-    const key = "field_plan_local";
-    const data = JSON.parse(localStorage.getItem(key));
-    data.workLogs = [{ id: "other", field_id: "f1", date: "2026-01-02", end_date: null, work_type: "water", finishes: false, spec: {}, note: "ほかの画面",
-      created_at: "${AT}", targets: [{ id: "t-other", log_id: "other", planting_id: null, bed_id: null, block_id: "b1", work_id: null, label: "A", crop_name: "", area_m2: null, spray_l: null }], inputs: [] }];
-    localStorage.setItem(key, JSON.stringify(data));
-  })()`);
+  // ほかの画面で入れた記録のつもりで、保存先にだけ 1 件足す。読み直すと、一覧に出てしまう
+  if (DB_MODE) {
+    changeInDb(`insert into field.work_logs (id, field_id, date, work_type, note, created_at) values ('${ID.other}', '${ID.f1}', '2026-01-02', 'water', 'ほかの画面', '${AT}');
+      insert into field.work_log_targets (id, log_id, block_id, label) values ('${ID["t-other"]}', '${ID.other}', '${ID.b1}', 'A');`);
+  } else {
+    await page.run(`(() => {
+      const key = "field_plan_local";
+      const data = JSON.parse(localStorage.getItem(key));
+      data.workLogs = [{ id: "${ID.other}", field_id: "${ID.f1}", date: "2026-01-02", end_date: null, work_type: "water", finishes: false, spec: {}, note: "ほかの画面",
+        created_at: "${AT}", targets: [{ id: "${ID["t-other"]}", log_id: "${ID.other}", planting_id: null, bed_id: null, block_id: "${ID.b1}", work_id: null, label: "A", crop_name: "", area_m2: null, spray_l: null }], inputs: [] }];
+      localStorage.setItem(key, JSON.stringify(data));
+    })()`);
+  }
   const listed = () => page.run('[...document.querySelectorAll("#logList li[data-log]")].map((li) => li.dataset.log)');
 
   await page.click("#logAddBtn");
@@ -464,7 +470,7 @@ test("実績の保存・削除のあとは、記録を全件読み直さず、�
   await page.click('dialog.log-dialog [data-act="group"]');
   await page.click('dialog.log-dialog [data-act="save"]');
   await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "窓が閉じる");
-  const saved = (await page.saved()).workLogs.find((log) => log.id !== "other");
+  const saved = (await page.saved()).workLogs.find((log) => log.id !== ID.other);
   assert.ok(saved, "保存した");
   assert.deepEqual(await listed(), [saved.id], "保存した 1 件だけが一覧に出る（全件は読み直していない）");
   await page.waitFor(`history.state?.fieldPlanDialog !== true`, "積んだ履歴が取り消される");
@@ -478,7 +484,7 @@ test("実績の保存・削除のあとは、記録を全件読み直さず、�
   await page.click('dialog.notice [data-action="delete"]');
   await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "削除して窓が閉じる");
   assert.deepEqual(await listed(), []);
-  assert.deepEqual((await page.saved()).workLogs.map((log) => log.id), ["other"]);
+  assert.deepEqual((await page.saved()).workLogs.map((log) => log.id), [ID.other]);
   assert.deepEqual(page.errors, []);
 });
 
@@ -486,40 +492,40 @@ test("育苗の播種の実績: まだ畝に入っていない次の作付を選
   const DIALOG = "dialog.log-dialog[open]";
   const data = seed();
   // 畝 1 の試験菜は 1/1 に定植。次の葉ねぎは 2/1 に定植する（1/10 にセルトレイに播種する）
-  const work = (id, planting_id, work_type, date) => ({ id, plan_id: "p1", block_id: null, planting_id, work_type, seq: 1, plan_start: date, plan_end: date, note: "", batch_id: null, cancelled_on: null, detail: {} });
-  data.plantings.push({ id: "pn", plan_id: "p1", bed_id: "bed1", seq: 2, crop_id: null, crop_name: "葉ねぎ" });
-  data.works = [work("w1", "pl1", "plant", "2026-01-01"), work("w2", "pn", "plant", "2026-02-01")];
+  const work = (id, planting_id, work_type, date) => ({ id, plan_id: ID.p1, block_id: null, planting_id, work_type, seq: 1, plan_start: date, plan_end: date, note: "", batch_id: null, cancelled_on: null, detail: {} });
+  data.plantings.push({ id: ID.pn, plan_id: ID.p1, bed_id: ID.bed1, seq: 2, crop_id: null, crop_name: "葉ねぎ" });
+  data.works = [work(ID.w1, ID.pl1, "plant", "2026-01-01"), work(ID.w2, ID.pn, "plant", "2026-02-01")];
   await page.loadApp(data);
   const chips = () => page.run(`[...document.querySelectorAll('${DIALOG} [data-act="bed"]')].map((chip) => chip.dataset.id + (chip.classList.contains("is-on") ? "*" : ""))`);
   await page.click("#logAddBtn");
   await page.click(`${DIALOG} [data-act="kind"][data-kind="actual"]`);
   await page.setValue(`${DIALOG} [data-f="date"]`, "2026-01-10");
   // 種類を選ぶ前は、その日に畝にいる作付だけ
-  assert.equal((await chips()).includes("pn"), false);
+  assert.equal((await chips()).includes(ID.pn), false);
   await page.setValue(`${DIALOG} select[data-f="typeOther"]`, "nursery_sow");
-  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-act="bed"][data-id="pn"]'))`, "次に畝に入る葉ねぎが出る");
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-act="bed"][data-id="${ID.pn}"]'))`, "次に畝に入る葉ねぎが出る");
   assert.equal(await page.run(`document.querySelector('${DIALOG} [data-act="outside"]').getAttribute("aria-expanded")`), "true");
-  await page.click(`${DIALOG} [data-act="bed"][data-id="pn"]`);
-  assert.deepEqual((await chips()).filter((id) => id.endsWith("*")), ["pn*"]);
+  await page.click(`${DIALOG} [data-act="bed"][data-id="${ID.pn}"]`);
+  assert.deepEqual((await chips()).filter((id) => id.endsWith("*")), [`${ID.pn}*`]);
   // 定植に替えると、葉ねぎは一覧からも選びからも外れる。育苗の播種に戻しても、選びは戻らない
   await page.click(`${DIALOG} [data-act="type"][data-code="plant"]`);
-  assert.equal((await chips()).some((id) => id.startsWith("pn")), false);
+  assert.equal((await chips()).some((id) => id.startsWith(ID.pn)), false);
   await page.setValue(`${DIALOG} select[data-f="typeOther"]`, "nursery_sow");
-  await page.click(`${DIALOG} [data-act="bed"][data-id="pn"]`);
+  await page.click(`${DIALOG} [data-act="bed"][data-id="${ID.pn}"]`);
   await page.click(`${DIALOG} [data-act="save"]`);
   await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "窓が閉じる");
   const saved = (await page.saved()).workLogs[0];
-  assert.deepEqual([saved.date, saved.work_type, saved.targets.map((target) => [target.planting_id, target.bed_id, target.label])], ["2026-01-10", "nursery_sow", [["pn", "bed1", "A 畝1 葉ねぎ"]]]);
+  assert.deepEqual([saved.date, saved.work_type, saved.targets.map((target) => [target.planting_id, target.bed_id, target.label])], ["2026-01-10", "nursery_sow", [[ID.pn, ID.bed1, "A 畝1 葉ねぎ"]]]);
   // 播種の記録があっても、1/20 の畝 1 は試験菜のまま（防除の対象に、試験菜の畝 1 が出る）
   await page.click("#logAddBtn");
   await page.click(`${DIALOG} [data-act="kind"][data-kind="actual"]`);
   await page.setValue(`${DIALOG} [data-f="date"]`, "2026-01-20");
   await page.click(`${DIALOG} [data-act="type"][data-code="spray"]`);
-  assert.equal((await chips()).includes("pl1"), true);
+  assert.equal((await chips()).includes(ID.pl1), true);
   // 管理作業では、畝にいない作付の一覧は閉じておく。開くと葉ねぎが出る
   assert.equal(await page.run(`document.querySelector('${DIALOG} [data-act="outside"]').getAttribute("aria-expanded")`), "false");
-  assert.equal((await chips()).includes("pn"), false);
+  assert.equal((await chips()).includes(ID.pn), false);
   await page.click(`${DIALOG} [data-act="outside"]`);
-  assert.equal((await chips()).includes("pn"), true);
+  assert.equal((await chips()).includes(ID.pn), true);
   assert.deepEqual(page.errors, []);
 });

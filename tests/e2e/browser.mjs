@@ -17,15 +17,27 @@ export const LOCAL_ONLY = DB_MODE ? "ローカルの保存でだけ流すテス�
 
 // テストのデータの ID。本物の DB の ID の列は uuid なので、"w2" のような短い名前から決まる uuid にする
 // （"w2" → 00000000-0000-4000-8000-000000007732）。ローカルの保存でも同じ値で動く。
-// ID.w2 のように書く。名前は 6 文字まで
+// ID.w2、ID["l1-t"] のように書く。名前は 15 バイトまで。名前に戻すときは idName
 export function uid(name) {
   const hex = Buffer.from(name, "utf8").toString("hex");
-  if (hex.length > 12) {
-    throw new Error(`テストの ID の名前は 6 文字まで: ${name}`);
+  if (hex.length > 30) {
+    throw new Error(`テストの ID の名前は 15 バイトまで: ${name}`);
   }
-  return `00000000-0000-4000-8000-${hex.padStart(12, "0")}`;
+  const h = hex.padStart(30, "0");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(12, 15)}-8${h.slice(15, 18)}-${h.slice(18)}`;
 }
 export const ID = new Proxy({}, { get: (_, name) => uid(String(name)) });
+// uid で作った ID を名前に戻す。ほかの ID（画面が作った行）は、そのまま返す
+export function idName(id) {
+  const match = /^([0-9a-f]{8})-([0-9a-f]{4})-4([0-9a-f]{3})-8([0-9a-f]{3})-([0-9a-f]{12})$/.exec(id || "");
+  if (!match) {
+    return id;
+  }
+  const bytes = Buffer.from(match.slice(1).join("").replace(/^(00)+/, ""), "hex");
+  const name = bytes.toString("utf8");
+  // 画面が作った uuid は、文字にならないか、文字にしても元に戻らない
+  return bytes.length && Buffer.from(name, "utf8").equals(bytes) && uid(name) === id ? name : id;
+}
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "app");
 const LOCAL_KEY = "field_plan_local";
@@ -63,12 +75,24 @@ function localConfig() {
     .replace(/googleClientId: "[^"]*"/, 'googleClientId: ""');
 }
 
+// 本物の DB のときに配る clock.js。アプリは ?local=1 のときだけ時間を進める仕組み（window.fieldClock）を出すので、
+// テストのサーバーが配るものだけ、いつも出すようにする（page.advance が使えるように。app/clock.js は変えない）
+function testClock() {
+  const source = readFileSync(join(APP, "clock.js"), "utf8");
+  const condition = 'new URLSearchParams(location.search).get("local") === "1"';
+  if (!source.includes(condition)) {
+    throw new Error("app/clock.js の window.fieldClock を出す条件が変わりました。tests/e2e/browser.mjs の testClock を直してください");
+  }
+  return source.replace(condition, "true");
+}
+
 function serveApp() {
   const config = DB_MODE ? localConfig() : null;
+  const clock = DB_MODE ? testClock() : null;
   const server = createServer((request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname)).replace(/^[\\/]+/, "") || "index.html";
     try {
-      const body = config && path === "config.js" ? config : readFileSync(join(APP, path));
+      const body = config && path === "config.js" ? config : clock && path === "clock.js" ? clock : readFileSync(join(APP, path));
       response.writeHead(200, { "content-type": TYPES[extname(path)] || "application/octet-stream", "cache-control": "no-store" });
       response.end(body);
     } catch {
@@ -160,18 +184,33 @@ async function pageTarget(port) {
   throw new Error("Chrome の画面が見つかりませんでした");
 }
 
+// テストのデータの ID の列（id と …_id）にある、uuid でない値を uid で uuid にする（入れ子の実績の対象なども）。
+// ID.w2 と書いても、"w2" や `pl${n}` と書いても、同じ uuid になる
+const ID_KEY = /^(id|.+_id)$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export function withUuids(value, key = "") {
+  if (Array.isArray(value)) {
+    return value.map((item) => withUuids(item, key));
+  }
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, withUuids(item, name)]));
+  }
+  return typeof value === "string" && ID_KEY.test(key) && !UUID.test(value) ? uid(value) : value;
+}
+
 // Chrome を開き、テストで使う操作を返す。終わったら close を呼ぶ。
+// uuidIds を true にすると、loadApp がテストのデータの ID を uuid にする（withUuids）。本物の DB でも流すファイルで使う。
 // 起動に失敗したら（Windows で、まれに起動の途中で止まる）、1 回だけ開き直す
-export async function openBrowser() {
+export async function openBrowser(options = {}) {
   try {
-    return await launch();
+    return await launch(options);
   } catch (error) {
     console.error(`Chrome の起動に失敗したので、開き直します: ${error.message}`);
-    return launch();
+    return launch(options);
   }
 }
 
-async function launch() {
+async function launch({ uuidIds = false } = {}) {
   if (DB_MODE) {
     prepare();
   }
@@ -336,7 +375,8 @@ async function launch() {
 
   // data は DB の中身。stored は、ほかにブラウザーが覚えている値（{ キー: 文字列 }。開いていた圃場など）。
   // until に "fatalError" を渡すと、画面ではなく、起動を止めた知らせが出るまで待つ
-  const loadApp = async (data, stored = {}, until = "app") => {
+  const loadApp = async (given, stored = {}, until = "app") => {
+    const data = uuidIds ? withUuids(given) : given;
     const origin = `http://127.0.0.1:${server.address().port}`;
     // 前のテストの画面に残った保存が、入れるデータを上書きしないよう、先にアプリではない画面へ移る
     await page.send("Page.navigate", { url: `${origin}/config.js` });

@@ -1,4 +1,4 @@
-半年に 1 度の、画面の速さ、計算のテストの効き目、DB の指摘（Advisors）、CodeQL の指摘と、使われていないコードの確かめです。
+半年に 1 度の、画面の速さ、計算のテストの効き目、DB の指摘（Advisors）、本物の DB での通しテスト、CodeQL の指摘と、使われていないコードの確かめです。
 
 画面の速さの確かめです（`docs/performance.md`）。
 
@@ -20,6 +20,10 @@
 DB の指摘の確かめです（docs/development.md の「Supabase の Advisors」）。
 
 - [ ] `bun x supabase db advisors --remote=byhthaiwbutqstrqbwwc --level info --output-format json | node scripts/advisors.mjs` を動かし、「読む指摘」を見る。直すものは Issue にし、今あってよいものは理由を確かめて `scripts/advisors.mjs` に足す
+
+本物の DB での通しテストです（docs/development.md の「本物の DB で通しテストを流す」）。
+
+- [ ] `bun x supabase start`（SQL が前回から変わっていれば `bun x supabase db reset` も）のあと、`FIELD_PLAN_E2E_DB=local-supabase` で流せるファイルを流し、結果を `docs/e2e-runs.md` に足す。終えたら `bun x supabase stop`
 
 日記の写真の確かめです（docs/development.md の「使われていない写真を探す」）。
 

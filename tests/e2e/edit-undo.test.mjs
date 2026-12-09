@@ -2,7 +2,8 @@
 // 保存は ?local=1&strict=1 なので、保存の順序を誤ると、DB と同じように失敗する
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { findChrome, openBrowser } from "./browser.mjs";
+import { DB_MODE, ID, findChrome, openBrowser } from "./browser.mjs";
+import { changeInDb } from "./db.mjs";
 import { AT, CANCEL, CONFIRM, seed, stripTools } from "./strip-tools.mjs";
 
 const options = { skip: findChrome() ? false : "Chrome が見つかりません" };
@@ -10,7 +11,7 @@ let page;
 
 before(async () => {
   if (!options.skip) {
-    page = await openBrowser();
+    page = await openBrowser({ uuidIds: true });
   }
 });
 
@@ -45,7 +46,7 @@ test("図の編集: 書きかけを元に戻す・やり直すで 1 操作ずつ
 
   await page.click("#mapEditSave");
   await page.waitFor(`document.getElementById("mapEditStatus").textContent === "保存しました"`, "図の編集の保存");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).zones.length === 1`, "区域の保存");
+  await page.waitSaved((data) => data.zones.length === 1, "区域の保存");
   // 保存した操作は、DB の記録で戻す。区域が消えるので、先に確かめる
   await page.click("#undoBtn");
   await page.waitFor(`document.querySelector("dialog.notice")?.textContent.includes("区域 1 件")`, "消える区域を知らせる");
@@ -54,10 +55,10 @@ test("図の編集: 書きかけを元に戻す・やり直すで 1 操作ずつ
   assert.equal((await page.saved()).zones.length, 1, "やめたら消えない");
   await page.click("#undoBtn");
   await page.click(CONFIRM);
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).zones.length === 0`, "DB の区域が消える");
+  await page.waitSaved((data) => data.zones.length === 0, "DB の区域が消える");
   await page.waitFor(`document.querySelectorAll('#map [data-shape]:not([data-shape^="outline"])').length === 0`, "画面の区域も消える");
   await page.click("#redoBtn");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).zones.length === 1`, "やり直すと戻る");
+  await page.waitSaved((data) => data.zones.length === 1, "やり直すと戻る");
   await page.waitFor(`document.querySelectorAll('#map [data-shape]:not([data-shape^="outline"])').length === 1`, "画面にも戻る");
   assert.deepEqual(page.errors, []);
 });
@@ -87,17 +88,17 @@ test("元に戻す: 別の画面から押すと、操作をした日程の画面
   await widenBed();
   await page.waitFor(`document.getElementById("saveStatus").textContent === "保存しました"`, "保存");
   // 畝 2 を選んでから、圃場図へ移る
-  await chooseBed("bed2");
+  await chooseBed(ID.bed2);
   await page.click('.tab-btn[data-view="map"]');
   await page.waitFor(`!document.getElementById("appView").hidden`, "圃場図");
   await page.click("#undoBtn");
   await page.waitFor(`!document.getElementById("scheduleView").hidden`, "日程の画面に移る");
   await page.waitFor(`document.querySelector('[data-dim="width:0"]')?.textContent === "100cm"`, "畝幅が戻る");
-  await page.waitFor(`document.querySelector('.strip-bed[data-bed="bed1"]').classList.contains("is-selected")`, "戻した畝を選ぶ");
-  assert.equal(await page.run(`document.querySelector('.strip-bed[data-bed="bed1"]').classList.contains("undo-flash")`), true, "戻した畝を光らせる");
+  await page.waitFor(`document.querySelector('.strip-bed[data-bed="${ID.bed1}"]').classList.contains("is-selected")`, "戻した畝を選ぶ");
+  assert.equal(await page.run(`document.querySelector('.strip-bed[data-bed="${ID.bed1}"]').classList.contains("undo-flash")`), true, "戻した畝を光らせる");
   // 光らせるのは 1.6 秒。時間は app/clock.js で進める
   await page.advance(1600);
-  assert.equal(await page.run(`document.querySelector('.strip-bed[data-bed="bed1"]').classList.contains("undo-flash")`), false, "少しあとに消える");
+  assert.equal(await page.run(`document.querySelector('.strip-bed[data-bed="${ID.bed1}"]').classList.contains("undo-flash")`), false, "少しあとに消える");
   assert.equal(await savedWidth(), 100);
   assert.deepEqual(page.errors, []);
 });
@@ -105,20 +106,20 @@ test("元に戻す: 別の画面から押すと、操作をした日程の画面
 test("やり直す: 別の画面から押すと、操作をした圃場図に移り、区画を選んで光らせる", options, async () => {
   await openStrip(1);
   await page.click('.tab-btn[data-view="map"]');
-  await page.click('#shapeTree [data-shape="b1"]');
+  await page.click(`#shapeTree [data-shape="${ID.b1}"]`);
   await page.waitFor(`document.getElementById("blockName").offsetParent !== null`, "区画の名前の欄");
   await page.run(`(() => { const input = document.getElementById("blockName"); input.value = "北"; input.dispatchEvent(new Event("input", { bubbles: true })); input.blur(); })()`);
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).blocks[0].name === "北"`, "名前の保存");
+  await page.waitSaved((data) => data.blocks[0].name === "北", "名前の保存");
   await page.click("#undoBtn");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).blocks[0].name === "A"`, "元に戻す");
+  await page.waitSaved((data) => data.blocks[0].name === "A", "元に戻す");
   // 選びをはずして、日程の画面へ移ってから、やり直す
   await page.click('.tab-btn[data-view="schedule"]');
   await page.waitFor(`!document.getElementById("scheduleView").hidden`, "日程の画面");
   await page.click("#redoBtn");
   await page.waitFor(`!document.getElementById("appView").hidden`, "圃場図に移る");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).blocks[0].name === "北"`, "やり直す");
-  await page.waitFor(`document.querySelector('#map [data-shape="b1"]').classList.contains("is-selected")`, "区画を選ぶ");
-  assert.equal(await page.run(`[...document.querySelectorAll('[data-shape="b1"]')].some((element) => element.classList.contains("undo-flash"))`), true, "区画を光らせる");
+  await page.waitSaved((data) => data.blocks[0].name === "北", "やり直す");
+  await page.waitFor(`document.querySelector('#map [data-shape="${ID.b1}"]').classList.contains("is-selected")`, "区画を選ぶ");
+  assert.equal(await page.run(`[...document.querySelectorAll('[data-shape="${ID.b1}"]')].some((element) => element.classList.contains("undo-flash"))`), true, "区画を光らせる");
   assert.deepEqual(page.errors, []);
 });
 
@@ -128,13 +129,17 @@ test("畝の幅を変えたあと、ほかの端末で同じ畝が変わった�
   await page.waitFor(`document.getElementById("saveStatus").textContent === "保存しました"`, "保存の完了");
   await page.waitFor(`!document.getElementById("undoBtn").disabled`, "元に戻すが使える");
   // ほかの端末が、同じ畝を変える（変更の記録も残る）
-  await page.run(`(() => {
-    const data = JSON.parse(localStorage.getItem("field_plan_local"));
-    const bed = data.beds[0];
-    data.audit.push({ seq: data.audit.at(-1).seq + 1, op: crypto.randomUUID(), table: "beds", id: bed.id, before: structuredClone(bed) });
-    bed.seq = 9;
-    localStorage.setItem("field_plan_local", JSON.stringify(data));
-  })()`);
+  if (DB_MODE) {
+    changeInDb(`update field.beds set seq = 9 where id = '${ID.bed1}';`);
+  } else {
+    await page.run(`(() => {
+      const data = JSON.parse(localStorage.getItem("field_plan_local"));
+      const bed = data.beds[0];
+      data.audit.push({ seq: data.audit.at(-1).seq + 1, op: crypto.randomUUID(), table: "beds", id: bed.id, before: structuredClone(bed) });
+      bed.seq = 9;
+      localStorage.setItem("field_plan_local", JSON.stringify(data));
+    })()`);
+  }
   const before = JSON.stringify((await page.saved()).beds);
   await page.click("#undoBtn");
   await page.waitFor(`/元に戻せませんでした: ほかの画面や端末で/.test(document.getElementById("saveStatus").textContent)`, "戻せないと知らせる");
@@ -147,12 +152,12 @@ test("実績の日付を動かす: 元に戻すと日付が戻り、やり直す
   // 工程表の表示期間に入る日にする
   const DAY = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
   const data = seed(2);
-  data.plantings = [{ id: "pl1", plan_id: "p1", bed_id: "bed1", seq: 1, crop_id: "c1", crop_name: "試験菜", note: "" }];
-  data.works = [{ id: "w1", plan_id: "p1", block_id: null, planting_id: "pl1", work_type: "plant", seq: 1, plan_start: DAY, plan_end: DAY, detail: {}, note: "" }];
-  data.fields[0].active_plan_id = "p1";
+  data.plantings = [{ id: ID.pl1, plan_id: ID.p1, bed_id: ID.bed1, seq: 1, crop_id: ID.c1, crop_name: "試験菜", note: "" }];
+  data.works = [{ id: ID.w1, plan_id: ID.p1, block_id: null, planting_id: ID.pl1, work_type: "plant", seq: 1, plan_start: DAY, plan_end: DAY, detail: {}, note: "" }];
+  data.fields[0].active_plan_id = ID.p1;
   data.workLogs = [{
-    id: "log1", field_id: "f1", date: DAY, end_date: null, work_type: "plant", finishes: true, spec: {}, note: "", created_at: AT, inputs: [],
-    targets: [{ id: "t1", log_id: "log1", planting_id: "pl1", bed_id: "bed1", block_id: null, work_id: "w1", label: "", crop_name: "試験菜", area_m2: null, spray_l: null }],
+    id: ID.log1, field_id: ID.f1, date: DAY, end_date: null, work_type: "plant", finishes: true, spec: {}, note: "", created_at: AT, inputs: [],
+    targets: [{ id: ID.t1, log_id: ID.log1, planting_id: ID.pl1, bed_id: ID.bed1, block_id: null, work_id: ID.w1, label: "", crop_name: "試験菜", area_m2: null, spray_l: null }],
   }];
   await page.loadApp(data);
   await page.click('.tab-btn[data-view="schedule"]');
@@ -160,50 +165,59 @@ test("実績の日付を動かす: 元に戻すと日付が戻り、やり直す
   await page.waitFor(`document.querySelector("#gantt .gantt-actual-bar")`, "実績の帯");
 
   await page.drag("#gantt .gantt-actual-bar", 60);
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs[0].date !== "${DAY}"`, "実績の移動");
+  await page.waitSaved((data) => data.workLogs[0].date !== DAY, "実績の移動");
   const moved = (await page.saved()).workLogs[0].date;
   await page.waitFor(`!document.getElementById("undoBtn").disabled`, "元に戻すが使える");
 
   await page.click("#undoBtn");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs[0].date === "${DAY}"`, "実績の日付が戻る");
+  await page.waitSaved((data) => data.workLogs[0].date === DAY, "実績の日付が戻る");
   assert.equal((await page.saved()).works.length, 1, "計画の行は変わらない");
-  // 実績だけの操作は、写しではなく、変更の記録で戻す（記録は、動かしたときと戻したときの 2 件。別の操作の ID）
-  const audit = (await page.saved()).audit;
-  assert.equal(audit.length, 2);
-  assert.notEqual(audit[1].op, audit[0].op);
+  // 実績だけの操作は、写しではなく、変更の記録で戻す（記録は、動かしたときと戻したときの 2 件。別の操作の ID）。
+  // ローカルの保存の記録の形で見る（本物の DB の記録は行ごとで、形が違う）
+  if (!DB_MODE) {
+    const audit = (await page.saved()).audit;
+    assert.equal(audit.length, 2);
+    assert.notEqual(audit[1].op, audit[0].op);
+  }
 
   await page.waitFor(`!document.getElementById("redoBtn").disabled`, "やり直すが使える");
   await page.click("#redoBtn");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs[0].date === ${JSON.stringify(moved)}`, "やり直し");
-  assert.equal((await page.saved()).audit.length, 3, "やり直しも、変更の記録で戻す");
+  await page.waitSaved((data) => data.workLogs[0].date === moved, "やり直し");
+  if (!DB_MODE) {
+    assert.equal((await page.saved()).audit.length, 3, "やり直しも、変更の記録で戻す");
+  }
   assert.deepEqual(page.errors, []);
 });
 
 test("実績の日付を動かしたあと、ほかの端末で同じ実績が変わったら、元に戻さずに知らせる", options, async () => {
   const DAY = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
   const data = seed(2);
-  data.plantings = [{ id: "pl1", plan_id: "p1", bed_id: "bed1", seq: 1, crop_id: "c1", crop_name: "試験菜", note: "" }];
-  data.works = [{ id: "w1", plan_id: "p1", block_id: null, planting_id: "pl1", work_type: "plant", seq: 1, plan_start: DAY, plan_end: DAY, detail: {}, note: "" }];
-  data.fields[0].active_plan_id = "p1";
+  data.plantings = [{ id: ID.pl1, plan_id: ID.p1, bed_id: ID.bed1, seq: 1, crop_id: ID.c1, crop_name: "試験菜", note: "" }];
+  data.works = [{ id: ID.w1, plan_id: ID.p1, block_id: null, planting_id: ID.pl1, work_type: "plant", seq: 1, plan_start: DAY, plan_end: DAY, detail: {}, note: "" }];
+  data.fields[0].active_plan_id = ID.p1;
   data.workLogs = [{
-    id: "log1", field_id: "f1", date: DAY, end_date: null, work_type: "plant", finishes: true, spec: {}, note: "", created_at: AT, inputs: [],
-    targets: [{ id: "t1", log_id: "log1", planting_id: "pl1", bed_id: "bed1", block_id: null, work_id: "w1", label: "", crop_name: "試験菜", area_m2: null, spray_l: null }],
+    id: ID.log1, field_id: ID.f1, date: DAY, end_date: null, work_type: "plant", finishes: true, spec: {}, note: "", created_at: AT, inputs: [],
+    targets: [{ id: ID.t1, log_id: ID.log1, planting_id: ID.pl1, bed_id: ID.bed1, block_id: null, work_id: ID.w1, label: "", crop_name: "試験菜", area_m2: null, spray_l: null }],
   }];
   await page.loadApp(data);
   await page.click('.tab-btn[data-view="schedule"]');
   await page.click('#ganttModes [data-gantt-mode="act"]');
   await page.waitFor(`document.querySelector("#gantt .gantt-actual-bar")`, "実績の帯");
   await page.drag("#gantt .gantt-actual-bar", 60);
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs[0].date !== "${DAY}"`, "実績の移動");
+  await page.waitSaved((data) => data.workLogs[0].date !== DAY, "実績の移動");
   await page.waitFor(`!document.getElementById("undoBtn").disabled`, "元に戻すが使える");
   // ほかの端末が、同じ実績のメモを変える（変更の記録も残る）
-  await page.run(`(() => {
-    const data = JSON.parse(localStorage.getItem("field_plan_local"));
-    const log = data.workLogs[0];
-    data.audit.push({ seq: data.audit.at(-1).seq + 1, op: crypto.randomUUID(), table: "workLogs", id: log.id, before: structuredClone(log) });
-    log.note = "ほかの端末のメモ";
-    localStorage.setItem("field_plan_local", JSON.stringify(data));
-  })()`);
+  if (DB_MODE) {
+    changeInDb(`update field.work_logs set note = 'ほかの端末のメモ' where id = '${ID.log1}';`);
+  } else {
+    await page.run(`(() => {
+      const data = JSON.parse(localStorage.getItem("field_plan_local"));
+      const log = data.workLogs[0];
+      data.audit.push({ seq: data.audit.at(-1).seq + 1, op: crypto.randomUUID(), table: "workLogs", id: log.id, before: structuredClone(log) });
+      log.note = "ほかの端末のメモ";
+      localStorage.setItem("field_plan_local", JSON.stringify(data));
+    })()`);
+  }
   const before = JSON.stringify((await page.saved()).workLogs);
   await page.click("#undoBtn");
   await page.waitFor(`/元に戻せませんでした: ほかの画面や端末で/.test(document.getElementById("saveStatus").textContent)`, "戻せないと知らせる");
@@ -223,7 +237,7 @@ const isSelected = (id) => `document.querySelector('#map polygon[data-shape="${i
 // 区域 z1 に区画 b1 と畝 bed1、区域 z2 は中身なしで、全体が重なっている
 async function openGroups() {
   const data = seed(1);
-  data.zones.push({ ...data.zones[0], id: "z2", shape: [[2, 2], [38, 2], [38, 18], [2, 18]] });
+  data.zones.push({ ...data.zones[0], id: ID.z2, shape: [[2, 2], [38, 2], [38, 18], [2, 18]] });
   await page.loadApp(data);
   await page.click("#mapEditBtn");
 }
@@ -232,40 +246,40 @@ const shapeX = async (table, id) => (await page.saved())[table].find((row) => ro
 
 test("圃場図: 中身のない区域を選ぶと最上段に見え、ドラッグで動き、押しても選んだまま", options, async () => {
   await openGroups();
-  const zone = await shapeX("zones", "z2");
-  const block = await shapeX("blocks", "b1");
-  await page.click('#shapeTree [data-shape="z2"]');
-  await page.waitFor(isSelected("z2"), "区域を選ぶ");
-  assert.equal(await drawnInOrder("z1", "b1", "bed1", "z2"), true);
+  const zone = await shapeX("zones", ID.z2);
+  const block = await shapeX("blocks", ID.b1);
+  await page.click(`#shapeTree [data-shape="${ID.z2}"]`);
+  await page.waitFor(isSelected(ID.z2), "区域を選ぶ");
+  assert.equal(await drawnInOrder(ID.z1, ID.b1, ID.bed1, ID.z2), true);
 
   await page.click("#map");
   await page.waitFor(`document.getElementById("deleteShapeBtn").textContent === "区域を削除"`, "選択の表示");
-  assert.equal(await page.run(isSelected("z2")), true, "押しても区域を選んだまま");
+  assert.equal(await page.run(isSelected(ID.z2)), true, "押しても区域を選んだまま");
 
   await page.drag("#map", 60);
   await page.click("#mapEditSave");
   await page.waitFor(`document.getElementById("mapEditStatus").textContent === "保存しました"`, "図の編集の保存");
-  assert.notEqual(await shapeX("zones", "z2"), zone);
-  assert.equal(await shapeX("blocks", "b1"), block, "ほかの区域の区画は動かない");
+  assert.notEqual(await shapeX("zones", ID.z2), zone);
+  assert.equal(await shapeX("blocks", ID.b1), block, "ほかの区域の区画は動かない");
   assert.deepEqual(page.errors, []);
 });
 
 test("圃場図: 区域を選ぶと、区域、区画、畝の順で最上段に見え、区画の上からも区域を動かせる", options, async () => {
   await openGroups();
-  const zone = await shapeX("zones", "z1");
-  const block = await shapeX("blocks", "b1");
-  await page.click('#shapeTree [data-shape="z1"]');
-  await page.waitFor(isSelected("z1"), "区域を選ぶ");
-  assert.equal(await drawnInOrder("z2", "z1", "b1", "bed1"), true);
+  const zone = await shapeX("zones", ID.z1);
+  const block = await shapeX("blocks", ID.b1);
+  await page.click(`#shapeTree [data-shape="${ID.z1}"]`);
+  await page.waitFor(isSelected(ID.z1), "区域を選ぶ");
+  assert.equal(await drawnInOrder(ID.z2, ID.z1, ID.b1, ID.bed1), true);
 
   await page.drag("#map", 60);
   await page.click("#mapEditSave");
   await page.waitFor(`document.getElementById("mapEditStatus").textContent === "保存しました"`, "図の編集の保存");
-  assert.notEqual(await shapeX("zones", "z1"), zone, "区域が動く");
-  assert.notEqual(await shapeX("blocks", "b1"), block, "中の区画も一緒に動く");
+  assert.notEqual(await shapeX("zones", ID.z1), zone, "区域が動く");
+  assert.notEqual(await shapeX("blocks", ID.b1), block, "中の区画も一緒に動く");
 
   await page.click("#map");
-  await page.waitFor(isSelected("b1"), "押すと、上に見える区画を選ぶ");
-  assert.equal(await drawnInOrder("z2", "z1", "b1", "bed1"), true, "区画を選んでも、区画と畝は最上段のまま");
+  await page.waitFor(isSelected(ID.b1), "押すと、上に見える区画を選ぶ");
+  assert.equal(await drawnInOrder(ID.z2, ID.z1, ID.b1, ID.bed1), true, "区画を選んでも、区画と畝は最上段のまま");
   assert.deepEqual(page.errors, []);
 });

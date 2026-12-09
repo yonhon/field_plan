@@ -2,7 +2,7 @@
 // 保存は ?local=1&strict=1 なので、保存の順序を誤ると、DB と同じように失敗する
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { findChrome, openBrowser } from "./browser.mjs";
+import { ID, findChrome, openBrowser } from "./browser.mjs";
 import { openDialog, seed, stripTools } from "./strip-tools.mjs";
 
 const options = { skip: findChrome() ? false : "Chrome が見つかりません" };
@@ -89,14 +89,14 @@ test("閉じる前: 保存が終わっていなければ確かめ、終わって
 // 次の操作を戻すと前の操作まで戻る（field.audit_log の op_id）
 test("畝を続けて 2 回動かす: 2 回目を押したときに 1 回目の位置を送り、2 回目の途中の位置は送らない", options, async () => {
   await openStrip(1);
-  const shapeOf = async () => JSON.stringify((await page.saved()).beds.find((item) => item.id === "bed1").shape);
+  const shapeOf = async () => JSON.stringify((await page.saved()).beds.find((item) => item.id === ID.bed1).shape);
   const before = await shapeOf();
-  await page.drag('.strip-bed[data-bed="bed1"]', 30);
+  await page.drag(`.strip-bed[data-bed="${ID.bed1}"]`, 30);
   let first = null;
   let later = null;
   // 保存を待たず（600 ms より前に）、同じ畝をもう一度動かし、押したまま止まる
-  await page.drag('.strip-bed[data-bed="bed1"]', 30, async () => {
-    await page.waitFor(`JSON.stringify(JSON.parse(localStorage.getItem("field_plan_local")).beds.find((item) => item.id === "bed1").shape) !== ${JSON.stringify(before)}`, "1 回目の位置の保存");
+  await page.drag(`.strip-bed[data-bed="${ID.bed1}"]`, 30, async () => {
+    await page.waitFor(`JSON.stringify(JSON.parse(localStorage.getItem("field_plan_local")).beds.find((item) => item.id === "${ID.bed1}").shape) !== ${JSON.stringify(before)}`, "1 回目の位置の保存");
     first = await shapeOf();
     // 自動保存の時間（600 ms）を過ぎても、押しているあいだの位置は送らない。時間は app/clock.js で進める
     await page.advance(900);
@@ -130,7 +130,7 @@ test("送り直しの途中に次の操作の保存が割り込む: 次の操作
   await failSaves("true");
   // 区域の名前を変える（区域の予約）
   await page.click('.tab-btn[data-view="map"]');
-  await page.click('#shapeTree [data-shape="z1"]');
+  await page.click(`#shapeTree [data-shape="${ID.z1}"]`);
   await page.waitFor(`document.getElementById("zoneName").offsetParent !== null`, "区域の名前の欄");
   await page.run(`(() => {
     const input = document.getElementById("zoneName");
@@ -152,7 +152,7 @@ test("送り直しの途中に次の操作の保存が割り込む: 次の操作
   await page.waitFor(`document.getElementById("saveStatus").textContent === "保存しました"`, "保存の完了");
   await new Promise((resolve) => setTimeout(resolve, 500));
   assert.equal(await savedWidth(), 200, "DB の畝幅も 200 cm");
-  assert.equal((await page.saved()).zones.find((zone) => zone.id === "z1").name, "北", "区域の名前は送り直しで保存される");
+  assert.equal((await page.saved()).zones.find((zone) => zone.id === ID.z1).name, "北", "区域の名前は送り直しで保存される");
   assert.deepEqual(page.errors, []);
 });
 

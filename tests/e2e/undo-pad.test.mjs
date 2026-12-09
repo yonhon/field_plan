@@ -2,7 +2,7 @@
 // 実行: node --test "tests/e2e/*.test.mjs"
 import { after, afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { findChrome, openBrowser } from "./browser.mjs";
+import { ID, findChrome, openBrowser } from "./browser.mjs";
 
 const AT = "2026-01-01T00:00:00Z";
 const AREA = [[0, 0], [40, 0], [40, 20], [0, 20]];
@@ -28,7 +28,7 @@ let page;
 
 before(async () => {
   if (!options.skip) {
-    page = await openBrowser();
+    page = await openBrowser({ uuidIds: true });
   }
 });
 
@@ -41,7 +41,8 @@ after(async () => {
 });
 
 const PLANS = "dialog.field-plans[open]";
-const nameOf = (id) => `JSON.parse(localStorage.getItem("field_plan_local")).plans.find((plan) => plan.id === "${id}").name`;
+// プランB の、保存された名前が name になるまで待つ
+const waitPlanName = (name, label) => page.waitSaved((data) => data.plans.find((plan) => plan.id === ID.p2).name === name, label);
 const openMenu = async () => {
   await page.click("#brandMenu");
   await page.waitFor(`!document.getElementById("userMenu").hidden`, "メニューが開く");
@@ -53,9 +54,9 @@ async function renamePlan(name) {
   await page.click('#userMenu [data-action="choose"]');
   await page.waitFor(`Boolean(document.querySelector("${PLANS} .fp-plan"))`, "圃場とプランの窓");
   await page.run(`window.prompt = () => ${JSON.stringify(name)}`);
-  await page.click(`${PLANS} [data-menu="plan:p2"]`);
+  await page.click(`${PLANS} [data-menu="plan:${ID.p2}"]`);
   await page.click(`${PLANS} .fp-menu [data-act="renamePlan"]`);
-  await page.waitFor(`${nameOf("p2")} === ${JSON.stringify(name)}`, "名前の保存");
+  await waitPlanName(name, "名前の保存");
   await page.click(`${PLANS} [data-act="close"]`);
   await page.waitFor(`!document.querySelector("${PLANS}")`, "窓が閉じる");
 }
@@ -84,7 +85,7 @@ test("スマホ: メニューの ↶ で 1 回だけ元に戻す。メニュー�
   await page.click('#userMenu [data-action="undo"]');
   await page.waitFor(`document.getElementById("userMenu").hidden`, "メニューが閉じる");
   await page.waitFor(`Boolean(document.querySelector("${PLANS}"))`, "窓が開く");
-  await page.waitFor(`${nameOf("p2")} === "プランB"`, "名前が戻る");
+  await waitPlanName("プランB", "名前が戻る");
   assert.deepEqual(page.errors, []);
 });
 
@@ -103,13 +104,13 @@ test("スマホ: 押しピンで小さな窓を出し、窓が開くと窓の中
   await page.waitFor(`!document.querySelector('.undo-pad [data-history="undo"]').disabled`, "押せるようになる");
   await page.click('.undo-pad [data-history="undo"]');
   await page.waitFor(`Boolean(document.querySelector("${PLANS}"))`, "窓が開く");
-  await page.waitFor(`${nameOf("p2")} === "プランB"`, "名前が戻る");
+  await waitPlanName("プランB", "名前が戻る");
   await page.waitFor(`Boolean(document.querySelector("${PLANS} .undo-pad"))`, "小さな窓は、窓の中に移る");
   assert.deepEqual(await where(), home, "窓の中でも、同じ所に同じ大きさで出る");
   // 窓を開いたまま、小さな窓でやり直す
   await page.waitFor(`!document.querySelector('.undo-pad [data-history="redo"]').disabled`, "やり直せる");
   await page.click('.undo-pad [data-history="redo"]');
-  await page.waitFor(`${nameOf("p2")} === "名前を変えたプラン"`, "やり直す");
+  await waitPlanName("名前を変えたプラン", "やり直す");
   await page.click(`${PLANS} [data-act="close"]`);
   await page.waitFor(`!document.querySelector("${PLANS}") && document.querySelector(".undo-pad")?.parentElement === document.body`, "窓を閉じると、元の場所に戻る");
   await page.click('.undo-pad [data-act="close"]');
