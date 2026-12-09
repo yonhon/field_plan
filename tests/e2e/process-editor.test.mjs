@@ -126,6 +126,36 @@ test("工程の計画: 畝を選んで作業を足し、キャンセルで捨て
   assert.deepEqual(page.errors, []);
 });
 
+// 作業は作付を作ったときの品目のひな形で入り、品目を選び直しても作り直さない（docs/decisions.md の「作付」）
+test("工程の計画: 作業のある作付の品目を選び直すと、作業は前の品目のままと書き添え、保存しても作業は変えない", options, async () => {
+  const data = seed();
+  data.crops.push({ id: ID.c2, name: "別の菜", mulch: true, bed_width_cm: 100, aisle_width_cm: 60 });
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="schedule"]');
+  await openFromBlock();
+  await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed1}`);
+  await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 1`, "畝 1 の作業");
+  const note = `document.querySelector("${DIALOG} .pe-planting .pe-notes")?.textContent || ""`;
+  assert.doesNotMatch(await page.run(note), /前の品目/, "選び直す前は出ない");
+
+  await setValue(`${DIALOG} .pe-planting [data-pe="crop"]`, ID.c2);
+  await page.waitFor(`(${note}).includes("作業は前の品目「試験菜」のままです")`, "前の品目のままと書き添える");
+  assert.match(await page.run(note), /「別の菜」に合わせるときは、この作付を削除して/);
+  assert.equal(await page.run(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length`), 1, "作業は作り直さない");
+  // 元の品目に戻すと消える
+  await setValue(`${DIALOG} .pe-planting [data-pe="crop"]`, ID.c1);
+  await page.waitFor(`!(${note}).includes("前の品目")`, "元の品目に戻すと消える");
+
+  await setValue(`${DIALOG} .pe-planting [data-pe="crop"]`, ID.c2);
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`!document.querySelector("${DIALOG}")`, "保存して閉じる");
+  await page.waitSaved((saved) => saved.plantings.find((item) => item.id === ID.pl1)?.crop_name === "別の菜", "品目が保存される");
+  const ridge = await savedWork(ID.w3);
+  assert.deepEqual([ridge.work_type, ridge.plan_start, ridge.plan_end], ["ridge", "2026-11-01", "2026-11-02"], "作業はそのまま");
+  assert.equal((await page.saved()).works.filter((work) => work.planting_id === ID.pl1).length, 2, "作業の数も変えない");
+  assert.deepEqual(page.errors, []);
+});
+
 test("工程の計画: 前の作付が続いている畝に作付を足すと、後の記録があれば止め、残る計画は確かめてから取りやめにする", options, async () => {
   const data = seed();
   // 作付 1 は収穫の計画が 12/31 まで。記録は 12/5 まで

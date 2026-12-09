@@ -114,6 +114,7 @@ export function startProcess({ blockId = null, plantingId = null, bedId = null }
     folded: new Set(), // たたんでいる作付
     memo: new Set(), // メモの欄を開いている作業
     adding: { cropId: "", mode: "plant", date: null }, // 次の作付を足す欄
+    cropFrom: new Map(), // 作業のある作付で品目を選び直したときの、元の品目 { id, name }。作業は元の品目のまま残るので、窓で知らせる
   };
   if (target?.kind === "block") {
     pd.blockId = target.id;
@@ -220,8 +221,24 @@ function arrangeHtml(owner) {
 
 // 持ち主に付いた指摘のうち、作業 1 件に結び付かないもの（日付のない作業の件数など）
 function ownerNotes(owner, problems) {
-  const mine = problems.filter((problem) => !problem.work_id && (owner.block_id ? problem.block_id === owner.block_id : problem.planting_id === owner.planting_id));
-  return mine.length ? `<ul class="pe-notes">${mine.map((problem) => `<li>⚠ ${escapeHtml(problem.message)}</li>`).join("")}</ul>` : "";
+  const mine = problems
+    .filter((problem) => !problem.work_id && (owner.block_id ? problem.block_id === owner.block_id : problem.planting_id === owner.planting_id))
+    .map((problem) => problem.message);
+  const changed = cropChangeNote(owner);
+  const notes = changed ? [changed, ...mine] : mine;
+  return notes.length ? `<ul class="pe-notes">${notes.map((message) => `<li>⚠ ${escapeHtml(message)}</li>`).join("")}</ul>` : "";
+}
+
+// 作業のある作付の品目を選び直すと、品目の名前だけが替わり、作業（マルチの有無、定植から収穫までの日数など）は元の品目のまま残る。
+// 作業を作り直すと、手で直した日付や、作業に付いた実績のつながりを黙って消すので、作り直さずに知らせる。
+// 作業も新しい品目に合わせるときは、作付を削除して足し直す（2026-12-09。docs/decisions.md の「作付」）
+function cropChangeNote(owner) {
+  const from = owner.planting_id && pd.cropFrom.get(owner.planting_id);
+  const planting = from && plantingOf(owner);
+  if (!planting?.crop_id || planting.crop_id === from.id) {
+    return "";
+  }
+  return `作業は前の品目「${from.name}」のままです（マルチの有無、定植から収穫までの日数など）。作業も「${planting.crop_name}」に合わせるときは、この作付を削除して、作付を追加し直してください。`;
 }
 
 function cardsHtml(owner, problems) {
@@ -598,6 +615,9 @@ export function processChange(event, rerender) {
   } else if (field === "crop") {
     const planting = plantingOf(owner);
     const crop = state().crops.find((item) => item.id === value);
+    if (worksOf(owner).length && !pd.cropFrom.has(planting.id)) {
+      pd.cropFrom.set(planting.id, { id: planting.crop_id, name: planting.crop_name });
+    }
     planting.crop_id = crop?.id || null;
     if (crop) {
       planting.crop_name = crop.name;
