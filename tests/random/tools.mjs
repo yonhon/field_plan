@@ -201,6 +201,9 @@ export async function perform(page, action) {
     await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "工程の計画の窓が閉じる");
     return { label: `畝 ${short(action.bed)} に作付を足す`, expectStatus: true };
   }
+  if (action.type.startsWith("process-")) {
+    return processAction(page, action);
+  }
   if (action.type === "undo") {
     await page.click("#undoBtn");
     return { label: "元に戻す", expectStatus: true };
@@ -216,6 +219,58 @@ export async function perform(page, action) {
     return { label: "読み直す", expectStatus: false };
   }
   throw new Error(`知らない操作: ${action.type}`);
+}
+
+// 入力の窓の工程の計画で、畝 1 本の作付を直す（書きかけを 1 つ直して保存する。process-cancel だけは捨てて閉じる）。
+// action.bed は畝の ID、action.planting は作付の ID、action.crop は品目の ID、action.date は定植・播種の日
+const DIALOG = "dialog.log-dialog[open]";
+async function processAction(page, action) {
+  await page.click('#blockHead [data-act="record"]');
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe="target"]'))`, "工程の計画の窓");
+  await page.setValue(`${DIALOG} [data-pe="target"]`, `bed:${action.bed}`);
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe="add-crop"]'))`, "畝の工程の計画");
+  const owner = `[data-owner="planting:${action.planting}"]`;
+  let label = "";
+  if (action.type === "process-add") {
+    // 品目を選ぶと日がその品目の初期値に戻るので、品目、基準、日の順に入れる
+    await page.setValue(`${DIALOG} [data-pe="add-crop"]`, action.crop);
+    await page.setValue(`${DIALOG} [data-pe="add-mode"]`, "plant");
+    await page.setValue(`${DIALOG} [data-pe="add-date"]`, action.date);
+    await page.click(`${DIALOG} [data-pe-act="add-planting"]`);
+    label = `畝 ${short(action.bed)} に作付を足す（${short(action.crop)}、定植 ${action.date}）`;
+  } else if (action.type === "process-delete") {
+    await page.click(`${DIALOG} [data-pe-act="delete-planting"]${owner}`);
+    label = `畝 ${short(action.bed)} の作付 ${short(action.planting)} を削除する`;
+  } else if (action.type === "process-arrange") {
+    // 基準は、人と同じく、違うときだけ選ぶ（選ぶと窓を描き直し、「並べ直す」の欄が閉じる。2026-12-09 に見つけた）。選んでから欄を開く
+    if ((await page.run(`document.querySelector('${DIALOG} [data-pe="arrange-mode"]${owner}').value`)) !== "plant") {
+      await page.setValue(`${DIALOG} [data-pe="arrange-mode"]${owner}`, "plant");
+    }
+    await page.click(`${DIALOG} .pe-planting${owner} details.pe-tools > summary`);
+    await page.setValue(`${DIALOG} [data-pe="arrange-date"]${owner}`, action.date);
+    await page.click(`${DIALOG} [data-pe-act="arrange"]${owner}`);
+    label = `畝 ${short(action.bed)} の作付 ${short(action.planting)} を、定植 ${action.date} で並べ直す`;
+  } else if (action.type === "process-crop" || action.type === "process-cancel") {
+    await page.setValue(`${DIALOG} [data-pe="crop"]${owner}`, action.crop);
+    // 選び直したあとの、その作付の書き添え（作業は前の品目のまま、など）
+    const note = await page.run(`document.querySelector('${DIALOG} .pe-planting${owner} .pe-notes')?.textContent || ""`);
+    label = `畝 ${short(action.bed)} の作付 ${short(action.planting)} の品目を ${short(action.crop)} に選び直す`;
+    if (action.type === "process-cancel") {
+      // 書きかけを捨てて閉じる。DB は変わらない
+      await page.click(`${DIALOG} .log-foot [data-act="close"]`);
+      await page.click('dialog.notice [data-action="delete"]');
+      await page.waitFor(`!document.querySelector("${DIALOG}")`, "捨てて閉じる");
+      return { label: `${label}が、キャンセルで捨てる`, expectStatus: false, note };
+    }
+    await page.click(`${DIALOG} [data-act="save"]`);
+    await page.waitFor(`!document.querySelector("${DIALOG}")`, "保存して閉じる");
+    return { label, expectStatus: true, note };
+  } else {
+    throw new Error(`知らない操作: ${action.type}`);
+  }
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`!document.querySelector("${DIALOG}")`, "保存して閉じる");
+  return { label, expectStatus: true };
 }
 
 // 元に戻すの見本。操作ごとに、前と後の DB の写し（と、使う側が持たせたいもの extra）を積み、
