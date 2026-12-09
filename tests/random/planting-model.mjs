@@ -17,7 +17,7 @@ export const typesOf = (cropName) => {
   return crop ? TYPES[crop.mulch ? "mulch" : "bare"] : null;
 };
 // 1 作目と 2 作目の定植日の窓。前の作付が続いているうちに次を足すと、取りやめの確かめが出るので、窓を離す
-const WINDOWS = ["2027-03-01", "2027-08-01"];
+export const WINDOWS = ["2027-03-01", "2027-08-01"];
 
 export const addDays = (iso, days) => {
   const date = new Date(`${iso}T00:00:00Z`);

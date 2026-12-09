@@ -1,4 +1,4 @@
-// Jev（TypeSafe）に、候補の中から 1 つを選ばせ、候補ごとの確率を受け取る小さな部品。tests/random/strip-compare.mjs が使う。
+// Jev（TypeSafe）に、候補の中から 1 つを選ばせ、候補ごとの確率を受け取る小さな部品。tests/random/strip-compare.mjs と planting-compare.mjs が使う。
 // npm の部品は使わず、fetch で https://api.typesafe.ai/v1/systemone を呼ぶ（jev-lint 0.10.0 の dist/jev.js と同じ形）。
 // キーは環境変数 TYPESAFE_API_KEY から読む。キーを出力や記録に書かない。送るのは試しのデータの画面の要約だけにする（本物の DB の中身は送らない）。
 // テストのファイルではない（直接は流さない）。使い方は docs/development.md の「操作を乱数で選んで流す」
