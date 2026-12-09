@@ -1,5 +1,47 @@
 # Supabase CLI の設定（Edge Functions の配備に使う）。プロジェクトは agri_db、inoo_farm と共用。
+# 下の [api] から [analytics] までは、手元の Supabase（bun x supabase start）だけの設定で、本番には効かない。
+# 本物の DB で通しテストを流すときに使う（docs/development.md の「本物の DB で通しテストを流す」）。
+# ほかのプロジェクトの手元の Supabase と同時に動かせるよう、ポートを初めの値（543xx）から 553xx にずらし、
+# 通しテストに要らない部品（studio、realtime、メール、Edge Functions、ログ、pooler）は動かさない
 project_id = "field_plan"
+
+[api]
+port = 55321
+schemas = ["public", "field"]
+extra_search_path = ["public", "extensions"]
+
+[db]
+port = 55322
+shadow_port = 55320
+major_version = 17
+
+[db.pooler]
+enabled = false
+
+[auth]
+site_url = "http://127.0.0.1"
+
+[auth.email]
+enable_confirmations = false
+
+[storage]
+# field.sql が storage.buckets と storage.objects のポリシーを作るので動かす
+enabled = true
+
+[realtime]
+enabled = false
+
+[studio]
+enabled = false
+
+[local_smtp]
+enabled = false
+
+[edge_runtime]
+enabled = false
+
+[analytics]
+enabled = false
 
 [functions.field-mcp]
 # claude.ai のコネクタは Supabase の JWT を送れないので、JWT 検証は無効にする。
@@ -19,3 +61,8 @@ verify_jwt = true
 # Google フォトで選んだ写真を画面に渡す（ブラウザーから直接読めないときの中継）。JWT の確かめは、プロジェクトの署名があるかを見るだけなので、
 # field.owners にいる利用者かどうかは、関数の中で確かめる（field-photos/index.ts の isOwner）
 verify_jwt = true
+
+[db.seed]
+# 手元の Supabase を作るとき（初めての start と db reset）に流す。本番の DB には流れない
+enabled = true
+sql_paths = ["./local/extensions.sql", "../sql/field.sql", "../sql/diary.sql"]

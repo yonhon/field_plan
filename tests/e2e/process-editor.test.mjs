@@ -2,28 +2,28 @@
 // 直すのは書きかけで、「保存する」でまとめて保存する。書きかけのままタブを替えたり閉じたりすると、捨ててよいかを確かめる
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { findChrome, openBrowser } from "./browser.mjs";
+import { ID, LOCAL_ONLY, findChrome, openBrowser, uid } from "./browser.mjs";
 
 const AT = "2026-01-01T00:00:00Z";
 const AREA = [[0, 0], [40, 0], [40, 20], [0, 20]];
-const bed = (seq) => ({ id: `bed${seq}`, plan_id: "p1", block_id: "b1", seq, shape: [[seq * 3, 2], [seq * 3 + 1, 2], [seq * 3 + 1, 18], [seq * 3, 18]], start_date: null, removed_on: null });
-const work = (id, owner, type, seq, start, end) => ({ id, plan_id: "p1", block_id: null, planting_id: null, ...owner, work_type: type, seq, plan_start: start, plan_end: end, note: "" });
+const bed = (seq) => ({ id: uid(`bed${seq}`), plan_id: ID.p1, block_id: ID.b1, seq, shape: [[seq * 3, 2], [seq * 3 + 1, 2], [seq * 3 + 1, 18], [seq * 3, 18]], start_date: null, removed_on: null });
+const work = (id, owner, type, seq, start, end) => ({ id, plan_id: ID.p1, block_id: null, planting_id: null, ...owner, work_type: type, seq, plan_start: start, plan_end: end, note: "" });
 
 // 区画 1 つに、区画の作業 2 件と、畝 2 本（畝 1 だけ作付と作業がある。畝 1 には管理作業の防除の計画もある）
 const seed = () => ({
-  fields: [{ id: "f1", name: "試験の圃場", outline: AREA, note: "", active_plan_id: "p1", created_at: AT }],
-  plans: [{ id: "p1", field_id: "f1", name: "プラン1" }],
-  zones: [{ id: "z1", plan_id: "p1", kind: "tillable", name: "", shape: AREA, created_at: AT }],
-  blocks: [{ id: "b1", plan_id: "p1", zone_id: "z1", name: "A", shape: [[1, 1], [39, 1], [39, 19], [1, 19]], start_date: null, end_date: null, created_at: AT }],
+  fields: [{ id: ID.f1, name: "試験の圃場", outline: AREA, note: "", active_plan_id: ID.p1, created_at: AT }],
+  plans: [{ id: ID.p1, field_id: ID.f1, name: "プラン1" }],
+  zones: [{ id: ID.z1, plan_id: ID.p1, kind: "tillable", name: "", shape: AREA, created_at: AT }],
+  blocks: [{ id: ID.b1, plan_id: ID.p1, zone_id: ID.z1, name: "A", shape: [[1, 1], [39, 1], [39, 19], [1, 19]], start_date: null, end_date: null, created_at: AT }],
   beds: [bed(1), bed(2)],
-  plantings: [{ id: "pl1", plan_id: "p1", bed_id: "bed1", seq: 1, crop_id: "c1", crop_name: "試験菜" }],
+  plantings: [{ id: ID.pl1, plan_id: ID.p1, bed_id: ID.bed1, seq: 1, crop_id: ID.c1, crop_name: "試験菜" }],
   works: [
-    work("w1", { block_id: "b1" }, "rotary", 1, "2026-10-01", "2026-10-01"),
-    work("w2", { block_id: "b1" }, "subsoil", 2, "2026-10-05", "2026-10-05"),
-    work("w3", { planting_id: "pl1" }, "ridge", 1, "2026-11-01", "2026-11-02"),
-    work("m1", { planting_id: "pl1" }, "spray", 2, "2026-11-20", "2026-11-20"),
+    work(ID.w1, { block_id: ID.b1 }, "rotary", 1, "2026-10-01", "2026-10-01"),
+    work(ID.w2, { block_id: ID.b1 }, "subsoil", 2, "2026-10-05", "2026-10-05"),
+    work(ID.w3, { planting_id: ID.pl1 }, "ridge", 1, "2026-11-01", "2026-11-02"),
+    work(ID.m1, { planting_id: ID.pl1 }, "spray", 2, "2026-11-20", "2026-11-20"),
   ],
-  crops: [{ id: "c1", name: "試験菜", mulch: false, bed_width_cm: 100, aisle_width_cm: 60 }],
+  crops: [{ id: ID.c1, name: "試験菜", mulch: false, bed_width_cm: 100, aisle_width_cm: 60 }],
 });
 
 const options = { skip: findChrome() ? false : "Chrome が見つかりません" };
@@ -40,7 +40,7 @@ after(async () => {
 });
 
 const DIALOG = "dialog.log-dialog[open]";
-const savedWork = (id) => page.run(`JSON.parse(localStorage.getItem("field_plan_local")).works.find((work) => work.id === "${id}") || null`);
+const savedWork = async (id) => (await page.saved()).works.find((work) => work.id === id) || null;
 const setValue = (selector, value) =>
   page.run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
 // 窓を閉じて、開いたときに積んだ履歴が取り消されるのを待つ。待たずに次のテストが読み直すと、
@@ -65,9 +65,9 @@ test("工程の計画: 区画の頭から開き、日付を直して、保存す
   assert.equal(await page.run(`document.querySelectorAll("${DIALOG} .pe-card").length`), 2);
 
   // 開始日を動かすと、日数を保って終了日も動く。保存するまでは、DB は変わらない
-  await setValue(`${DIALOG} .pe-card[data-id="w2"] [data-pe="plan_start"]`, "2026-10-08");
-  await page.waitFor(`document.querySelector('${DIALOG} .pe-card[data-id="w2"] [data-pe="plan_end"]').value === "2026-10-08"`, "終了日も動く");
-  assert.equal((await savedWork("w2")).plan_start, "2026-10-05");
+  await setValue(`${DIALOG} .pe-card[data-id="${ID.w2}"] [data-pe="plan_start"]`, "2026-10-08");
+  await page.waitFor(`document.querySelector('${DIALOG} .pe-card[data-id="${ID.w2}"] [data-pe="plan_end"]').value === "2026-10-08"`, "終了日も動く");
+  assert.equal((await savedWork(ID.w2)).plan_start, "2026-10-05");
 
   // 書きかけのまま実績のタブを押すと、捨ててよいかを確かめる。「入力を続ける」なら、そのまま
   await page.click(`${DIALOG} [data-act="kind"][data-kind="actual"]`);
@@ -78,8 +78,8 @@ test("工程の計画: 区画の頭から開き、日付を直して、保存す
 
   await page.click(`${DIALOG} [data-act="save"]`);
   await page.waitFor(`!document.querySelector("${DIALOG}")`, "保存して閉じる");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).works.find((work) => work.id === "w2").plan_start === "2026-10-08"`, "保存される");
-  assert.equal((await savedWork("w2")).plan_end, "2026-10-08");
+  await page.waitSaved((data) => data.works.find((work) => work.id === ID.w2).plan_start === "2026-10-08", "保存される");
+  assert.equal((await savedWork(ID.w2)).plan_end, "2026-10-08");
   assert.deepEqual(page.errors, []);
 });
 
@@ -89,57 +89,57 @@ test("工程の計画: 畝を選んで作業を足し、キャンセルで捨て
   await openFromBlock();
 
   // 畝 1 に作業を足して、キャンセル（捨てて閉じる）。DB は変わらない
-  await setValue(`${DIALOG} [data-pe="target"]`, "bed:bed1");
+  await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed1}`);
   await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 1`, "畝 1 の作業");
   await page.click(`${DIALOG} .pe-planting [data-pe-act="add-work"]`);
   await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 2`, "作業が増える");
   await page.click(`${DIALOG} .log-foot [data-act="close"]`);
   await page.click('dialog.notice [data-action="delete"]');
   await page.waitFor(`!document.querySelector("${DIALOG}")`, "捨てて閉じる");
-  assert.equal(await page.run(`JSON.parse(localStorage.getItem("field_plan_local")).works.filter((work) => work.planting_id === "pl1").length`), 2);
+  assert.equal((await page.saved()).works.filter((work) => work.planting_id === ID.pl1).length, 2);
 
   // 畝 1 の工程の作業を消して保存しても、カードに出ていない管理作業（防除）の計画は残る
   await openFromBlock();
-  await setValue(`${DIALOG} [data-pe="target"]`, "bed:bed1");
+  await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed1}`);
   await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 1`, "畝 1 の作業（防除は出ない）");
-  await page.click(`${DIALOG} .pe-card[data-id="w3"] [data-pe-act="delete"]`);
+  await page.click(`${DIALOG} .pe-card[data-id="${ID.w3}"] [data-pe-act="delete"]`);
   await page.click(`${DIALOG} [data-act="save"]`);
   await page.waitFor(`!document.querySelector("${DIALOG}")`, "保存して閉じる");
-  await page.waitFor(`!JSON.parse(localStorage.getItem("field_plan_local")).works.some((work) => work.id === "w3")`, "工程の作業が消える");
-  assert.ok(await savedWork("m1"), "防除の計画が残る");
+  await page.waitSaved((data) => !data.works.some((work) => work.id === ID.w3), "工程の作業が消える");
+  assert.ok(await savedWork(ID.m1), "防除の計画が残る");
 
   // 畝 2（作付なし）に、試験菜の作付を足して保存する。ひな形の作業が入る
   await openFromBlock();
-  await setValue(`${DIALOG} [data-pe="target"]`, "bed:bed2");
+  await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed2}`);
   await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe="add-crop"]'))`, "作付を足す欄");
-  await setValue(`${DIALOG} [data-pe="add-crop"]`, "c1");
+  await setValue(`${DIALOG} [data-pe="add-crop"]`, ID.c1);
   await page.click(`${DIALOG} [data-pe-act="add-planting"]`);
   await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting").length === 1`, "作付ができる");
   const cards = await page.run(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length`);
   assert.ok(cards > 3, `ひな形の作業: ${cards} 件`);
   await page.click(`${DIALOG} [data-act="save"]`);
   await page.waitFor(`!document.querySelector("${DIALOG}")`, "保存して閉じる");
-  await page.waitFor(
-    `(() => { const data = JSON.parse(localStorage.getItem("field_plan_local")); const planting = data.plantings.find((item) => item.bed_id === "bed2"); return Boolean(planting) && data.works.filter((work) => work.planting_id === planting.id).length === ${cards}; })()`,
-    "作付と作業が保存される"
-  );
+  await page.waitSaved((data) => {
+    const planting = data.plantings.find((item) => item.bed_id === ID.bed2);
+    return Boolean(planting) && data.works.filter((work) => work.planting_id === planting.id).length === cards;
+  }, "作付と作業が保存される");
   assert.deepEqual(page.errors, []);
 });
 
 test("工程の計画: 前の作付が続いている畝に作付を足すと、後の記録があれば止め、残る計画は確かめてから取りやめにする", options, async () => {
   const data = seed();
   // 作付 1 は収穫の計画が 12/31 まで。記録は 12/5 まで
-  data.works.push(work("w4", { planting_id: "pl1" }, "harvest", 3, "2026-11-10", "2026-12-31"));
+  data.works.push(work(ID.w4, { planting_id: ID.pl1 }, "harvest", 3, "2026-11-10", "2026-12-31"));
   data.workLogs = [{
-    id: "l1", field_id: "f1", date: "2026-12-05", end_date: null, work_type: "harvest", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
-    targets: [{ id: "t1", log_id: "l1", planting_id: "pl1", bed_id: "bed1", block_id: "b1", work_id: null, label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 10, spray_l: null }],
+    id: ID.l1, field_id: ID.f1, date: "2026-12-05", end_date: null, work_type: "harvest", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+    targets: [{ id: ID.t1, log_id: ID.l1, planting_id: ID.pl1, bed_id: ID.bed1, block_id: ID.b1, work_id: null, label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 10, spray_l: null }],
   }];
   await page.loadApp(data);
   await page.click('.tab-btn[data-view="schedule"]');
   await openFromBlock();
-  await setValue(`${DIALOG} [data-pe="target"]`, "bed:bed1");
+  await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed1}`);
   await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe="add-crop"]'))`, "作付を足す欄");
-  await setValue(`${DIALOG} [data-pe="add-crop"]`, "c1");
+  await setValue(`${DIALOG} [data-pe="add-crop"]`, ID.c1);
   await setValue(`${DIALOG} [data-pe="add-mode"]`, "forward");
 
   // 12/1 から: 前の作付に 12/5 の記録があるので、足さない
@@ -156,12 +156,12 @@ test("工程の計画: 前の作付が続いている畝に作付を足すと、
   await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("計画の作業 1 件（収穫）は、取りやめにします")`, "取りやめを確かめる");
   await page.click('dialog.notice[open] [data-action="delete"]');
   await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting").length === 2`, "作付ができる");
-  assert.equal((await savedWork("w4")).cancelled_on ?? null, null);
+  assert.equal((await savedWork(ID.w4)).cancelled_on ?? null, null);
   await page.click(`${DIALOG} [data-act="save"]`);
   await page.waitFor(`!document.querySelector("${DIALOG}")`, "保存して閉じる");
-  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).works.find((work) => work.id === "w4").cancelled_on === "2026-12-06"`, "収穫の計画を取りやめにする");
-  const saved = JSON.parse(await page.run(`localStorage.getItem("field_plan_local")`));
-  const added = saved.plantings.find((item) => item.bed_id === "bed1" && item.seq === 2);
+  await page.waitSaved((data) => data.works.find((work) => work.id === ID.w4).cancelled_on === "2026-12-06", "収穫の計画を取りやめにする");
+  const saved = await page.saved();
+  const added = saved.plantings.find((item) => item.bed_id === ID.bed1 && item.seq === 2);
   assert.equal(saved.works.filter((item) => item.planting_id === added.id).map((item) => item.plan_start).sort()[0], "2026-12-06");
   assert.deepEqual(page.errors, []);
 });
@@ -190,10 +190,10 @@ test("工程の計画: 何も変えずに閉じるときは確かめない。実
 test("工程の計画: 実績のある作業は、全体の一覧と同じく実績の日で無理を見る", options, async () => {
   const data = seed();
   // 畝立ては計画の日がなく、実績（11/1）だけある
-  data.works = [work("w3", { planting_id: "pl1" }, "ridge", 1, null, null), work("w4", { planting_id: "pl1" }, "harvest", 2, "2026-12-10", "2026-12-12")];
+  data.works = [work(ID.w3, { planting_id: ID.pl1 }, "ridge", 1, null, null), work(ID.w4, { planting_id: ID.pl1 }, "harvest", 2, "2026-12-10", "2026-12-12")];
   data.workLogs = [{
-    id: "l1", field_id: "f1", date: "2026-11-01", end_date: null, work_type: "ridge", finishes: true, spec: {}, note: "", created_at: AT,
-    targets: [{ id: "t1", log_id: "l1", planting_id: "pl1", bed_id: "bed1", block_id: null, work_id: "w3", label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 30, spray_l: null }],
+    id: ID.l1, field_id: ID.f1, date: "2026-11-01", end_date: null, work_type: "ridge", finishes: true, spec: {}, note: "", created_at: AT,
+    targets: [{ id: ID.t1, log_id: ID.l1, planting_id: ID.pl1, bed_id: ID.bed1, block_id: null, work_id: ID.w3, label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 30, spray_l: null }],
     inputs: [],
   }];
   await page.loadApp(data);
@@ -201,7 +201,7 @@ test("工程の計画: 実績のある作業は、全体の一覧と同じく実
   // 区画には作業がないので、カードではなく、相手を選ぶ欄が出るのを待つ
   await page.click('#blockHead [data-act="record"]');
   await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe="target"]'))`, "工程の計画のタブ");
-  await setValue(`${DIALOG} [data-pe="target"]`, "bed:bed1");
+  await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed1}`);
   await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 2`, "畝 1 の作業");
   assert.equal(await page.run(`document.querySelector("${DIALOG} .pe-planting").textContent.includes("日付の入っていない作業")`), false, "実績の日があるので、日付のない作業として数えない");
   await closeDialog();
@@ -214,11 +214,11 @@ const SAVING = 'document.body.classList.contains("schedule-saving")';
 const status = () => page.run('document.getElementById("saveStatus").textContent');
 const cardStart = (id) => page.run(`document.querySelector('${DIALOG} .pe-card[data-id="${id}"] [data-pe="plan_start"]').value`);
 
-test("工程の計画: 保存するを押すと、返事を待たずに窓を閉じ、返事までは窓の保存を止める", options, async () => {
+test("工程の計画: 保存するを押すと、返事を待たずに窓を閉じ、返事までは窓の保存を止める", { ...options, skip: options.skip || LOCAL_ONLY }, async () => {
   await page.loadApp(seed());
   await page.click('.tab-btn[data-view="schedule"]');
   await openFromBlock();
-  await setValue(`${DIALOG} .pe-card[data-id="w2"] [data-pe="plan_start"]`, "2026-10-08");
+  await setValue(`${DIALOG} .pe-card[data-id="${ID.w2}"] [data-pe="plan_start"]`, "2026-10-08");
   await slowSaves({ delay: 1500 });
   await page.click(`${DIALOG} [data-act="save"]`);
 
@@ -226,11 +226,11 @@ test("工程の計画: 保存するを押すと、返事を待たずに窓を閉
   await page.waitFor(`!document.querySelector("${DIALOG}")`, "返事を待たずに閉じる");
   assert.equal(await status(), "保存中…");
   assert.equal(await page.run(SAVING), true, "書き換えの操作を止めている");
-  assert.equal((await savedWork("w2")).plan_start, "2026-10-05", "まだ保存していない");
+  assert.equal((await savedWork(ID.w2)).plan_start, "2026-10-05", "まだ保存していない");
 
   // 返事の前に窓を開き直すと、直したあとの内容が出る。保存するは止めて、知らせる
   await openFromBlock();
-  assert.equal(await cardStart("w2"), "2026-10-08");
+  assert.equal(await cardStart(ID.w2), "2026-10-08");
   await page.click(`${DIALOG} [data-act="save"]`);
   assert.ok(await page.run(`Boolean(document.querySelector("${DIALOG}"))`), "止めたので窓は開いたまま");
   assert.match(await status(), /保存が終わってから操作してください/);
@@ -238,17 +238,17 @@ test("工程の計画: 保存するを押すと、返事を待たずに窓を閉
 
   // 返事のあと: 保存される
   await page.waitFor(`!${SAVING}`, "保存の返事");
-  assert.equal((await savedWork("w2")).plan_start, "2026-10-08");
+  assert.equal((await savedWork(ID.w2)).plan_start, "2026-10-08");
   assert.equal(await status(), "保存しました");
   await slowSaves({});
   assert.deepEqual(page.errors, []);
 });
 
-test("工程の計画: 保存に失敗したら知らせ、画面を保存されている内容に戻す", options, async () => {
+test("工程の計画: 保存に失敗したら知らせ、画面を保存されている内容に戻す", { ...options, skip: options.skip || LOCAL_ONLY }, async () => {
   await page.loadApp(seed());
   await page.click('.tab-btn[data-view="schedule"]');
   await openFromBlock();
-  await setValue(`${DIALOG} .pe-card[data-id="w2"] [data-pe="plan_start"]`, "2026-10-08");
+  await setValue(`${DIALOG} .pe-card[data-id="${ID.w2}"] [data-pe="plan_start"]`, "2026-10-08");
   await slowSaves({ delay: 300, fail: true });
   await page.click(`${DIALOG} [data-act="save"]`);
   await page.waitFor(`!document.querySelector("${DIALOG}")`, "返事を待たずに閉じる");
@@ -257,11 +257,11 @@ test("工程の計画: 保存に失敗したら知らせ、画面を保存され
   await page.waitFor(`!${SAVING}`, "読み直しを終える");
   await slowSaves({});
   await page.click('dialog.notice [data-action="close"]');
-  assert.equal((await savedWork("w2")).plan_start, "2026-10-05", "保存されていない");
+  assert.equal((await savedWork(ID.w2)).plan_start, "2026-10-05", "保存されていない");
 
   // 開き直すと、保存されている内容に戻っている
   await openFromBlock();
-  assert.equal(await cardStart("w2"), "2026-10-05");
+  assert.equal(await cardStart(ID.w2), "2026-10-05");
   await closeDialog();
   assert.deepEqual(page.errors, []);
 });

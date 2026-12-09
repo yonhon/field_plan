@@ -1,4 +1,6 @@
 // 通しテストの土台。app/ を配り、Chrome を画面なしで動かして、Chrome DevTools Protocol で操作する。
+// ふだんはローカルの保存（?local=1&strict=1）で動かす。環境変数 FIELD_PLAN_E2E_DB=local-supabase のときは、
+// 手元の Supabase（本物の DB）につなぎ、試しのユーザーでログインして動かす（tests/e2e/db.mjs）。
 // 依存を増やさないため、Node の標準の部品だけで書く
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -6,6 +8,24 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DB_MODE, USER, localSupabase, prepare, saved as savedInDb, seed } from "./db.mjs";
+
+export { DB_MODE };
+// 本物の DB では流せないテストに付ける（ローカルの保存の試験の設定で、保存を遅らせたり失敗させたりするテストなど）。
+// test(name, { skip: LOCAL_ONLY }, ...) のように使う
+export const LOCAL_ONLY = DB_MODE ? "ローカルの保存でだけ流すテスト" : false;
+
+// テストのデータの ID。本物の DB の ID の列は uuid なので、"w2" のような短い名前から決まる uuid にする
+// （"w2" → 00000000-0000-4000-8000-000000007732）。ローカルの保存でも同じ値で動く。
+// ID.w2 のように書く。名前は 6 文字まで
+export function uid(name) {
+  const hex = Buffer.from(name, "utf8").toString("hex");
+  if (hex.length > 12) {
+    throw new Error(`テストの ID の名前は 6 文字まで: ${name}`);
+  }
+  return `00000000-0000-4000-8000-${hex.padStart(12, "0")}`;
+}
+export const ID = new Proxy({}, { get: (_, name) => uid(String(name)) });
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "app");
 const LOCAL_KEY = "field_plan_local";
@@ -34,11 +54,21 @@ export function findChrome() {
   ].find((path) => path && existsSync(path));
 }
 
+// 本物の DB のときに配る config.js。手元の Supabase を指し、Google フォトのボタンは出さない（app/config.js は変えない）
+function localConfig() {
+  const { url, anonKey } = localSupabase();
+  return readFileSync(join(APP, "config.js"), "utf8")
+    .replace(/supabaseUrl: "[^"]*"/, `supabaseUrl: ${JSON.stringify(url)}`)
+    .replace(/supabaseAnonKey: "[^"]*"/, `supabaseAnonKey: ${JSON.stringify(anonKey)}`)
+    .replace(/googleClientId: "[^"]*"/, 'googleClientId: ""');
+}
+
 function serveApp() {
+  const config = DB_MODE ? localConfig() : null;
   const server = createServer((request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname)).replace(/^[\\/]+/, "") || "index.html";
     try {
-      const body = readFileSync(join(APP, path));
+      const body = config && path === "config.js" ? config : readFileSync(join(APP, path));
       response.writeHead(200, { "content-type": TYPES[extname(path)] || "application/octet-stream", "cache-control": "no-store" });
       response.end(body);
     } catch {
@@ -142,6 +172,9 @@ export async function openBrowser() {
 }
 
 async function launch() {
+  if (DB_MODE) {
+    prepare();
+  }
   const server = await serveApp();
   const profile = mkdtempSync(join(tmpdir(), "field-plan-e2e-"));
   const chrome = spawn(
@@ -157,9 +190,11 @@ async function launch() {
     await page.send("Page.enable");
     await page.send("Runtime.enable");
     // 外のサーバーが遅いと、フォントの読み込みが待たされて起動が遅れる。テストには要らないので読まない。
-    // supabase-js（app/vendor/）も、?local=1 では使わないので読まない（読むと、画面を開くたびに 0.1 秒ほど延びる）
+    // supabase-js（app/vendor/）も、?local=1 では使わないので読まない（読むと、画面を開くたびに 0.1 秒ほど延びる）。
+    // 本物の DB のときは supabase-js を読み、Service Worker は入れない（テストのたびに配る中身を読み直すよう）
     await page.send("Network.enable");
-    await page.send("Network.setBlockedURLs", { urls: ["*/vendor/*", "*fonts.googleapis.com*", "*fonts.gstatic.com*"] });
+    const fonts = ["*fonts.googleapis.com*", "*fonts.gstatic.com*"];
+    await page.send("Network.setBlockedURLs", { urls: DB_MODE ? [...fonts, "*/sw.js"] : ["*/vendor/*", ...fonts] });
   } catch (error) {
     page?.close();
     chrome.kill();
@@ -306,9 +341,20 @@ async function launch() {
     // 前のテストの画面に残った保存が、入れるデータを上書きしないよう、先にアプリではない画面へ移る
     await page.send("Page.navigate", { url: `${origin}/config.js` });
     await waitFor(`location.pathname === "/config.js" && document.readyState === "complete"`, "アプリから離れる");
-    const items = { ...stored, [LOCAL_KEY]: JSON.stringify(data) };
-    await run(`localStorage.clear(); Object.entries(${JSON.stringify(items)}).forEach(([key, value]) => localStorage.setItem(key, value))`);
-    await page.send("Page.navigate", { url: `${origin}/index.html?local=1&strict=1` });
+    if (DB_MODE) {
+      // 本物の DB: DB の中身を入れ替えてから開き、試しのユーザーでログインする
+      seed(data);
+      await run(`localStorage.clear(); Object.entries(${JSON.stringify(stored)}).forEach(([key, value]) => localStorage.setItem(key, value))`);
+      await page.send("Page.navigate", { url: `${origin}/index.html` });
+      await waitFor(`document.getElementById("loginView")?.hidden === false`, "ログインの窓");
+      await setValue("#loginEmail", USER.email);
+      await setValue("#loginPassword", USER.password);
+      await run(`document.getElementById("loginForm").requestSubmit()`);
+    } else {
+      const items = { ...stored, [LOCAL_KEY]: JSON.stringify(data) };
+      await run(`localStorage.clear(); Object.entries(${JSON.stringify(items)}).forEach(([key, value]) => localStorage.setItem(key, value))`);
+      await page.send("Page.navigate", { url: `${origin}/index.html?local=1&strict=1` });
+    }
     if (until === "fatalError") {
       await waitFor(`document.getElementById("fatalError")?.hidden === false`, "起動を止めた知らせ");
       page.errors.length = 0;
@@ -341,6 +387,22 @@ async function launch() {
     }
   };
 
+  // 保存された中身。ローカルの保存ならブラウザーの保存、本物の DB なら DB から読む（同じ形）
+  const saved = async () => (DB_MODE ? savedInDb() : run(`JSON.parse(localStorage.getItem(${JSON.stringify(LOCAL_KEY)}))`));
+
+  // 保存された中身が check を満たすまで待つ。ローカルの保存でも本物の DB でも使える
+  // 待つのは時間で区切る（本物の DB は 1 回読むのに 0.1 秒ほどかかり、回数で区切ると長く待つ）
+  const waitSaved = async (check, label) => {
+    const deadline = Date.now() + WAIT_MS;
+    while (Date.now() < deadline) {
+      if (check(await saved())) {
+        return;
+      }
+      await sleep(POLL_MS);
+    }
+    throw new Error(`待っても保存されませんでした: ${label}\n例外: ${page.errors.join(" / ") || "なし"}`);
+  };
+
   // 画面を開く。台帳と変更の履歴は、上のタブではなく、ロゴのメニューから開く
   const openView = async (view) => {
     if (view === "master" || view === "journal") {
@@ -369,6 +431,7 @@ async function launch() {
     errors: page.errors,
     // DevTools の命令をそのまま送る（ホイールやタッチなど、ほかの道具にない入力）
     send: (method, params) => page.send(method, params),
-    saved: () => run(`JSON.parse(localStorage.getItem(${JSON.stringify(LOCAL_KEY)}))`),
+    saved,
+    waitSaved,
   };
 }
