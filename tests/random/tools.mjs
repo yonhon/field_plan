@@ -51,7 +51,7 @@ const canonical = (value) =>
     : value && typeof value === "object"
       ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]))
       : value;
-const COMPARED = ["beds", "plantings", "works"];
+const COMPARED = ["beds", "plantings", "works", "workLogs"];
 export async function snapshot(page) {
   const data = await page.saved();
   return JSON.stringify(Object.fromEntries(COMPARED.map((table) => [table, canonical([...(data[table] || [])].sort((a, b) => (a.id < b.id ? -1 : 1)))])));
@@ -203,6 +203,9 @@ export async function perform(page, action) {
   }
   if (action.type.startsWith("process-")) {
     return processAction(page, action);
+  }
+  if (action.type.startsWith("log-")) {
+    return recordAction(page, action);
   }
   if (action.type === "undo") {
     await page.click("#undoBtn");
@@ -386,7 +389,7 @@ export async function readProcessDialog(page, counts) {
 // 縮めるときは、記録した並びの一部を外して最初から流し直し、同じ失敗が出れば外したままにする（delta debugging の簡単な形）
 
 // 失敗の種類。見込みとの違いの中身や ID は、縮めると変わるので比べない。届かない（目的のある版）は、縮めない
-const KINDS = ["結果が見込みと違う", "元に戻しても、操作の前と違う", "やり直しても、操作の後と違う", "読み直しただけで DB が変わった", "画面の畝と DB の畝が違う", "書き添えていない", "キャンセルしたのに DB が変わった", "例外", "失敗の知らせ", "保存が終わらない", "思わない窓が出た"];
+const KINDS = ["結果が見込みと違う", "元に戻しても、操作の前と違う", "やり直しても、操作の後と違う", "読み直しただけで DB が変わった", "画面の畝と DB の畝が違う", "書き添えていない", "回目と違う", "使用回数が DB と違う", "キャンセルしたのに DB が変わった", "例外", "失敗の知らせ", "保存が終わらない", "思わない窓が出た"];
 export function findingKind(error, action) {
   if (!(error instanceof Finding)) {
     return null;
@@ -503,4 +506,104 @@ export async function reportShrunk(page, checker, { list, error, runs }, file) {
   const log = [];
   await replayActions(page, checker, list, log);
   return [`縮めた並び（${list.length} 手、流し直し ${runs} 回）:`, ...log.filter((line) => /^\d+\./.test(line)).map((line) => `  ${line}`), `失敗: ${error?.message ?? "（再現しなかった）"}`, `この並びで流す: --replay ${file}`].join("\n");
+}
+
+// ---- 作業の実績（tests/random/record-goal.mjs） ----
+// 実績は、今日のタブの「最近の実績」から開いて直す。記録が多いと最近の数件しか出ないので、「すべて」にする
+const LOG = "dialog.log-dialog[open]";
+export async function openRecords(page) {
+  if (!(await page.run(`document.querySelector('.tab-btn[data-view="today"]').classList.contains("is-active")`))) {
+    await page.click('.tab-btn[data-view="today"]');
+  }
+  await page.click('.wt-tab[data-wtab="log"]');
+  await page.waitFor(`Boolean(document.getElementById("logList")?.checkVisibility())`, "最近の実績");
+  if (await page.run(`!document.getElementById("logToggle").hidden && document.getElementById("logToggle").textContent === "すべて"`)) {
+    await page.click("#logToggle");
+  }
+}
+
+// 入力と変更の両方の事件を出して値を入れる（日付の欄は、入れるたびに対象の一覧を描き直す）
+const typeValue = (page, selector, value) =>
+  page.run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+
+// 対象の畝のチップを、on（作付の ID の並び）と同じになるよう押す
+async function pickPlantings(page, on) {
+  const chips = await page.run(`[...document.querySelectorAll('${LOG} [data-act="bed"]')].map((chip) => [chip.dataset.id, chip.classList.contains("is-on")])`);
+  for (const [id, selected] of chips) {
+    if (selected !== on.includes(id)) {
+      await page.click(`${LOG} [data-act="bed"][data-id="${id}"]`);
+      await page.waitFor(`document.querySelector('${LOG} [data-act="bed"][data-id="${id}"]').classList.contains("is-on") === ${!selected}`, "畝を選ぶ");
+    }
+  }
+}
+
+// 防除のときに窓に出る「本剤 n 回目」。農薬の使用基準を読み終えるまで待つ
+const sprayNth = async (page) => {
+  await page.waitFor(`/本剤 \\d+ 回目/.test(document.querySelector('${LOG} .log-body').textContent)`, "本剤の何回目か");
+  return Number(/本剤 (\d+) 回目/.exec(await page.run(`document.querySelector('${LOG} .log-body').textContent`))[1]);
+};
+
+// 窓が閉じ、開いたときに積んだ履歴が取り消されるのを待つ。待たずに画面を移ると、取り消しが移動を戻す
+const closed = (page, label) => page.waitFor(`!document.querySelector("${LOG}") && history.state?.fieldPlanDialog !== true`, label);
+
+// action: log-add { kind（作業の種類）, date, on（作付の ID の並び） }、log-edit { log, date?, on? }、log-delete { log }。
+// 防除の記録を保存するときは、窓に出た「本剤 n 回目」を nth で返す
+async function recordAction(page, action) {
+  await openRecords(page);
+  let nth = null;
+  if (action.type === "log-add") {
+    await page.click("#logAddBtn");
+    await page.waitFor(`Boolean(document.querySelector('${LOG} [data-act="kind"][data-kind="actual"]'))`, "入力の窓");
+    await page.click(`${LOG} [data-act="kind"][data-kind="actual"]`);
+    await typeValue(page, `${LOG} [data-f="date"]`, action.date);
+    await page.click(`${LOG} [data-act="type"][data-code="${action.kind}"]`);
+    await pickPlantings(page, action.on);
+    if (action.kind === "spray") {
+      // 名前で探して選ぶ（使い方は 1 つなので、それに決まる）
+      await typeValue(page, `${LOG} [data-in="0"][data-k="name"]`, "試験");
+      await page.waitFor(`Boolean(document.querySelector('${LOG} [data-results="0"] [data-act="famic-pick"]'))`, "農薬の検索の結果");
+      await page.click(`${LOG} [data-results="0"] [data-act="famic-pick"]`);
+      // 作物名は、前に選んだものを覚えていれば選びが出ない。出たときだけ選ぶ
+      const CROP = `${LOG} [data-act="famic-crop"][data-i="0"]`;
+      await page.waitFor(`Boolean(document.querySelector('${CROP}')) || /本剤 \\d+ 回目/.test(document.querySelector('${LOG} .log-body').textContent)`, "作物名の選びか、本剤の何回目か");
+      if (await page.run(`Boolean(document.querySelector('${CROP}'))`)) {
+        await page.click(CROP);
+      }
+      nth = await sprayNth(page);
+    }
+    await page.click(`${LOG} [data-act="save"]`);
+    await closed(page, "保存して閉じる");
+    return { label: `${action.date} の${action.kind === "spray" ? "防除" : "除草"}の実績を入れる（${action.on.map(short).join("・")}）`, expectStatus: true, nth };
+  }
+  await page.click(`#logList li[data-log="${action.log}"]`);
+  await page.waitFor(`Boolean(document.querySelector('${LOG} [data-act="delete"]'))`, "実績の窓");
+  if (action.type === "log-delete") {
+    await page.click(`${LOG} [data-act="delete"]`);
+    await page.click('dialog.notice [data-action="delete"]');
+    await closed(page, "削除して閉じる");
+    return { label: `実績 ${short(action.log)} を消す`, expectStatus: true };
+  }
+  if (action.date) {
+    await typeValue(page, `${LOG} [data-f="date"]`, action.date);
+  }
+  if (action.on) {
+    await pickPlantings(page, action.on);
+  }
+  if (await page.run(`document.querySelector('${LOG} [data-act="type"].is-on')?.dataset.code === "spray"`)) {
+    nth = await sprayNth(page);
+  }
+  await page.click(`${LOG} [data-act="save"]`);
+  await closed(page, "保存して閉じる");
+  const what = [action.date && `日を ${action.date}`, action.on && `対象を ${action.on.map(short).join("・")}`].filter(Boolean).join("、");
+  return { label: `実績 ${short(action.log)} の${what}にする`, expectStatus: true, nth };
+}
+
+// 作付の詳細の「農薬の使用回数」の表で、本剤 name の回数。表がなければ 0。見たあとは、今日のタブの実績へ戻る
+export async function usageCount(page, plantingId, name) {
+  await page.run(`location.hash = "#detail/planting/${plantingId}"`);
+  await page.waitFor(`location.hash === "#detail/planting/${plantingId}" && !document.getElementById("plantingView").hidden && /農薬の使用回数/.test(document.getElementById("plantingView").textContent)`, "作付の詳細");
+  return page.run(`(() => {
+    const row = [...document.querySelectorAll("#plantingView .usage-table tr.usage-product")].find((tr) => tr.cells[0].textContent.includes(${JSON.stringify(name)}));
+    return row ? Number(row.cells[1].textContent) : 0;
+  })()`);
 }
