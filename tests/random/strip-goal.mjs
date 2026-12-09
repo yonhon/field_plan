@@ -4,66 +4,21 @@
 // 操作のたびに、粗い見本（畝ごとの左端と幅の cm、品目のあり・なし）で結果を予想して DB と比べ、最後に目的の配置になったかを見る。
 // strip.mjs と同じく、元に戻すと前の写しに戻ること、画面と DB の畝が同じこと、例外が出ないことも確かめる。
 // 普段の通しテストには入れない。実行: node tests/random/strip-goal.mjs [--seed 数] [--goals 目的の数] [--steps 1 つの目的の上限] [--verbose]
-import { DB_MODE, ID, findChrome, openBrowser } from "../e2e/browser.mjs";
+import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { seed } from "../e2e/strip-tools.mjs";
-import { Finding, checkBeds, fail, openSchedule, parseArgs, perform, randomTools, settle, short, snapshot, undoModel } from "./tools.mjs";
+import { AISLE, WIDTHS, compare, describe, expect, layout, newTarget, reached, toward } from "./bed-model.mjs";
+import { Finding, checkBeds, fail, openSchedule, parseArgs, perform, randomTools, settle, snapshot, undoModel } from "./tools.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 const SEED = Number(args.seed ?? Date.now() % 1000000);
 const STEPS = Number(args.steps ?? 80);
 const GOALS = Number(args.goals ?? 5);
 const VERBOSE = "verbose" in args;
-const { next, pick, pickWeighted } = randomTools(SEED);
+const random = randomTools(SEED);
+const { next, pick, pickWeighted } = random;
 const log = [];
 
-const WIDTHS = [60, 80, 100, 120];
-const AISLE = 60; // 足す畝の左の隙間（cm）。目的へ向かう操作も寄り道も、同じ隙間で足す
 const DETOUR = 0.3;
-// 見本の cm は、DB の m の小数を丸めたもの。丸めの違いは 1 cm まで許す
-const NEAR = 1;
-
-// 目的の配置。畝 3〜5 本、左から順に { width, crop }
-const newTarget = () => Array.from({ length: 3 + Math.floor(next() * 3) }, () => ({ width: pick(WIDTHS), crop: next() < 0.5 }));
-let target = [];
-const describe = (beds) => beds.map((bed) => `${bed.width}${bed.crop ? "菜" : ""}`).join(" ") || "（なし）";
-
-// DB の、表示日にある畝を左から並べる。試しの区画では畝は南北に長いので、左右は x（m）
-function layout(data, date) {
-  return (data.beds || [])
-    .filter((bed) => bed.plan_id === ID.p1 && !bed.removed_on && (!bed.start_date || bed.start_date <= date))
-    .map((bed) => {
-      const xs = bed.shape.map((point) => point[0]);
-      return {
-        id: bed.id,
-        left: Math.round(Math.min(...xs) * 100),
-        width: Math.round((Math.max(...xs) - Math.min(...xs)) * 100),
-        crop: (data.plantings || []).some((planting) => planting.bed_id === bed.id),
-      };
-    })
-    .sort((a, b) => a.left - b.left);
-}
-
-// 目的へ近づく操作。左から見て、最初に目的と違う畝を直す。目的の配置なら null
-function toward(beds) {
-  for (const [i, want] of target.entries()) {
-    const bed = beds[i];
-    if (!bed) {
-      return { type: "add", crop: want.crop, width: want.width, aisle: AISLE, count: 1 };
-    }
-    if (bed.crop && !want.crop) {
-      // 作付を外す操作は図にないので、畝ごと消す。最後の 1 本は消さず、先に右へ足す（畝がなくなると、次の畝の向きが変わる）
-      return beds.length > 1 ? { type: "delete", bed: bed.id } : { type: "add", crop: want.crop, width: want.width, aisle: AISLE, count: 1 };
-    }
-    if (!bed.crop && want.crop) {
-      return { type: "plant", bed: bed.id };
-    }
-    if (bed.width !== want.width) {
-      return { type: "widen", key: `width:${i}`, cm: want.width };
-    }
-  }
-  return beds.length > target.length ? { type: "delete", bed: beds.at(-1).id } : null;
-}
-
 // 寄り道。目的とは関係なく、今の画面でできる操作から選ぶ
 function detour(beds, now) {
   const choices = [["add", 3], ["widen", 3], ["reload", 1]];
@@ -89,46 +44,6 @@ function detour(beds, now) {
   return { type };
 }
 
-// 操作の結果の見込み（粗い見本）。元に戻す・やり直す・読み直すは、写しで確かめるので見込まない（null）
-function expect(beds, action, notice) {
-  if (action.type === "add") {
-    // 右端の畝の右から、隙間をあけて並ぶ。区画に入りきらなければ、入った本数だけ
-    const fitted = /入りません/.test(notice) ? 0 : Number(/入ったのは (\d+) 本/.exec(notice)?.[1] ?? action.count);
-    const added = [];
-    let right = Math.max(...beds.map((bed) => bed.left + bed.width));
-    for (let k = 0; k < fitted; k += 1) {
-      added.push({ left: right + action.aisle, width: action.width, crop: action.crop });
-      right += action.aisle + action.width;
-    }
-    return [...beds, ...added];
-  }
-  if (action.type === "delete") {
-    return beds.filter((bed) => bed.id !== action.bed);
-  }
-  if (action.type === "plant") {
-    return beds.map((bed) => (bed.id === action.bed ? { ...bed, crop: true } : bed));
-  }
-  if (action.type === "widen") {
-    // その畝の幅が変わり、右の畝は隙間を保ったまま同じだけずれる
-    const index = Number(action.key.split(":")[1]);
-    const delta = action.cm - beds[index].width;
-    return beds.map((bed, i) => (i === index ? { ...bed, width: action.cm } : i > index ? { ...bed, left: bed.left + delta } : bed));
-  }
-  return null;
-}
-
-function compare(expected, actual, label) {
-  const same =
-    expected.length === actual.length &&
-    expected.every((want, i) => Math.abs(want.left - actual[i].left) <= NEAR && Math.abs(want.width - actual[i].width) <= NEAR && want.crop === actual[i].crop);
-  if (!same) {
-    const show = (beds) => beds.map((bed) => `${bed.left}+${bed.width}${bed.crop ? "菜" : ""}`).join(" ");
-    fail(`${label}の結果が見込みと違う（左端+幅 cm、菜は作付あり）\n  見込み: ${show(expected)}\n  DB:     ${show(actual)}`);
-  }
-}
-
-const reached = (beds) => toward(beds) === null;
-
 async function main() {
   if (!findChrome()) {
     console.error("Chrome が見つかりません");
@@ -148,17 +63,17 @@ async function main() {
     let detours = 0;
 
     for (let goal = 1; goal <= GOALS; goal += 1) {
-      target = newTarget();
+      const target = newTarget(random);
       log.push(`== 目的 ${goal}: ${describe(target)}`);
       let steps = 0;
-      while (!reached(beds)) {
+      while (!reached(beds, target)) {
         steps += 1;
         total += 1;
         if (steps > STEPS) {
           fail(`${STEPS} 回で目的 ${goal} に届かない\n  目的: ${describe(target)}\n  今:   ${describe(beds)}`);
         }
         const away = next() < DETOUR;
-        const action = away ? detour(beds, now) : toward(beds);
+        const action = away ? detour(beds, now) : toward(beds, target);
         detours += away ? 1 : 0;
         const before = await snapshot(page);
         const { label, expectStatus } = await perform(page, action);
