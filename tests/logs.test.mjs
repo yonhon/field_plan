@@ -6,6 +6,7 @@ import {
   areaStandard,
   bedAreas,
   bedRemoval,
+  logsWithout,
   handoverChange,
   handoverGroup,
   compressedAxis,
@@ -1541,4 +1542,29 @@ test("畝をなくせるか、入れ替わる日: 区画から写した記録、
   // 育苗をする作付でも、畝に入る日（12/5）の防除は畝の作業
   const sown = { id: "h1", date: "2026-11-20", work_type: "nursery_sow", targets: [{ planting_id: "new" }] };
   assert.deepEqual(change([sown, { id: "h5", date: "2026-12-05", work_type: "spray", targets: [{ planting_id: "new" }] }]), { kind: "new-log", date: "2026-12-05" });
+});
+
+// 区画・畝・作付を消すときに、記録から対象を外す。ほかに対象がなければ記録ごと消す（app.js の畝の削除と、工程の計画の作付の削除）
+test("logsWithout: 消す区画・畝・作付を対象から外し、ほかに対象のない記録は消す記録に分ける", () => {
+  const target = (planting_id, bed_id, block_id = "b1") => ({ planting_id, bed_id, block_id });
+  const logs = [
+    { id: "only", targets: [target("p1", "bed1")] },
+    { id: "both", targets: [target("p1", "bed1"), target("p2", "bed2")] },
+    { id: "other", targets: [target("p2", "bed2")] },
+    { id: "block", targets: [target(null, null)] },
+    { id: "none", targets: [] },
+  ];
+  const byPlanting = logsWithout(logs, { plantingIds: ["p1"] });
+  assert.deepEqual(byPlanting.emptied.map((log) => log.id), ["only"]);
+  assert.deepEqual(byPlanting.changed.map((log) => [log.id, log.targets.map((item) => item.planting_id)]), [["both", ["p2"]]]);
+  assert.equal(byPlanting.count, 2);
+  assert.equal(logs[1].targets.length, 2, "元の記録は書き換えない");
+
+  // 畝で外すと、その畝の対象が外れる。区画で外すと、区画だけの対象と、その区画の畝の対象が外れる
+  assert.deepEqual(logsWithout(logs, { bedIds: ["bed2"] }).emptied.map((log) => log.id), ["other"]);
+  const byBlock = logsWithout(logs, { blockIds: ["b1"] });
+  assert.deepEqual(byBlock.emptied.map((log) => log.id), ["only", "both", "other", "block"]);
+  assert.equal(byBlock.changed.length, 0);
+  assert.deepEqual(logsWithout(logs, {}), { changed: [], emptied: [], count: 0 });
+  assert.deepEqual(logsWithout(null, { plantingIds: ["p1"] }), { changed: [], emptied: [], count: 0 });
 });

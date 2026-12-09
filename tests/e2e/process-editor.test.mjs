@@ -212,6 +212,52 @@ test("工程の計画: 実績のある作業がある作付は、品目を選び
   assert.deepEqual(page.errors, []);
 });
 
+// 実績のある作付を消すときは、畝の図で畝を消すときと同じく、記録から外すことを確かめる。消さないと、記録は作付のない記録として残り、
+// 同じ畝に入れ直した作付で農薬の使用回数が 0 から数え直しになる（2026-12-10。tests/random の作付と実績を混ぜる版を作る前の試しで見つけた）
+test("工程の計画: 実績のある作付を消すと、記録から外すことを確かめ、保存で記録を直す。元に戻すと記録も戻る", options, async () => {
+  const data = seed();
+  data.plantings.push({ id: ID.pl2, plan_id: ID.p1, bed_id: ID.bed2, seq: 1, crop_id: ID.c1, crop_name: "試験菜" });
+  const target = (log, planting, bed, n) => ({ id: ID[`t${log}${n}`], log_id: ID[log], planting_id: planting, bed_id: bed, block_id: ID.b1, work_id: null, label: "A", crop_name: "試験菜", area_m2: 30, spray_l: null });
+  const record = (log, date, targets) => ({ id: ID[log], field_id: ID.f1, date, end_date: null, work_type: "weed", finishes: false, spec: {}, note: "", created_at: AT, targets, inputs: [] });
+  data.workLogs = [
+    record("l1", "2026-11-03", [target("l1", ID.pl1, ID.bed1, 1)]),
+    record("l2", "2026-11-04", [target("l2", ID.pl1, ID.bed1, 1), target("l2", ID.pl2, ID.bed2, 2)]),
+    record("l3", "2026-11-05", [target("l3", ID.pl2, ID.bed2, 1)]),
+  ];
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="schedule"]');
+  await openFromBlock();
+  await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed1}`);
+  await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting").length === 1`, "畝 1 の作付");
+  const remove = `${DIALOG} [data-pe-act="delete-planting"][data-owner="planting:${ID.pl1}"]`;
+  await page.click(remove);
+  await page.waitFor(`Boolean(document.querySelector("dialog.notice[open]"))`, "確かめ");
+  assert.match(
+    await page.run(`document.querySelector("dialog.notice[open] .notice-text").textContent`),
+    /^作業の記録 2 件から、この作付を外します。そのうち、ほかに対象のない記録 1 件は、記録ごと消えます。外した記録は、この作付の農薬の使用回数にも数えなくなります。/
+  );
+  await page.click('dialog.notice [data-action="cancel"]');
+  await page.waitFor(`!document.querySelector("dialog.notice[open]")`, "確かめを閉じる");
+  assert.equal(await page.run(`document.querySelectorAll("${DIALOG} .pe-planting").length`), 1, "キャンセルなら消さない");
+
+  await page.click(remove);
+  await page.waitFor(`document.querySelector('dialog.notice[open] [data-action="delete"]')?.textContent === "作付を削除"`, "確かめ");
+  await page.click('dialog.notice [data-action="delete"]');
+  await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting").length === 0`, "窓から作付が消える");
+  assert.equal((await page.saved()).workLogs.length, 3, "保存するまでは記録を変えない");
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "保存して閉じる");
+  const shape = (saved) => saved.workLogs.map((log) => [log.id, log.targets.map((item) => item.planting_id)]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  await page.waitSaved((saved) => !saved.plantings.some((item) => item.id === ID.pl1) && saved.workLogs.length === 2, "作付と、ほかに対象のない記録が消える");
+  assert.deepEqual(shape(await page.saved()), [[ID.l2, [ID.pl2]], [ID.l3, [ID.pl2]]].sort((a, b) => (a[0] < b[0] ? -1 : 1)), "残る記録からは、消した作付を外す");
+
+  // 元に戻すと、作付と記録が両方戻る
+  await page.click("#undoBtn");
+  await page.waitSaved((saved) => saved.plantings.some((item) => item.id === ID.pl1) && saved.workLogs.length === 3, "作付と記録が戻る");
+  assert.deepEqual(shape(await page.saved()).find(([id]) => id === ID.l2)[1].sort(), [ID.pl1, ID.pl2].sort());
+  assert.deepEqual(page.errors, []);
+});
+
 // 基準を替えると窓を描き直す。前は「並べ直す」の欄が閉じ、日を入れるには開き直す必要があった（2026-12-09、tests/random/planting-goal.mjs で見つけた）
 test("工程の計画: 「並べ直す」の欄を開いて基準を替えても、欄は開いたまま。たたむと、描き直しても閉じたまま", options, async () => {
   await page.loadApp(seed());

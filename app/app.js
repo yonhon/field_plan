@@ -53,7 +53,7 @@ import { showUndoPad } from "./undo-pad.js";
 import { decorateIcons } from "./icons.js";
 import { holdRecords, initJournal, record, releaseRecords, renderJournal, saveJournalNow } from "./journal.js";
 import { handleLogDialogPop, initLogs, renderLogs } from "./log-view.js";
-import { areaChanges, bedRemoval, handoverChange, plantingOnDate, reareaTargets, withBlockShares } from "./logs.js";
+import { areaChanges, bedRemoval, handoverChange, logsWithout, plantingOnDate, reareaTargets, withBlockShares } from "./logs.js";
 import { initProcessEditor } from "./process-editor.js";
 import { initForecastEditor } from "./forecast-editor.js";
 import { initPlantingView, openPlantingDetail, plantingTarget, renderBlockRecord, renderPlantingDetail, renderWholeHead } from "./planting-view.js";
@@ -2233,7 +2233,7 @@ async function deleteSelectedShape() {
     block: () => `区画「${item.name}」を削除します。${beds.length ? `中の畝 ${beds.length} 本と、` : ""}この区画の日程も消えます。`,
     bed: () => "この畝を、最初からなかったことにします。この畝の作付と日程も消えます。\n収穫のあとで畝をなくすだけなら、「表示日で畝をなくす」を使ってください。",
   }[kind]();
-  const logs = logsWithout(blocks.map((block) => block.id), beds.map((bed) => bed.id));
+  const logs = logsWithoutShapes(blocks.map((block) => block.id), beds.map((bed) => bed.id));
   const logNote = logs.count
     ? `\n作業の記録 ${logs.count} 件から、${kind === "bed" ? "この畝" : "消える区画と畝"}を対象から外します。` +
       (logs.emptied.length ? `そのうち、ほかに対象のない記録 ${logs.emptied.length} 件は、記録ごと消えます。` : "") +
@@ -2249,7 +2249,7 @@ async function deleteSelectedShape() {
       (logs.count ? `（作業の記録 ${logs.count} 件から対象を外した）` : ""),
   });
   // 確かめているあいだに記録が変わっていることがあるので、数え直してから外す
-  const dropped = logsWithout(blocks.map((block) => block.id), beds.map((bed) => bed.id));
+  const dropped = logsWithoutShapes(blocks.map((block) => block.id), beds.map((bed) => bed.id));
   // 畝を最初からなかったことにするので、残る記録の畝の面積を、この畝のない並びで求め直す（隣の畝が広くなる）。
   // 区画や区域を消すときは、その区画の対象ごと外れるので、ほかの区画の面積は変わらない
   if (kind === "bed") {
@@ -2282,28 +2282,11 @@ async function deleteSelectedShape() {
   );
 }
 
-// 区画・畝を消すときに、それを対象にした作業の記録から、その対象を外した記録。
-// DB の外部キーに任せると、畝と作付の ID だけが空になった対象が残り、区画の記録に見えてしまう。
-// changed は対象を外した記録、emptied はほかに対象がなくなる記録（記録ごと消す）、count はその合計
-function logsWithout(blockIds, bedIds) {
-  const blocks = new Set(blockIds);
+// 区画・畝を消すときに、それを対象にした作業の記録から、その対象（と、消える畝の作付）を外した記録（logs.js の logsWithout）
+function logsWithoutShapes(blockIds, bedIds) {
   const beds = new Set(bedIds);
-  const plantings = new Set(state.plantings.filter((planting) => beds.has(planting.bed_id)).map((planting) => planting.id));
-  const gone = (target) => blocks.has(target.block_id) || beds.has(target.bed_id) || plantings.has(target.planting_id);
-  const changed = [];
-  const emptied = [];
-  for (const log of state.logs || []) {
-    if (!log.targets?.some(gone)) {
-      continue;
-    }
-    const targets = log.targets.filter((target) => !gone(target));
-    if (targets.length) {
-      changed.push({ ...log, targets });
-    } else {
-      emptied.push(log);
-    }
-  }
-  return { changed, emptied, count: changed.length + emptied.length };
+  const plantingIds = state.plantings.filter((planting) => beds.has(planting.bed_id)).map((planting) => planting.id);
+  return logsWithout(state.logs, { blockIds, bedIds, plantingIds });
 }
 
 // ---- 畝の形を直したとき、今までの記録の面積にも当てはめるか ----

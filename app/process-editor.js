@@ -22,7 +22,7 @@ import { cropLabel } from "./crops.js";
 import { confirmAction, notify } from "./dialog.js";
 import { record } from "./journal.js";
 import { ARRANGE_MODES, SCOPE_LABELS, currentActuals, isActivePlan, placeAroundPreps, problemWorks, runScheduleSave } from "./schedule-view.js";
-import { bedRemoval, withBlockShares } from "./logs.js";
+import { bedRemoval, logsWithout, withBlockShares } from "./logs.js";
 import { escapeHtml } from "./html.js";
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -557,6 +557,29 @@ async function addPlanting(rerender) {
   rerender();
 }
 
+// 作付を消す（書きかけ）。作業の記録がある作付なら、畝を消すときと同じく、記録から外すことを確かめる（2026-12-10）。
+// 記録は保存するときに直す（sendProcess）。確かめずに消すと、記録は残っても作付から外れ、同じ畝に入れ直した作付で、
+// 農薬の使用回数が 0 から数え直しになる
+async function deletePlanting(owner, rerender) {
+  const records = logsWithout(state().logs, { plantingIds: [owner.planting_id] });
+  if (records.count) {
+    const ok = await confirmAction({
+      message:
+        `作業の記録 ${records.count} 件から、この作付を外します。` +
+        (records.emptied.length ? `そのうち、ほかに対象のない記録 ${records.emptied.length} 件は、記録ごと消えます。` : "") +
+        "外した記録は、この作付の農薬の使用回数にも数えなくなります。保存するまでは、キャンセルで戻せます。",
+      name: `作付 ${plantingOf(owner)?.seq ?? ""}　${plantingOf(owner)?.crop_name || "品目なし"}`,
+      action: "作付を削除",
+    });
+    if (!ok || !pd) {
+      return;
+    }
+  }
+  pd.plantings = pd.plantings.filter((item) => item.id !== owner.planting_id);
+  pd.works = pd.works.filter((work) => work.planting_id !== owner.planting_id);
+  rerender();
+}
+
 // 写しを書き換えたら true（描き直す）。窓の外の操作は false
 export function processClick(event, rerender) {
   // 欄の開け閉めは、ブラウザーが開け閉めする。描き直しても同じになるよう、開いている持ち主を覚えておく
@@ -601,8 +624,8 @@ export function processClick(event, rerender) {
   } else if (act === "rebuild") {
     rebuildPlanting(owner);
   } else if (act === "delete-planting") {
-    pd.plantings = pd.plantings.filter((item) => item.id !== owner.planting_id);
-    pd.works = pd.works.filter((work) => work.planting_id !== owner.planting_id);
+    deletePlanting(owner, rerender);
+    return true;
   } else if (act === "add-planting") {
     addPlanting(rerender);
     return true;
@@ -731,9 +754,13 @@ function sendProcess() {
   const changedWorks = pd.works.filter((work) => pd.origWorks.get(work.id) !== JSON.stringify(work));
   const removedWorks = [...pd.origWorks.keys()].filter((id) => !pd.works.some((work) => work.id === id));
   const added = changedWorks.filter((work) => !pd.origWorks.has(work.id)).length;
+  // 消す作付を対象にした記録から、その対象を外す（ほかに対象がなければ記録ごと消す）。作付と作業を消す前に送る
+  const dropped = logsWithout(s.logs, { plantingIds: removedPlantings });
   const writes = [
     changedPlantings.length && store.upsert("plantings", changedPlantings),
     changedWorks.length && store.upsert("works", changedWorks),
+    ...dropped.emptied.map((log) => store.deleteLog(log.id)),
+    ...dropped.changed.map((log) => store.saveLog(log)),
     removedWorks.length && store.remove("works", removedWorks),
     removedPlantings.length && store.remove("plantings", removedPlantings),
   ].filter(Boolean);
@@ -743,11 +770,17 @@ function sendProcess() {
     s.plantings = [...s.plantings.filter((item) => item.bed_id !== pd.target.id), ...pd.plantings];
   }
   s.works = [...s.works.filter((work) => !pd.origWorks.has(work.id) && !gone.has(work.planting_id)), ...pd.works];
+  if (dropped.count) {
+    const emptied = new Set(dropped.emptied.map((log) => log.id));
+    const changed = new Map(dropped.changed.map((log) => [log.id, log]));
+    s.logs = (s.logs || []).filter((log) => !emptied.has(log.id)).map((log) => changed.get(log.id) || log);
+  }
   const parts = [
     added ? `追加 ${added} 件` : "",
     changedWorks.length - added ? `変更 ${changedWorks.length - added} 件` : "",
     removedWorks.length ? `削除 ${removedWorks.length} 件` : "",
     removedPlantings.length ? `作付の削除 ${removedPlantings.length} 件` : "",
+    dropped.count ? `作業の記録 ${dropped.count} 件から対象を外した` : "",
   ].filter(Boolean);
   record({
     kind: "work.process",

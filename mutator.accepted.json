@@ -235,6 +235,10 @@
     "reason": "等価: 計算した値が、上限・下限から 1e-9 ずらした値とちょうど同じときだけ違う。浮動小数の計算でその値にはならない。上限・下限そのものはテストしている",
     "where": "app/logs.js:514:11 per10a < row.liquid_min - 1e-9 -> per10a <= row.liquid_min - 1e-9"
   },
+  "pf0jjgjff6": {
+    "reason": "等価: logsWithout の、記録の一覧がないときの予備の || []。文字 1 つの並びに変えても、その要素は targets を持たないので、どの記録も対象を外す記録にならない（空の並びと同じ）",
+    "where": "app/logs.js:443:29 [] -> [\"Stryker was here!\"]"
+  },
   "qjgfo59rvh": {
     "reason": "等価: pesticideCounts が数えた登録番号は、同じ作付・同じ条件（農薬で登録番号がある）の繰り返しで、必ず productRows にも入る。?. と予備の [] は使われない",
     "where": "app/logs.js:469:33 ?. -> ."

@@ -429,6 +429,31 @@ export function shiftAfterActual(works, actuals) {
   };
 }
 
+// 区画・畝・作付を消すときに、それを対象にした作業の記録から、その対象を外した記録。
+// DB の外部キーに任せると、畝と作付の ID だけが空になった対象が残り、区画の記録に見えてしまう。
+// gone = { blockIds, bedIds, plantingIds }（省いたものは空。new Set(undefined) は空の集まり）。畝を消すときは、その畝の作付も
+// plantingIds に入れる。changed は対象を外した記録、emptied はほかに対象がなくなる記録（記録ごと消す）、count はその合計
+export function logsWithout(logs, { blockIds, bedIds, plantingIds }) {
+  const blocks = new Set(blockIds);
+  const beds = new Set(bedIds);
+  const plantings = new Set(plantingIds);
+  const gone = (target) => blocks.has(target.block_id) || beds.has(target.bed_id) || plantings.has(target.planting_id);
+  const changed = [];
+  const emptied = [];
+  for (const log of logs || []) {
+    if (!log.targets?.some(gone)) {
+      continue;
+    }
+    const targets = log.targets.filter((target) => !gone(target));
+    if (targets.length) {
+      changed.push({ ...log, targets });
+    } else {
+      emptied.push(log);
+    }
+  }
+  return { changed, emptied, count: changed.length + emptied.length };
+}
+
 // 畝を date でなくせるか。plantings はその畝の作付、logs は区画の記録を作付に付けた写し（withBlockShares の logs）。
 // date は畝がなくなる最初の日で、新しい区画へ引き継ぐ日。その日の作業（残渣処理など）は、古い畝の作業として認める。
 // 返り値は { last, future, cancel }。
