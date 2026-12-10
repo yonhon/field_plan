@@ -132,6 +132,35 @@ export function stuckWatch(describe) {
   };
 }
 
+// これまでの手と、その結果（古い順）。Jev は前の問いを覚えていない（docs/development.md の「Jev に次の手を選ばせて比べる」）ので、
+// 人なら覚えている経緯を state に入れて渡すために使う（mixed-compare.mjs の --history）。結果は、状態が変わったか、変わらなかったか、
+// 前と同じ状態に戻ったか（「3 手目のあとと同じ状態に戻った」）。状態は describe の文字で見分ける。読み方の手がかりは足さない
+export function trailKeeper(describe, start) {
+  const entries = [];
+  const firstSeen = new Map([[describe(start), 0]]);
+  return {
+    // 窓や欄を開くだけの手（DB は変わらない）
+    opened(step, text) {
+      entries.push({ step, action: text, result: "窓や欄を開いた（まだ何も変えていない）" });
+    },
+    done(step, text, before, after, shown = null) {
+      const key = describe(after);
+      let result;
+      if (key === describe(before)) {
+        result = "何も変わらなかった";
+      } else if (firstSeen.has(key)) {
+        const at = firstSeen.get(key);
+        result = at === 0 ? "始めの状態に戻った" : `${at} 手目のあとと同じ状態に戻った`;
+      } else {
+        result = "変わった";
+        firstSeen.set(key, step);
+      }
+      entries.push({ step, action: text, result, ...(shown ? { shown_on_screen: shown } : {}) });
+    },
+    list: () => entries,
+  };
+}
+
 // 種ごとの行の、1 つの選び方の手数。品目を選ぶだけの手と「並べ直す」を開くだけの手（mixed-compare.mjs の --split-crop、--split-arrange）は、
 // 決まりの手とそろえるために手数から外して添える
 export function cellOf(stats, limit) {

@@ -18,14 +18,16 @@
 // 断りの文が出て、作付や実績が変わるまで「画面に出た文」として渡し、直前の操作の欄にも断られたと添える。人と同じく、断られて決まりを知る
 // 形を試したもの。候補の文はふつうの追加と同じで、断られることは知らせない。試しでは、Jev は日付や品目を替えて断られる追加をくり返し、
 // 行き詰まる種が増えたので、既定では入れない（docs/jev-runs.md）
+// --history は、これまでの手と、その結果（変わった、変わらなかった、何手目のあとと同じ状態に戻った）を、古い順にすべて渡す（2026-12-10）。
+// Jev は前の問いを覚えていないので、人なら覚えている経緯を渡す（compare-core.mjs の trailKeeper）。直前の 3 手（recent_actions）はそのまま
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
 // 実行: TYPESAFE_API_KEY=... node tests/random/mixed-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen]
-//       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--split-arrange] [--with-refused] [--record ファイル] [--replay ファイル]
+//       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--split-arrange] [--with-refused] [--history] [--record ファイル] [--replay ファイル]
 import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { mixedChecker } from "./mixed-checker.mjs";
 import { BEDS, OFFSETS, describe, expect, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
 import { CROPS, addDays, typesOf } from "./planting-model.mjs";
-import { cellOf, jevAsker, judgeChoice, newStats, predict, printReport, rateText, ruleSteps, sameAction, stuckWatch } from "./compare-core.mjs";
+import { cellOf, jevAsker, judgeChoice, newStats, predict, printReport, rateText, ruleSteps, sameAction, stuckWatch, trailKeeper } from "./compare-core.mjs";
 import { Finding, fail, openRecords, parseArgs, perform, randomTools, readOpenDialog, readProcessDialog, snapshot } from "./tools.mjs";
 
 const args = parseArgs(process.argv.slice(2));
@@ -40,6 +42,7 @@ if (!["summary", "list", "screen"].includes(VIEW)) {
 const SPLIT = "split-crop" in args;
 const SPLIT_ARRANGE = "split-arrange" in args;
 const WITH_REFUSED = "with-refused" in args;
+const HISTORY = "history" in args;
 const WINDOWS = ["2026-03-01", "2026-08-01"];
 const windowOf = (iso) => (iso >= WINDOWS[1] ? 1 : 0);
 const NAMES = { weed: "除草", spray: "防除", harvest: "収穫" };
@@ -282,7 +285,7 @@ async function screenOf(page, model) {
   };
 }
 
-function jevState(model, target, now, recent, notes, shown, openDialog = null, openArrange = null) {
+function jevState(model, target, now, recent, notes, shown, openDialog = null, openArrange = null, trail = null) {
   const current = shown?.records_list_only
     ? {
         screen:
@@ -313,6 +316,7 @@ function jevState(model, target, now, recent, notes, shown, openDialog = null, o
     undo_available: now.undo,
     redo_available: now.redo,
     recent_actions: recent.slice(-3),
+    ...(trail ? { history: trail, history_note: "history は、これまでに打った手と、その結果（古い順。step は何手目か）。shown_on_screen は、その手で画面に出た文。" } : {}),
   };
 }
 const TASK =
@@ -346,6 +350,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
   const watch = stuckWatch(describe);
   let pending = null; // 品目を選んで開いている窓（--split-crop）{ bed, planting, crop, text, button }
   let arranging = null; // 開いている「並べ直す」の欄（--split-arrange）{ bed, planting, dates, which }
+  const trail = trailKeeper(describe, state.model); // これまでの手と結果（--history で Jev に渡す）
   while (!reached(state.model, target)) {
     if (stats.steps - stats.selects >= STEPS) {
       return stats;
@@ -370,7 +375,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
         lastShown = VIEW === "screen" ? await screenOf(page, model) : VIEW === "list" ? { records_list_only: await listOf(page) } : null;
       }
       const shown = lastShown;
-      const answer = await asker.ask(jevState(model, target, now, recent, notes, shown, pending?.text, arranging?.which), options);
+      const answer = await asker.ask(jevState(model, target, now, recent, notes, shown, pending?.text, arranging?.which, HISTORY ? trail.list() : null), options);
       chosen = list.find((item) => item.key === answer.choice);
       stats.cropOnly += chosen.action.type === "process-crop" ? 1 : 0;
       // 品目を選んで窓を開くだけの手（--split-crop）と、「並べ直す」を開くだけの手（--split-arrange）は、それ自体では近づきも離れもしないので、
@@ -412,6 +417,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
       const text = await readOpenDialog(page);
       pending = { ...chosen.action, text, button: text.includes("作り直す〕") };
       recent.push(chosen.text);
+      trail.opened(stats.steps, chosen.text);
       stats.selects += 1;
       stats.dialogSteps += 1;
       continue;
@@ -421,6 +427,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
       arranging = { ...chosen.action, which: plantingNames(model).get(chosen.action.planting) };
       log.push(`${state.count + 1}. ${arranging.which}の「並べ直す」を開く`);
       recent.push(chosen.text);
+      trail.opened(stats.steps, chosen.text);
       stats.selects += 1;
       continue;
     }
@@ -429,6 +436,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
     if (chosen.action.type === "arrange-cancel") {
       log.push(`${state.count + 1}. 並べ直さずに閉じる`);
       recent.push(chosen.text);
+      trail.done(stats.steps, chosen.text, model, model);
       watch.note(model, model);
       continue;
     }
@@ -445,6 +453,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
     }
     // 断られた手は、直前の操作の欄にそう添える（人は、断られたことを覚えている）
     recent.push(chosen.action.refused ? `${chosen.text}（アプリが断った）` : chosen.text);
+    trail.done(stats.steps, recent.at(-1), model, next.model, next.note);
     // 品目を選び直したときの書き添えと、作付を消すときの確かめの文は、次の 1 手だけ渡す。アプリの断りの文は、作付や実績が変わるまで渡し続ける
     // この手で窓に出た文だけ（mixed-checker.mjs の step が返す）。前はログの「    （」の行の最後を拾っていて、文の出ない手のあとも
     // 前の手（最初の作付を作るときを含む）の文や、窓を閉じた知らせ（tools.mjs の settle）を渡していた（2026-12-10 に直した）
