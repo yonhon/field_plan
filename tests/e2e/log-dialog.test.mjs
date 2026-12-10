@@ -558,6 +558,54 @@ test("実績を直す: 作付のただ 1 つの記録の日を早めても、そ
   assert.deepEqual(page.errors, []);
 });
 
+// 作付が畝に入る日は最初の実績の日（docs/decisions.md の「作付」）。実績の日を直しても対象の作付はそのまま残り、畝に入る日が変わることを
+// 窓で知らせる。前の作付の実績と重なる日には直せない。新しく入れる窓では、一覧に前の作付が出ているわけを添える（2026-12-11）
+test("実績を直す: 後の実績がある作付の実績を早めると、畝に入る日が変わると知らせて保存する。前の作付の実績と重なる日には直せない", options, async () => {
+  const DIALOG = "dialog.log-dialog[open]";
+  const data = seed();
+  // 畝 1 の試験菜（3/13 定植。10/16 に収穫）のあとに、別の作付（8/22 定植の計画）。後の作付の実績は 10/19 の収穫 2 件だけ
+  const work = (id, planting_id, work_type, date) => ({ id, plan_id: ID.p1, block_id: null, planting_id, work_type, seq: 1, plan_start: date, plan_end: date, note: "", batch_id: null, cancelled_on: null, detail: {} });
+  data.plantings.push({ id: ID.pn, plan_id: ID.p1, bed_id: ID.bed1, seq: 2, crop_id: null, crop_name: "別の菜" });
+  data.works = [work(ID.w1, ID.pl1, "plant", "2026-03-13"), work(ID.w2, ID.pn, "plant", "2026-08-22")];
+  const record = (log, date, planting, crop) => ({
+    id: ID[log], field_id: ID.f1, date, end_date: null, work_type: "harvest", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+    targets: [{ id: ID[`${log}t`], log_id: ID[log], planting_id: planting, bed_id: ID.bed1, block_id: null, work_id: null, label: `A 畝1 ${crop}`, crop_name: crop, area_m2: 3, spray_l: null }],
+  });
+  data.workLogs = [record("e1", "2026-10-19", ID.pn, "別の菜"), record("e2", "2026-10-19", ID.pn, "別の菜"), record("e3", "2026-10-16", ID.pl1, "試験菜")];
+  await page.loadApp(data);
+  await page.openView("today");
+  await page.click('.wt-tab[data-wtab="log"]');
+  await page.click(`#logList li[data-log="${ID.e1}"]`);
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-act="delete"]'))`, "実績の窓");
+  const picked = `JSON.stringify([...document.querySelectorAll('${DIALOG} [data-act="bed"].is-on')].map((chip) => chip.dataset.id))`;
+  const text = `document.querySelector("${DIALOG}").textContent`;
+
+  // 10/13 は、前の作付の 10/16 の収穫と重なる。作付は選ばれたままで、保存すると断る
+  await page.setValue(`${DIALOG} [data-f="date"]`, "2026-10-13");
+  await page.waitFor(`${picked} === ${JSON.stringify(JSON.stringify([ID.pn]))}`, "別の菜の作付が選ばれたまま");
+  assert.match(await page.run(text), /A 畝1 別の菜を 10\/13（火） から畝に入る扱いにすると、前の作付の 10\/16（金） までの実績と重なるため、この日には直せません。/);
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`document.getElementById("logError").textContent.includes("この日には直せません")`, "保存を断る");
+  assert.equal(await page.run(`Boolean(document.querySelector("${DIALOG}"))`), true, "窓は開いたまま");
+
+  // 10/17 なら重ならない。畝に入る日が 10/19 から 10/17 に変わると知らせて、保存する
+  await page.setValue(`${DIALOG} [data-f="date"]`, "2026-10-17");
+  await page.waitFor(`${text}.includes("この実績で、A 畝1 別の菜が畝に入る日が 10/19（月） から 10/17（土） に変わります。")`, "畝に入る日が変わると知らせる");
+  assert.equal(await page.run(picked), JSON.stringify([ID.pn]));
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "保存して窓が閉じる");
+  const saved = (await page.saved()).workLogs.find((log) => log.id === ID.e1);
+  assert.deepEqual([saved.date, saved.targets.map((target) => target.planting_id)], ["2026-10-17", [ID.pn]]);
+
+  // 新しく入れる窓で 10/14 にすると、一覧には前の作付が出ているわけを添える（別の菜は 10/17 から畝に入る扱い）
+  await page.click("#logAddBtn");
+  await page.click('dialog.log-dialog [data-act="kind"][data-kind="actual"]');
+  await page.setValue(`${DIALOG} [data-f="date"]`, "2026-10-14");
+  await page.setValue(`${DIALOG} [data-f="typeOther"]`, "harvest");
+  await page.waitFor(`${text}.includes("A 畝1 の次の作付（別の菜）は、最初の実績の日（10/17（土））から畝に入る扱いのため、この日の一覧には前の作付が出ています。")`, "前の作付が出ているわけ");
+  assert.deepEqual(page.errors, []);
+});
+
 // 実績の一覧の対象は、作付 1 つの記録なら畝まで出し、その畝に作付が 2 つ以上あれば何作目かを添える（同じ品目の作付を見分けるため）
 test("実績の一覧: 作付 1 つの記録は畝まで出し、作付が 2 つある畝では「作付 n」を添える。対象が 2 つ以上なら品目ごとの本数", options, async () => {
   const data = seed();

@@ -44,6 +44,54 @@ export function plantingStart(planting, works, logs = []) {
   return recorded || bedRange(works.filter((work) => work.planting_id === planting.id && !work.from_block))?.start || null;
 }
 
+// 計画の上ではもう畝にいる日なのに、最初の実績の日がまだ来ていないので、畝にいない扱いの作付（作付が畝に入る日は、実績があれば
+// 最初の実績の日。docs/decisions.md の「作付」）。入力の窓で、一覧に前の作付が出ているわけを添えるのに使う。返り値は [{ planting, start }]
+export function lateStarts({ plantings, works, logs }, date) {
+  return plantings
+    .map((planting) => ({
+      planting,
+      start: plantingStart(planting, works, logs),
+      planned: bedRange(works.filter((work) => work.planting_id === planting.id && !work.from_block))?.start,
+    }))
+    .filter((item) => item.planned && item.planned <= date && item.start > date)
+    .map(({ planting, start }) => ({ planting, start }));
+}
+
+// 実績の日を直したとき、その実績の対象の作付が畝に入る日の変わり方（docs/decisions.md の「作付」）。logs は直している実績を除いた実績、
+// before と after は直す前と後の実績。両方で対象にしている作付のうち、畝に入る日が変わるものを返す: [{ planting, from, to, conflict }]。
+// conflict は、前へ動かしたとき、同じ畝の前の作付の、畝でした実績のうち to より後まで続くものの、いちばん遅い終えた日（なければ null）。
+// あれば、前の作付がまだ畝にいる日と重なるので、直せない。後ろへ動かしたときは見ない（直す前からの重なりで、直してできたものでない）。
+// 区画から写した対象（from_block）は、plantingStart が数えないので、畝に入る日は変わらない
+export function startShifts({ plantings, works, logs }, before, after) {
+  const ids = (log) => new Set((log.targets || []).map((target) => target.planting_id));
+  const was = ids(before);
+  const result = [];
+  for (const id of ids(after)) {
+    const planting = plantings.find((item) => item.id === id);
+    if (!planting || !was.has(id)) {
+      continue;
+    }
+    const from = plantingStart(planting, works, [...logs, before]);
+    const to = plantingStart(planting, works, [...logs, after]);
+    if (from === to) {
+      continue;
+    }
+    result.push({ planting, from, to, conflict: to < from ? lastOnBedEnd(plantings, works, logs, planting, to) : null });
+  }
+  return result;
+}
+
+// 同じ畝の前の作付の、畝でした実績のうち date より後まで続くものの、いちばん遅い終えた日（なければ null）
+function lastOnBedEnd(plantings, works, logs, planting, date) {
+  const ends = plantings
+    .filter((item) => item.bed_id === planting.bed_id && item.seq < planting.seq)
+    .flatMap((item) => {
+      const start = plantingStart(item, works, logs);
+      return logs.filter((log) => onBedLog(log, start) && (log.targets || []).some((target) => target.planting_id === item.id && !target.from_block)).map(logEnd);
+    });
+  return ends.filter((end) => end > date).sort().at(-1) || null;
+}
+
 // 作付に、日付のある作業か記録が 1 つでもあるか（畝の外の作業と管理作業も含めて）
 const hasDates = (planting, works, logs) =>
   works.some((work) => work.planting_id === planting.id && work.plan_start) ||

@@ -3,6 +3,8 @@ import { test } from "./test-api.mjs";
 import assert from "node:assert/strict";
 import {
   AFTER_BED_DAYS,
+  lateStarts,
+  startShifts,
   areaStandard,
   bedAreas,
   bedRemoval,
@@ -1587,4 +1589,47 @@ test("recordTargetText: 作付 1 つの記録は記録した時点の名前、�
   assert.equal(recordTargetText([target(null, "A", "")], plantings), "A", "区画の記録は区画の名前");
   assert.equal(recordTargetText([target("p1", "", "試験菜")], plantings), "試験菜", "名前のない対象は品目名");
   assert.equal(recordTargetText([], plantings), "");
+});
+
+// 畝 b1 の次の作付 p2（ニンジン。定植の計画 5/10）に、6/20 の収穫の実績が 2 件ある（定植は記録していない）
+const harvest = (id, date, planting_id = "p2", work_type = "harvest") => ({ id, date, end_date: null, work_type, targets: [{ planting_id }] });
+
+test("計画では畝にいる日でも、最初の実績の日の前なら、畝にいない作付として返す", () => {
+  const logs = [harvest("h1", "2026-06-20"), harvest("h2", "2026-06-20")];
+  const late = (date, list = logs) => lateStarts({ plantings, works, logs: list }, date).map((item) => [item.planting.id, item.start]);
+  assert.deepEqual(late("2026-06-01"), [["p2", "2026-06-20"]]);
+  // 計画の日より前と、最初の実績の日からは返さない
+  assert.deepEqual(late("2026-05-09"), []);
+  assert.deepEqual(late("2026-05-10", []), []);
+  assert.deepEqual(late("2026-06-20"), []);
+  // 計画の日ちょうどで、実績がまだなら返す
+  assert.deepEqual(late("2026-05-10"), [["p2", "2026-06-20"]]);
+});
+
+test("実績の日を直すと、対象の作付が畝に入る日が変わる。前へ動かして前の作付の畝の実績と重なれば、その日を返す", () => {
+  const shifts = (logs, before, after) => startShifts({ plantings, works, logs }, before, after).map((item) => [item.planting.id, item.from, item.to, item.conflict]);
+  const h1 = harvest("h1", "2026-06-20");
+  const moved = harvest("h1", "2026-06-10");
+  // 2 件のうち 1 件を 6/10 に早めると、畝に入る日も 6/10 になる
+  assert.deepEqual(shifts([harvest("h2", "2026-06-20")], h1, moved), [["p2", "2026-06-20", "2026-06-10", null]]);
+  // 前の作付 p1 に 6/12 の収穫があれば重なる。6/10 ちょうど（入れ替わる日）は重ならない。何日かかかった実績は終えた日で見る
+  assert.deepEqual(shifts([harvest("p1h", "2026-06-12", "p1")], h1, moved), [["p2", "2026-06-20", "2026-06-10", "2026-06-12"]]);
+  assert.deepEqual(shifts([harvest("p1h", "2026-06-10", "p1")], h1, moved), [["p2", "2026-06-20", "2026-06-10", null]]);
+  assert.deepEqual(shifts([{ ...harvest("p1h", "2026-06-05", "p1"), end_date: "2026-06-15" }, harvest("p1x", "2026-06-11", "p1")], h1, moved), [["p2", "2026-06-20", "2026-06-10", "2026-06-15"]]);
+  // 畝の外の作業の実績は重ならない。別の畝の作付の実績も見ない
+  assert.deepEqual(shifts([harvest("p1n", "2026-06-12", "p1", "nursery_sow"), harvest("p3h", "2026-06-12", "p3")], h1, moved), [["p2", "2026-06-20", "2026-06-10", null]]);
+  // 対象が何本かある実績も、前の作付を対象にしていれば重なる。対象のない実績は見ない
+  assert.deepEqual(shifts([{ ...harvest("p1h", "2026-06-12", "p1"), targets: [{ planting_id: "p3" }, { planting_id: "p1" }] }, { id: "empty", date: "2026-06-13", work_type: "harvest" }], h1, moved), [["p2", "2026-06-20", "2026-06-10", "2026-06-12"]]);
+  // 区画から写した前の作付の対象は見ない
+  assert.deepEqual(shifts([{ ...harvest("p1h", "2026-06-12"), targets: [{ planting_id: "p1", from_block: true }] }], h1, moved), [["p2", "2026-06-20", "2026-06-10", null]]);
+  // 後ろへ動かすときは、前の作付の実績を見ない（直す前からの重なり）
+  assert.deepEqual(shifts([harvest("p1h", "2026-06-22", "p1")], h1, harvest("h1", "2026-06-25")), [["p2", "2026-06-20", "2026-06-25", null]]);
+  assert.deepEqual(shifts([harvest("p1h", "2026-06-28", "p1")], h1, harvest("h1", "2026-06-25")), [["p2", "2026-06-20", "2026-06-25", null]]);
+  // 対象のない実績を直しても、何も返さない
+  assert.deepEqual(shifts([], { id: "h1", date: "2026-06-20", work_type: "harvest" }, moved), []);
+  // 畝に入る日が変わらない作付と、直す前の対象になかった作付は返さない
+  assert.deepEqual(shifts([harvest("h2", "2026-06-01")], h1, moved), []);
+  assert.deepEqual(shifts([], h1, { ...moved, targets: [{ planting_id: "p3" }] }), []);
+  // 区画から写した対象は見ない
+  assert.deepEqual(shifts([], { ...h1, targets: [{ planting_id: "p2", from_block: true }] }, { ...moved, targets: [{ planting_id: "p2", from_block: true }] }), []);
 });

@@ -3,7 +3,7 @@
 import { WORK_COLORS, WORK_ITEMS, addDays, diffDays, isManagement, isOffBed, localToday, workName } from "./schedule.js";
 import { confirmAction, confirmDelete, notify } from "./dialog.js";
 import { record } from "./journal.js";
-import { AFTER_BED_DAYS, SPEC_FIELDS, blockPlantings, formatAmount, isBlockTarget, logEnd, perHoleScale, perHoleUnit, productAmount, recordTargetText, specText, splitByArea, targetChoices, withBlockShares, workActuals } from "./logs.js";
+import { AFTER_BED_DAYS, SPEC_FIELDS, blockPlantings, formatAmount, isBlockTarget, lateStarts, logEnd, perHoleScale, perHoleUnit, productAmount, recordTargetText, specText, splitByArea, startShifts, targetChoices, withBlockShares, workActuals } from "./logs.js";
 import * as famic from "./pesticide.js";
 import { draw } from "./draw.js";
 import { holesOf } from "./crops.js";
@@ -496,6 +496,8 @@ function makeDraft(log, preset) {
     blocks: new Set(),
     outside: isOffBed(type), // 畝にいない作付（これから畝に入る、畝を出た）の一覧を開いているか。畝の外の作業なら、初めから開く
     orphans: [], // 対象の一覧にない対象（畝や区画を消した記録など）。そのまま残す
+    // 直す実績の対象だった作付。日を直しても、選んだままなら一覧に残す（editedLog）
+    keep: new Set((log?.targets || []).filter((target) => target.planting_id && !target.from_block).map((target) => target.planting_id)),
     spray: {}, // 品目のまとまり（または区画）ごとの散布液の量（L）
     // 収穫で、畝ごとに量った収穫量（kg）。畝の ID → 量。入れていない畝には、収穫量の残りを面積の比で分ける（revenue.js の splitHarvest）
     harvest: Object.fromEntries((log?.targets || []).filter((target) => target.bed_id && num(target.harvest_kg) !== null).map((target) => [target.bed_id, num(target.harvest_kg)])),
@@ -504,7 +506,10 @@ function makeDraft(log, preset) {
     cancellable: open.works.map((work) => work.id), // 取りやめにできる計画の作業
   };
   if (targets.length) {
+    // 直す実績の対象の作付を、その日の一覧に出すため、選んだ形で一覧を求めてから選び直す（editedLog）
+    draft.plantings = new Set(draft.keep);
     const choices = currentChoices();
+    draft.plantings = new Set();
     const plantingIds = new Set(choices.crops.flatMap((group) => group.items.map((item) => item.planting_id)));
     const blockIds = new Set(choices.blocks.map((item) => item.block_id));
     for (const target of targets) {
@@ -611,9 +616,63 @@ function blankInput(kind) {
 // 作付がまだ畝に入っていない扱いになり、対象から外れた（2026-12-10。tests/random/mixed-compare.mjs のでたらめの選び方で見つけた）
 const otherLogs = () => (state().logs || []).filter((log) => log.id !== draft.id);
 
+// 直している実績を、いまの日と種類で、対象にしていた作付（選んだままのもの）に付けた形。新しく入れる実績と予定では null。
+// 日を直しても対象の作付は一覧に残り、直した日も、作付が畝に入る日の計算に入る（docs/decisions.md の「作付」。2026-12-11。
+// 前は直している実績を除いて一覧を求めたので、同じ作付に後の実績があると、その日より前へ直すと作付が一覧から外れ、保存できなかった）
+function editedLog() {
+  if (!draft.id || draft.kind !== "actual" || !draft.date) {
+    return null;
+  }
+  const ids = [...draft.keep].filter((id) => draft.plantings.has(id));
+  return ids.length ? { id: draft.id, date: draft.date, end_date: draft.end_date || null, work_type: draft.work_type, targets: ids.map((id) => ({ planting_id: id })) } : null;
+}
+
+// 対象の一覧を決めるときの実績
+function choiceLogs() {
+  const edited = editedLog();
+  return edited ? [...otherLogs(), edited] : otherLogs();
+}
+
 // 対象の一覧。作業の種類が畝を使わない作業（育苗の播種、管理作業など）なら、畝にいない作付（これから入る、出た）も入る
 function currentChoices() {
-  return targetChoices({ ...data, logs: otherLogs() }, draft.date || localToday(), draft.work_type);
+  return targetChoices({ ...data, logs: choiceLogs() }, draft.date || localToday(), draft.work_type);
+}
+
+// 実績の日を直して、対象の作付が畝に入る日が変わるもの（logs.js の startShifts）。直していないときは空
+function shiftsOfEdit() {
+  const edited = editedLog();
+  const saved = draft.id && (state().logs || []).find((log) => log.id === draft.id);
+  return edited && saved ? startShifts({ plantings: data.plantings, works: data.works, logs: otherLogs() }, saved, edited) : [];
+}
+
+// 作付の名前（一覧の名前。一覧になければ品目）
+function plantingLabel(planting, choices) {
+  const item = choices.crops.flatMap((group) => group.items).find((entry) => entry.planting_id === planting.id);
+  return item ? item.label : planting.crop_name || "（品目なし）";
+}
+
+// 前の作付の実績と重なって直せないときの文。重ならなければ空
+function shiftError(shift, choices) {
+  return shift.conflict
+    ? `${plantingLabel(shift.planting, choices)}を ${formatDay(shift.to)} から畝に入る扱いにすると、前の作付の ${formatDay(shift.conflict)} までの実績と重なるため、この日には直せません。`
+    : "";
+}
+
+// 作付が畝に入る日についての書き添え。実績の日を直して変わるときと、計画の上では畝にいる作付が、最初の実績の日がまだなので
+// 一覧に出ず、前の作付が出ているとき（作付が畝に入る日は最初の実績の日。docs/decisions.md の「作付」）
+function startNotes(choices) {
+  const notes = shiftsOfEdit().map(
+    (shift) => shiftError(shift, choices) || `この実績で、${plantingLabel(shift.planting, choices)}が畝に入る日が ${formatDay(shift.from)} から ${formatDay(shift.to)} に変わります。`
+  );
+  const now = choices.crops.filter((group) => group.when === "now").flatMap((group) => group.items);
+  for (const { planting, start } of lateStarts({ plantings: data.plantings, works: data.works, logs: choiceLogs() }, draft.date || localToday())) {
+    const item = now.find((entry) => entry.bed_id === planting.bed_id && entry.planting_id !== planting.id);
+    if (item) {
+      const bed = item.label.replace(` ${item.crop_name}`, "");
+      notes.push(`${bed} の次の作付（${planting.crop_name || "品目なし"}）は、最初の実績の日（${formatDay(start)}）から畝に入る扱いのため、この日の一覧には前の作付が出ています。`);
+    }
+  }
+  return notes.map((text) => `<p class="muted">${escapeHtml(text)}</p>`).join("");
 }
 
 // 選んでいる対象。品目で選ぶときは畝ごと（まとまりの key 付き）、区画で選ぶときは区画ごと
@@ -871,7 +930,7 @@ function targetSection(choices, area) {
         .join("、")}</p>`
     : "";
   return (
-    `<div class="log-section"><div class="log-section-head"><h3>対象</h3>${modes}</div>${list}${orphans}` +
+    `<div class="log-section"><div class="log-section-head"><h3>対象</h3>${modes}</div>${list}${orphans}${draft.mode === "blocks" ? "" : startNotes(choices)}` +
     `<p class="muted">${draft.mode === "blocks" ? "選んだ区画の面積" : "選んだ畝の面積（畝＋通路）"}: ${fmt(area)} ㎡</p></div>`
   );
 }
@@ -1789,6 +1848,12 @@ async function save() {
   const { log, targets, inputs } = buildLog();
   if (!targets.length) {
     showError("対象の畝か区画を選んでください。");
+    return;
+  }
+  const choices = currentChoices();
+  const shiftProblem = shiftsOfEdit().map((shift) => shiftError(shift, choices)).find(Boolean);
+  if (shiftProblem) {
+    showError(shiftProblem);
     return;
   }
   const holesError = perHoleError();

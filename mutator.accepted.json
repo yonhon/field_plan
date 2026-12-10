@@ -3,6 +3,10 @@
     "reason": "等価: usageTable の並び順（ingredientOrder）と上限・条件の入れ物は、pesticideCounts が数えた成分の名前でしか読まない。空の名前や余分な名前、重なった名前が入っても、表には出ない。条件の文の予備 \"\" を変えても \"(\" を含まない",
     "where": "app/logs.js:425:27 [] -> [\"Stryker was here!\"]"
   },
+  "12q1o784rpn": {
+    "reason": "lastOnBedEnd: 対象のない実績に補う配列を変えても、その要素の planting_id は undefined で、作付の ID と一致しないので結果は同じ",
+    "where": "app/logs.js:90:75 [] -> [\"Stryker was here!\"]"
+  },
   "14fzo3e1unh": {
     "reason": "等価: usageTable の並び順（ingredientOrder）と上限・条件の入れ物は、pesticideCounts が数えた成分の名前でしか読まない。空の名前や余分な名前、重なった名前が入っても、表には出ない。条件の文の予備 \"\" を変えても \"(\" を含まない",
     "where": "app/logs.js:444:32 [] -> [\"Stryker was here!\"]"
@@ -39,9 +43,17 @@
     "reason": "左右の軸は畝の向きの cos と sin から作るので、左右の差がちょうど 0.01 m になることは実際にはなく、1 cm の境目を含めても含めなくても並びは同じ",
     "where": "app/geometry.js:453:14 Math.abs(across) > 0.01 -> Math.abs(across) >= 0.01"
   },
+  "1br2oqlnw68": {
+    "reason": "startShifts: from === to の作付は直前の continue で飛ばすので、to < from と to <= from は同じ",
+    "where": "app/logs.js:79:49 to < from -> to <= from"
+  },
   "1d0s72jmbf0": {
     "reason": "等価: 使った量が 0 以下なら、基準の上限（0 以上）を超えることはなく、どちらでも指摘は出ない",
     "where": "app/logs.js:617:54 used.value <= 0 -> false"
+  },
+  "1d5qcrbck0i": {
+    "reason": "startShifts の ids: 対象のない実績に補う配列を変えても、作付の ID は undefined になり、plantings.find で当たらず飛ばすので結果は同じ",
+    "where": "app/logs.js:66:48 [] -> [\"Stryker was here!\"]"
   },
   "1gvdqqvc7ub": {
     "reason": "等価: 空白を除いたあとの文には改行がないので、\\(.* は $ を付けなくても末尾まで取る",

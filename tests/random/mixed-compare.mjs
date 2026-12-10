@@ -24,7 +24,7 @@
 // 実行: TYPESAFE_API_KEY=... node tests/random/mixed-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen]
 //       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--split-arrange] [--with-refused] [--history 手数] [--record ファイル] [--replay ファイル]
 import { mixedChecker } from "./mixed-checker.mjs";
-import { BEDS, OFFSETS, describe, expect, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
+import { BEDS, OFFSETS, describe, editable, expect, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
 import { CROPS, addDays, typesOf } from "./planting-model.mjs";
 import { host } from "./compare-host.mjs";
 import { ruleSteps, runCompare } from "./compare-core.mjs";
@@ -147,12 +147,10 @@ function candidates(model, target, now) {
     list.push({ action: { type: "log-delete", log: record.id }, text: `「最近の実績」で${which}を開き、「この実績を削除」で消す` });
     const planting = BEDS.flatMap((bed) => model.plantings[bed]).find((item) => item.id === record.on);
     if (planting && OFFSETS[record.type]) {
-      // 足す手と同じく、窓でその作付を選べる日だけ。直している記録は除いて数える（アプリの otherLogs と同じ）。前は絞らず、
-      // 同じ作付にもう 1 件後の記録があると、その日より前へ直す手を出し、アプリが断って止まった（種 19。2026-12-10）
-      const others = { ...model, records: model.records.filter((item) => item.id !== record.id) };
+      // アプリが直せる日だけ（mixed-model.mjs の editable）。前は絞らず、アプリが断る手を出して止まった（種 19。2026-12-10）
       for (const offset of OFFSETS[record.type]) {
         const date = addDays(planting.plant, offset);
-        if (date !== record.date && selectable(others, record.on, date, record.type)) {
+        if (date !== record.date && editable(model, record, date)) {
           list.push({ action: { type: "log-edit", log: record.id, date }, text: `「最近の実績」で${which}を開き、作業をした日を ${recordDay(date)} に直して保存する` });
         }
       }

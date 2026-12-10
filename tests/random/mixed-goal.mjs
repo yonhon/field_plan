@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { mixedChecker, plantingsOf } from "./mixed-checker.mjs";
-import { OFFSETS, describe, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
+import { OFFSETS, describe, editable, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
 import { CROPS, addDays } from "./planting-model.mjs";
 import { Finding, fail, findingKind, parseArgs, randomTools, replayActions, reportShrunk, shrinkTrail } from "./tools.mjs";
 
@@ -70,8 +70,15 @@ function detour(model, now) {
     return { type: "reload" };
   }
   if (type === "log-edit") {
-    const record = pick(model.records);
-    return { type, log: record.id, date: addDays(record.date, pick([-2, -1, 1, 2])) };
+    // アプリが直せる日だけ（前の作付の記録と重なる日には直せない。mixed-model.mjs の editable）
+    for (let tries = 0; tries < 5; tries += 1) {
+      const record = pick(model.records);
+      const date = addDays(record.date, pick([-2, -1, 1, 2]));
+      if (editable(model, record, date)) {
+        return { type, log: record.id, date };
+      }
+    }
+    return { type: "reload" };
   }
   if (type === "log-delete") {
     return { type, log: pick(model.records).id };

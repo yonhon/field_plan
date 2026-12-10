@@ -123,6 +123,25 @@ export function selectable(model, plantingId, date, type) {
   return next?.id === plantingId || (left && past.id === plantingId) ? "outside" : false;
 }
 
+// 記録の日を直せるか（アプリの log-view.js の editedLog と、logs.js の startShifts）。直しても対象の作付はそのまま残り、直した日も、
+// 作付が畝に入る日に数える。窓でその作付を選べる日（直した記録を含めて数える）で、前へ動かしたときは、同じ畝の前の作付の記録と
+// 重ならない（前の作付の記録が、新しい切り替わりの日より後にない）こと（2026-12-11 から）
+export function editable(model, record, date) {
+  const others = model.records.filter((item) => item.id !== record.id);
+  const moved = { ...model, records: [...others, { ...record, date }] };
+  if (!selectable(moved, record.on, date, record.type)) {
+    return false;
+  }
+  const list = model.plantings[BEDS.find((id) => model.plantings[id].some((item) => item.id === record.on))];
+  const planting = list.find((item) => item.id === record.on);
+  const to = startOf(moved, planting);
+  if (to >= startOf(model, planting)) {
+    return true;
+  }
+  const earlier = new Set(list.slice(0, list.indexOf(planting)).map((item) => item.id));
+  return !others.some((item) => earlier.has(item.on) && item.date > to);
+}
+
 // 作付ごとの使用回数（その作付を対象にした防除の記録の件数）と、収穫の計画につながった記録
 export const sprayCount = (records, plantingId, except = null) => records.filter((item) => item.type === "spray" && item.id !== except && item.on === plantingId).length;
 export const harvestState = (records, plantingId) => {
@@ -162,7 +181,7 @@ function recordToward(model, wants) {
       return { type: "log-delete", log: blocking.id };
     }
     const movable = records.find((item) => !used.has(item.id) && item.type === want.type && item.on === want.on && sameLink(item, want) && !wants.some((other) => same(item, other)));
-    if (movable) {
+    if (movable && editable(model, movable, want.date)) {
       return { type: "log-edit", log: movable.id, date: want.date };
     }
     if (!selectable(model, want.on, want.date, want.type)) {
