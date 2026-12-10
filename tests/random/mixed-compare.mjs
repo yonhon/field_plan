@@ -19,10 +19,10 @@
 // 形を試したもの。候補の文はふつうの追加と同じで、断られることは知らせない。試しでは、Jev は日付や品目を替えて断られる追加をくり返し、
 // 行き詰まる種が増えたので、既定では入れない（docs/jev-runs.md）
 // --history は、これまでの手と、その結果（変わった、変わらなかった、何手目のあとと同じ状態に戻った）を、古い順にすべて渡す（2026-12-10）。
-// Jev は前の問いを覚えていないので、人なら覚えている経緯を渡す（compare-core.mjs の trailKeeper）。直前の 3 手（recent_actions）はそのまま
+// --history N なら直近の N 手だけ渡す（手の番号は、通しのまま）。Jev は前の問いを覚えていないので、人なら覚えている経緯を渡す（compare-core.mjs の trailKeeper）。直前の 3 手（recent_actions）はそのまま
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
 // 実行: TYPESAFE_API_KEY=... node tests/random/mixed-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen]
-//       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--split-arrange] [--with-refused] [--history] [--record ファイル] [--replay ファイル]
+//       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--split-arrange] [--with-refused] [--history [手数]] [--record ファイル] [--replay ファイル]
 import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { mixedChecker } from "./mixed-checker.mjs";
 import { BEDS, OFFSETS, describe, expect, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
@@ -42,7 +42,11 @@ if (!["summary", "list", "screen"].includes(VIEW)) {
 const SPLIT = "split-crop" in args;
 const SPLIT_ARRANGE = "split-arrange" in args;
 const WITH_REFUSED = "with-refused" in args;
-const HISTORY = "history" in args;
+// 経緯として渡す手数。--history だけなら全部、--history N なら直近の N 手、付けなければ 0（渡さない）
+const HISTORY = "history" in args ? (args.history === undefined ? Infinity : Number(args.history)) : 0;
+if (!(HISTORY === Infinity || (Number.isInteger(HISTORY) && HISTORY >= 0))) {
+  throw new Error("--history は、手数（0 以上の整数）を付けるか、何も付けません（全部を渡す）");
+}
 const WINDOWS = ["2026-03-01", "2026-08-01"];
 const windowOf = (iso) => (iso >= WINDOWS[1] ? 1 : 0);
 const NAMES = { weed: "除草", spray: "防除", harvest: "収穫" };
@@ -316,7 +320,12 @@ function jevState(model, target, now, recent, notes, shown, openDialog = null, o
     undo_available: now.undo,
     redo_available: now.redo,
     recent_actions: recent.slice(-3),
-    ...(trail ? { history: trail, history_note: "history は、これまでに打った手と、その結果（古い順。step は何手目か）。shown_on_screen は、その手で画面に出た文。" } : {}),
+    ...(trail
+      ? {
+          history: trail,
+          history_note: `history は、${HISTORY === Infinity ? "これまでに打った手" : `直近の ${HISTORY} 手まで`}と、その結果（古い順。step は何手目か）。shown_on_screen は、その手で画面に出た文。`,
+        }
+      : {}),
   };
 }
 const TASK =
@@ -375,7 +384,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
         lastShown = VIEW === "screen" ? await screenOf(page, model) : VIEW === "list" ? { records_list_only: await listOf(page) } : null;
       }
       const shown = lastShown;
-      const answer = await asker.ask(jevState(model, target, now, recent, notes, shown, pending?.text, arranging?.which, HISTORY ? trail.list() : null), options);
+      const answer = await asker.ask(jevState(model, target, now, recent, notes, shown, pending?.text, arranging?.which, HISTORY ? trail.list().slice(-HISTORY) : null), options);
       chosen = list.find((item) => item.key === answer.choice);
       stats.cropOnly += chosen.action.type === "process-crop" ? 1 : 0;
       // 品目を選んで窓を開くだけの手（--split-crop）と、「並べ直す」を開くだけの手（--split-arrange）は、それ自体では近づきも離れもしないので、
