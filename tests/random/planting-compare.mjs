@@ -8,17 +8,34 @@
 // 操作のたびに、planting-goal.mjs と同じく見込み・元に戻す・画面と DB の畝を確かめる。寄り道はしない。
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
 // --view screen では、今の作付を要約の代わりに、窓に見えている文字で渡す（畝ごとに窓を開いて読み、何も変えずに閉じる）。
-// 実行: TYPESAFE_API_KEY=... node tests/random/planting-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen] [--drivers 決まり,Jev,でたらめ] [--record ファイル] [--replay ファイル]
+// 実行: TYPESAFE_API_KEY=... node tests/random/planting-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen] [--drivers 決まり,Jev,でたらめ] [--history 手数] [--record ファイル] [--replay ファイル]
 import { DB_MODE, ID, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { seed } from "../e2e/strip-tools.mjs";
 import { CROPS, WINDOWS, addDays, compare, describe, expect, newTarget, plantingLayout, reached, toward, typesOf } from "./planting-model.mjs";
-import { cellOf, jevAsker, judgeChoice, newStats, predict, printReport, rateText, ruleSteps, sameAction, stuckWatch } from "./compare-core.mjs";
+import {
+  cellOf,
+  historyFields,
+  historyLength,
+  historyText,
+  jevAsker,
+  judgeChoice,
+  newStats,
+  predict,
+  printReport,
+  rateText,
+  ruleSteps,
+  sameAction,
+  stuckWatch,
+  trailKeeper,
+} from "./compare-core.mjs";
 import { Finding, checkBeds, fail, openSchedule, parseArgs, perform, randomTools, readProcessDialog, settle, snapshot, undoModel } from "./tools.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 const FIRST = Number(args.seed ?? 1);
 const SEEDS = Number(args.seeds ?? 3);
 const STEPS = Number(args.steps ?? 25);
+// Jev に渡す経緯（これまでの手と結果）の手数。既定は全部（compare-core.mjs の historyLength）
+const HISTORY = historyLength(args);
 const DRIVERS = args.drivers ? String(args.drivers).split(",") : ["決まり", "Jev", "でたらめ"];
 // Jev に渡す今の作付。summary は DB から作った要約、screen は工程の計画の窓に見えている文字（畝ごとに窓を開いて読む）
 const VIEW = args.view ?? "summary";
@@ -92,7 +109,7 @@ const RULE = {
   },
 };
 
-function jevState(model, target, now, recent, notes, dialog) {
+function jevState(model, target, now, recent, notes, dialog, trail) {
   const works = (types) => types.map((type) => WORK_NAMES[type] || type);
   const show = (source, withTemplate) =>
     Object.fromEntries(
@@ -126,6 +143,7 @@ function jevState(model, target, now, recent, notes, dialog) {
     undo_available: now.undo,
     redo_available: now.redo,
     recent_actions: recent.slice(-3),
+    ...historyFields(trail, HISTORY),
   };
 }
 const TASK = "You operate this screen for a farmer. Choose the single next action that brings the plantings on screen closer to the goal: same plantings per bed in time order, same crop, same planting date, and works that match the crop.";
@@ -156,6 +174,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
   const history = undoModel();
   const stats = { ...newStats(), cropPicks: 0, rebuildPicks: 0 };
   const watch = stuckWatch(describe);
+  const trail = trailKeeper(describe, model);
   const recent = [];
   let notes = [];
   while (!reached(model, target)) {
@@ -177,7 +196,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
     } else {
       const options = Object.fromEntries(list.map((item) => [item.key, item.text]));
       const dialog = VIEW === "screen" ? await readProcessDialog(page, Object.fromEntries(BEDS.map((bed) => [bed, model[bed].length]))) : null;
-      const answer = await asker.ask(jevState(model, target, now, recent, notes, dialog), options);
+      const answer = await asker.ask(jevState(model, target, now, recent, notes, dialog, trail), options);
       chosen = list.find((item) => item.key === answer.choice);
       stats.cropPicks += chosen.action.type === "process-crop" ? 1 : 0;
       stats.rebuildPicks += chosen.action.type === "process-rebuild" ? 1 : 0;
@@ -217,6 +236,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
     if (page.errors.length) {
       fail(`例外: ${page.errors.join(" / ")}`);
     }
+    trail.done(stats.steps, chosen.text, model, actual, notes[0] ?? null);
     watch.note(model, actual);
     model = actual;
   }
@@ -229,7 +249,7 @@ async function main() {
     console.error("Chrome が見つかりません");
     process.exit(2);
   }
-  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の作付は ${VIEW === "screen" ? "窓の文字" : "要約"}${asker.replaying ? "、記録した Jev の答えで" : ""}。作付は 品目の頭 2 文字＋定植日、→ は後作、/ で畝を分ける`);
+  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の作付は ${VIEW === "screen" ? "窓の文字" : "要約"}、経緯は ${historyText(HISTORY)}${asker.replaying ? "、記録した Jev の答えで" : ""}。作付は 品目の頭 2 文字＋定植日、→ は後作、/ で畝を分ける`);
   const page = await openBrowser({ uuidIds: true });
   const findings = [];
   try {

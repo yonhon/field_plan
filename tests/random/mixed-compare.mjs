@@ -27,7 +27,22 @@ import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { mixedChecker } from "./mixed-checker.mjs";
 import { BEDS, OFFSETS, describe, expect, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
 import { CROPS, addDays, typesOf } from "./planting-model.mjs";
-import { cellOf, jevAsker, judgeChoice, newStats, predict, printReport, rateText, ruleSteps, sameAction, stuckWatch, trailKeeper } from "./compare-core.mjs";
+import {
+  cellOf,
+  historyFields,
+  historyLength,
+  historyText,
+  jevAsker,
+  judgeChoice,
+  newStats,
+  predict,
+  printReport,
+  rateText,
+  ruleSteps,
+  sameAction,
+  stuckWatch,
+  trailKeeper,
+} from "./compare-core.mjs";
 import { Finding, fail, openRecords, parseArgs, perform, randomTools, readOpenDialog, readProcessDialog, snapshot } from "./tools.mjs";
 
 const args = parseArgs(process.argv.slice(2));
@@ -42,11 +57,8 @@ if (!["summary", "list", "screen"].includes(VIEW)) {
 const SPLIT = "split-crop" in args;
 const SPLIT_ARRANGE = "split-arrange" in args;
 const WITH_REFUSED = "with-refused" in args;
-// 経緯として渡す手数。既定（付けない、または --history だけ）は全部、--history N なら直近の N 手、--history 0 で渡さない（2026-12-10 から既定は全部）
-const HISTORY = args.history === undefined ? Infinity : Number(args.history);
-if (!(HISTORY === Infinity || (Number.isInteger(HISTORY) && HISTORY >= 0))) {
-  throw new Error("--history には、渡す手数（0 以上の整数。0 で渡さない）を付けます。付けなければ全部を渡します");
-}
+// 経緯として渡す手数（compare-core.mjs の historyLength。既定は全部）
+const HISTORY = historyLength(args);
 const WINDOWS = ["2026-03-01", "2026-08-01"];
 const windowOf = (iso) => (iso >= WINDOWS[1] ? 1 : 0);
 const NAMES = { weed: "除草", spray: "防除", harvest: "収穫" };
@@ -289,7 +301,7 @@ async function screenOf(page, model) {
   };
 }
 
-function jevState(model, target, now, recent, notes, shown, openDialog = null, openArrange = null, trail = null) {
+function jevState(model, target, now, recent, notes, shown, openDialog, openArrange, trail) {
   const current = shown?.records_list_only
     ? {
         screen:
@@ -320,12 +332,7 @@ function jevState(model, target, now, recent, notes, shown, openDialog = null, o
     undo_available: now.undo,
     redo_available: now.redo,
     recent_actions: recent.slice(-3),
-    ...(trail
-      ? {
-          history: trail,
-          history_note: `history は、${HISTORY === Infinity ? "これまでに打った手" : `直近の ${HISTORY} 手まで`}と、その結果（古い順。step は何手目か）。shown_on_screen は、その手で画面に出た文。`,
-        }
-      : {}),
+    ...historyFields(trail, HISTORY),
   };
 }
 const TASK =
@@ -384,7 +391,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
         lastShown = VIEW === "screen" ? await screenOf(page, model) : VIEW === "list" ? { records_list_only: await listOf(page) } : null;
       }
       const shown = lastShown;
-      const answer = await asker.ask(jevState(model, target, now, recent, notes, shown, pending?.text, arranging?.which, HISTORY ? trail.list().slice(-HISTORY) : null), options);
+      const answer = await asker.ask(jevState(model, target, now, recent, notes, shown, pending?.text, arranging?.which, trail), options);
       chosen = list.find((item) => item.key === answer.choice);
       stats.cropOnly += chosen.action.type === "process-crop" ? 1 : 0;
       // 品目を選んで窓を開くだけの手（--split-crop）と、「並べ直す」を開くだけの手（--split-arrange）は、それ自体では近づきも離れもしないので、
@@ -486,7 +493,7 @@ async function main() {
     console.error("Chrome が見つかりません");
     process.exit(2);
   }
-  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の状態は ${{ summary: "要約", list: "作付は要約、実績は一覧の文字", screen: "画面の文字" }[VIEW]}、経緯は ${HISTORY === Infinity ? "全部" : HISTORY === 0 ? "渡さない" : `直近の ${HISTORY} 手`}${asker.replaying ? "、記録した Jev の答えで" : ""}`);
+  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の状態は ${{ summary: "要約", list: "作付は要約、実績は一覧の文字", screen: "画面の文字" }[VIEW]}、経緯は ${historyText(HISTORY)}${asker.replaying ? "、記録した Jev の答えで" : ""}`);
   const page = await openBrowser({ uuidIds: true });
   const findings = [];
   const strays = new Map(); // 全部の種の、Jev の近づかない手の種類ごとの回数

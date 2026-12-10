@@ -3,17 +3,19 @@
 // Jev が近づかない手を選んだ所や、どの手にも自信がなかった所を、画面の作りの見直し候補として出す（人が見て判断する）。
 // 寄り道はしない。操作のたびに、strip-goal.mjs と同じく見込み・元に戻す・画面と DB の畝を確かめる。
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
-// 実行: TYPESAFE_API_KEY=... node tests/random/strip-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--record ファイル] [--replay ファイル]
+// 実行: TYPESAFE_API_KEY=... node tests/random/strip-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--history 手数] [--record ファイル] [--replay ファイル]
 import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { seed } from "../e2e/strip-tools.mjs";
 import { AISLE, WIDTHS, compare, describe, distance, expect, layout, newTarget, reached, toward } from "./bed-model.mjs";
-import { cellOf, jevAsker, judgeChoice, newStats, predict, printReport, rateText, sameAction } from "./compare-core.mjs";
+import { cellOf, historyFields, historyLength, historyText, jevAsker, judgeChoice, newStats, predict, printReport, rateText, sameAction, trailKeeper } from "./compare-core.mjs";
 import { Finding, checkBeds, fail, openSchedule, parseArgs, perform, randomTools, settle, snapshot, undoModel } from "./tools.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 const FIRST = Number(args.seed ?? 1);
 const SEEDS = Number(args.seeds ?? 3);
 const STEPS = Number(args.steps ?? 25);
+// Jev に渡す経緯（これまでの手と結果）の手数。既定は全部（compare-core.mjs の historyLength）
+const HISTORY = historyLength(args);
 const DRIVERS = ["決まり", "Jev", "でたらめ"];
 
 // 今の画面でできる操作の候補。文は、利用者に見える言葉で書く
@@ -47,7 +49,7 @@ function candidates(beds, now) {
 }
 
 // Jev に見せる画面の要約。今の畝、目的、元に戻す・やり直すが押せるか、直前の操作
-function jevState(beds, target, now, recent) {
+function jevState(beds, target, now, recent, trail) {
   const show = (list) => list.map((bed, i) => ({ position: i + 1, width_cm: bed.width, planting: bed.crop ? "試験菜" : "なし" }));
   return {
     screen: "畑の計画アプリの、日程の画面にある区画の畝の図。畝は左から右へ並ぶ。畝ごとに幅（cm）と作付（品目）がある。",
@@ -57,6 +59,7 @@ function jevState(beds, target, now, recent) {
     undo_available: now.undo,
     redo_available: now.redo,
     recent_actions: recent.slice(-3),
+    ...historyFields(trail, HISTORY),
   };
 }
 const TASK = "You operate this screen for a farmer. Choose the single next action that brings the beds on screen closer to the goal layout, comparing beds left to right by position.";
@@ -74,6 +77,7 @@ async function solve(page, driver, target, seedValue, notes) {
   let beds = layout(await page.saved(), now.date);
   const stats = newStats();
   const recent = [];
+  const trail = trailKeeper(describe, beds);
   while (!reached(beds, target)) {
     if (stats.steps >= STEPS) {
       return stats;
@@ -88,7 +92,7 @@ async function solve(page, driver, target, seedValue, notes) {
       chosen = random.pick(list);
     } else {
       const options = Object.fromEntries(list.map((item) => [item.key, item.text]));
-      const answer = await asker.ask(jevState(beds, target, now, recent), options);
+      const answer = await asker.ask(jevState(beds, target, now, recent, trail), options);
       chosen = list.find((item) => item.key === answer.choice);
       // 近づく手は、見込みで目的との違いが減る手。元に戻す・やり直すは、見本の履歴に残した操作の前・後の畝で見込む
       const { finding } = judgeChoice({
@@ -124,6 +128,7 @@ async function solve(page, driver, target, seedValue, notes) {
     if (page.errors.length) {
       fail(`例外: ${page.errors.join(" / ")}`);
     }
+    trail.done(stats.steps, chosen.text, beds, actual);
     beds = actual;
   }
   stats.reached = true;
@@ -135,7 +140,7 @@ async function main() {
     console.error("Chrome が見つかりません");
     process.exit(2);
   }
-  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}${asker.replaying ? "、記録した Jev の答えで" : ""}`);
+  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、経緯は ${historyText(HISTORY)}${asker.replaying ? "、記録した Jev の答えで" : ""}`);
   const page = await openBrowser({ uuidIds: true });
   const notes = [];
   const rows = [];

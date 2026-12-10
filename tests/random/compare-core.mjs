@@ -161,6 +161,27 @@ export function trailKeeper(describe, start) {
   };
 }
 
+// 経緯として渡す手数（--history）。付けないか --history だけなら全部（Infinity）、--history N なら直近の N 手、--history 0 で渡さない
+// （2026-12-10 から既定は全部。前は渡さなかった）
+export function historyLength(args) {
+  const n = args.history === undefined ? Infinity : Number(args.history);
+  if (!(n === Infinity || (Number.isInteger(n) && n >= 0))) {
+    throw new Error("--history には、渡す手数（0 以上の整数。0 で渡さない）を付けます。付けなければ全部を渡します");
+  }
+  return n;
+}
+export const historyText = (n) => (n === Infinity ? "全部" : n === 0 ? "渡さない" : `直近の ${n} 手`);
+// Jev に渡す state の、経緯の欄（渡さないときは空）。trail は trailKeeper
+export function historyFields(trail, n) {
+  if (!n) {
+    return {};
+  }
+  return {
+    history: trail.list().slice(-n),
+    history_note: `history は、${n === Infinity ? "これまでに打った手" : `直近の ${n} 手まで`}と、その結果（古い順。step は何手目か）。shown_on_screen は、その手で画面に出た文。`,
+  };
+}
+
 // 種ごとの行の、1 つの選び方の手数。品目を選ぶだけの手と「並べ直す」を開くだけの手（mixed-compare.mjs の --split-crop、--split-arrange）は、
 // 決まりの手とそろえるために手数から外して添える
 export function cellOf(stats, limit) {
