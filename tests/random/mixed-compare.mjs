@@ -453,11 +453,15 @@ async function solve(page, driver, start, target, seedValue, findings) {
     }
     // 断られた手は、直前の操作の欄にそう添える（人は、断られたことを覚えている）
     recent.push(chosen.action.refused ? `${chosen.text}（アプリが断った）` : chosen.text);
-    trail.done(stats.steps, recent.at(-1), model, next.model, next.note);
-    // 品目を選び直したときの書き添えと、作付を消すときの確かめの文は、次の 1 手だけ渡す。アプリの断りの文は、作付や実績が変わるまで渡し続ける
     // この手で窓に出た文だけ（mixed-checker.mjs の step が返す）。前はログの「    （」の行の最後を拾っていて、文の出ない手のあとも
-    // 前の手（最初の作付を作るときを含む）の文や、窓を閉じた知らせ（tools.mjs の settle）を渡していた（2026-12-10 に直した）
-    const latest = next.note ? [next.note] : [];
+    // 前の手（最初の作付を作るときを含む）の文や、窓を閉じた知らせ（tools.mjs の settle）を渡していた（2026-12-10 に直した）。
+    // 作業を作り直した手とキャンセルした手の書き添え（「作業は前の品目のままです」）は、その手で答えたあとの文で、保存した結果とは
+    // 違う（作り直した、または何も保存していない）ので渡さない（planting-compare.mjs と同じく、品目だけ選び直して保存した手でだけ渡す）。
+    // 前は渡していて、経緯（--history）にも残り続け、作り直した作付の作業が前の品目のままと読める形だった（2026-12-10 に直した）
+    const shownNote = next.note && !["process-rebuild", "process-cancel"].includes(chosen.action.type) ? next.note : null;
+    trail.done(stats.steps, recent.at(-1), model, next.model, shownNote);
+    // 品目を選び直したときの書き添えと、作付を消すときの確かめの文は、次の 1 手だけ渡す。アプリの断りの文は、作付や実績が変わるまで渡し続ける
+    const latest = shownNote ? [shownNote] : [];
     const changed = describe(next.model) !== describe(model);
     refusals = changed ? [] : chosen.action.refused ? [...new Set([...refusals, ...latest])] : refusals;
     notes = chosen.action.refused ? refusals : [...new Set([...refusals, ...latest])];
