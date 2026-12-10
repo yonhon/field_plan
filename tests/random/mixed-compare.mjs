@@ -8,9 +8,12 @@
 // --split-crop は、品目を選び直す手を、人と同じく 2 手に分ける（2026-12-10）。品目を選ぶと窓は開いたままで、次の問いでは、
 // その窓に見えている文字（書き添えを含む）を足して渡し、候補を窓の中でできる手（保存する、作業を作り直して保存する、作付を消して
 // 保存する、キャンセル）だけにする。保存の前の書き添えを読んで決めるかを見る。決まりの手は、まとめた 1 手のまま動く
+// --split-arrange は、並べ直す手を、人と同じく 2 手に分ける（2026-12-10）。1 手目で作付の「並べ直す」を開き、2 手目で基準の日を選ぶ
+// （並べ直さずに閉じることもできる）。日付ごとの候補が作付 1 つに 4〜5 個あり、Jev の確率がそこに散って、1 つにまとまった実績の手や
+// 元に戻すが選ばれがちだった（種 1 の行き詰まり）。開くだけの手は、品目を選ぶだけの手と同じく、判定せず、手数からも外す
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
 // 実行: TYPESAFE_API_KEY=... node tests/random/mixed-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen]
-//       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--record ファイル] [--replay ファイル]
+//       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--split-arrange] [--record ファイル] [--replay ファイル]
 import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { mixedChecker } from "./mixed-checker.mjs";
 import { BEDS, OFFSETS, describe, expect, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
@@ -28,6 +31,7 @@ if (!["summary", "list", "screen"].includes(VIEW)) {
   throw new Error("--view は summary、list、screen のどれかです");
 }
 const SPLIT = "split-crop" in args;
+const SPLIT_ARRANGE = "split-arrange" in args;
 const WINDOWS = ["2026-03-01", "2026-08-01"];
 const windowOf = (iso) => (iso >= WINDOWS[1] ? 1 : 0);
 const NAMES = { weed: "除草", spray: "防除", harvest: "収穫" };
@@ -78,8 +82,14 @@ function candidates(model, target, now) {
       const which = names.get(have.id);
       const records = model.records.filter((item) => item.on === have.id).length;
       list.push({ action: { type: "process-delete", bed, planting: have.id }, text: `${which}を「この作付を削除」で消して保存する${records ? `（実績 ${records} 件も作付から外れる）` : ""}` });
-      const range = haves.length === 2 ? dates.filter((d) => windowOf(d) === j) : dates;
-      for (const date of range.filter((d) => d !== have.plant)) {
+      const range = (haves.length === 2 ? dates.filter((d) => windowOf(d) === j) : dates).filter((d) => d !== have.plant);
+      if (SPLIT_ARRANGE && range.length) {
+        list.push({
+          action: { type: "arrange-pick", bed, planting: have.id, dates: range },
+          text: `工程の計画の窓で、${which}の「並べ直す」を開く（基準にする定植・播種の日は、そのあとに選ぶ）`,
+        });
+      }
+      for (const date of SPLIT_ARRANGE ? [] : range) {
         list.push({ action: { type: "process-arrange", bed, planting: have.id, date }, text: `${which}を「並べ直す」で、定植・播種 ${date} を基準に並べ直して保存する` });
       }
       const other = CROPS.find((crop) => crop.name !== have.crop);
@@ -150,6 +160,16 @@ function dialogCandidates(model, pending, buttonShown) {
   return list.map((item, i) => ({ ...item, key: `w${i + 1}` }));
 }
 
+// 作付の「並べ直す」を開いているときの候補（--split-arrange）。基準の日を選んで並べ直すか、並べ直さずに閉じる
+function arrangeCandidates(pending) {
+  const list = pending.dates.map((date) => ({
+    action: { type: "process-arrange", bed: pending.bed, planting: pending.planting, date },
+    text: `定植・播種 ${date} を基準に並べ直して保存する`,
+  }));
+  list.push({ action: { type: "arrange-cancel" }, text: "並べ直さずに閉じる" });
+  return list.map((item, i) => ({ ...item, key: `r${i + 1}` }));
+}
+
 // Jev が近づかない手を選んだとき、その手の種類（集計に使う。docs/ui-brushup.md の「2. 迷った所を数える」）。
 // 実績を入れる手は、同じ種類・同じ日・同じ作付の実績がもうあれば「同じ実績を入れ直す」に分ける
 const STRAY_NAMES = {
@@ -159,6 +179,7 @@ const STRAY_NAMES = {
   "process-crop": "品目だけ選び直して保存する",
   "process-rebuild": "品目を選び直し、作業も作り直す",
   "process-cancel": "窓をキャンセルする",
+  "arrange-cancel": "並べ直さずに閉じる",
   "log-edit": "実績の日を直す",
   "log-delete": "実績を消す",
   undo: "元に戻す",
@@ -235,7 +256,7 @@ async function screenOf(page, model) {
   };
 }
 
-function jevState(model, target, now, recent, notes, shown, openDialog = null) {
+function jevState(model, target, now, recent, notes, shown, openDialog = null, openArrange = null) {
   const current = shown?.records_list_only
     ? {
         screen:
@@ -261,6 +282,7 @@ function jevState(model, target, now, recent, notes, shown, openDialog = null) {
     ...(openDialog
       ? { open_dialog: openDialog, open_dialog_note: "工程の計画の窓が開いていて、品目を選んだところ（まだ保存していない）。open_dialog は、その窓に見えている文字。候補は、窓の中でできる手だけ。" }
       : {}),
+    ...(openArrange ? { open_section: `工程の計画の窓で、${openArrange}の「並べ直す」の欄を開いたところ。基準にする定植・播種の日を選ぶか、並べ直さずに閉じる。候補は、この欄でできる手だけ。` } : {}),
     notes_on_screen: notes,
     undo_available: now.undo,
     redo_available: now.redo,
@@ -292,6 +314,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
   let notes = [];
   const watch = stuckWatch(describe);
   let pending = null; // 品目を選んで開いている窓（--split-crop）{ bed, planting, crop, text, button }
+  let arranging = null; // 開いている「並べ直す」の欄（--split-arrange）{ bed, planting, dates, which }
   while (!reached(state.model, target)) {
     if (stats.steps >= STEPS) {
       return stats;
@@ -302,22 +325,23 @@ async function solve(page, driver, start, target, seedValue, findings) {
     }
     stats.steps += 1;
     const { model, now } = state;
-    const list = pending ? dialogCandidates(model, pending, pending.button) : candidates(model, target, now);
+    const list = pending ? dialogCandidates(model, pending, pending.button) : arranging ? arrangeCandidates(arranging) : candidates(model, target, now);
     const rule = toward(model, target);
     let chosen;
     if (driver === "決まり") {
-      // 決まりの手は、まとめた 1 手で動く（--split-crop でも）。候補にない手（作り直すなど）もそのまま使う
-      chosen = list.find((item) => sameAction(item.action, rule)) || (SPLIT ? { action: rule, text: "決まりの手" } : null);
+      // 決まりの手は、まとめた 1 手で動く（--split-crop、--split-arrange でも）。候補にない手（作り直す、日付を決めた並べ直しなど）もそのまま使う
+      chosen = list.find((item) => sameAction(item.action, rule)) || (SPLIT || SPLIT_ARRANGE ? { action: rule, text: "決まりの手" } : null);
     } else if (driver === "でたらめ") {
       chosen = random.pick(list);
     } else {
       const options = Object.fromEntries(list.map((item) => [item.key, item.text]));
-      const shown = pending ? null : VIEW === "screen" ? await screenOf(page, model) : VIEW === "list" ? { records_list_only: await listOf(page) } : null;
-      const answer = await asker.ask(jevState(model, target, now, recent, notes, shown, pending?.text), options);
+      const shown = pending || arranging ? null : VIEW === "screen" ? await screenOf(page, model) : VIEW === "list" ? { records_list_only: await listOf(page) } : null;
+      const answer = await asker.ask(jevState(model, target, now, recent, notes, shown, pending?.text, arranging?.which), options);
       chosen = list.find((item) => item.key === answer.choice);
       stats.cropOnly += chosen.action.type === "process-crop" ? 1 : 0;
-      // 品目を選んで窓を開くだけの手（--split-crop）は、それ自体では近づきも離れもしないので、判定せず、近づく手の割合にも見直し候補にも入れない
-      if (chosen.action.type !== "process-select") {
+      // 品目を選んで窓を開くだけの手（--split-crop）と、「並べ直す」を開くだけの手（--split-arrange）は、それ自体では近づきも離れもしないので、
+      // 判定せず、近づく手の割合にも見直し候補にも入れない
+      if (chosen.action.type !== "process-select" && chosen.action.type !== "arrange-pick") {
         // 近づく手は、決まりの手で届くまでの手数が減る手。元に戻す・やり直すは、見本の履歴に残した操作の前・後の状態で見込む
         const { progress, finding } = judgeChoice({
           list,
@@ -356,6 +380,22 @@ async function solve(page, driver, start, target, seedValue, findings) {
       recent.push(chosen.text);
       stats.selects += 1;
       stats.dialogSteps += 1;
+      continue;
+    }
+    // 「並べ直す」を開くだけの手（--split-arrange）。窓の操作は、日付を選んだ次の手でまとめて行う（DB はそれまで変わらない）
+    if (chosen.action.type === "arrange-pick") {
+      arranging = { ...chosen.action, which: plantingNames(model).get(chosen.action.planting) };
+      log.push(`${state.count + 1}. ${arranging.which}の「並べ直す」を開く`);
+      recent.push(chosen.text);
+      stats.selects += 1;
+      continue;
+    }
+    arranging = null;
+    // 並べ直さずに閉じる手は、何も変えない（判定では、近づかない手に数える）
+    if (chosen.action.type === "arrange-cancel") {
+      log.push(`${state.count + 1}. 並べ直さずに閉じる`);
+      recent.push(chosen.text);
+      watch.note(model, model);
       continue;
     }
     if (pending) {

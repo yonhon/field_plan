@@ -132,10 +132,11 @@ export function stuckWatch(describe) {
   };
 }
 
-// 種ごとの行の、1 つの選び方の手数。品目を選ぶだけの手（mixed-compare.mjs の --split-crop）は、決まりの手とそろえるために手数から外して添える
+// 種ごとの行の、1 つの選び方の手数。品目を選ぶだけの手と「並べ直す」を開くだけの手（mixed-compare.mjs の --split-crop、--split-arrange）は、
+// 決まりの手とそろえるために手数から外して添える
 export function cellOf(stats, limit) {
   const selects = stats.selects ?? 0;
-  const steps = `${stats.steps - selects} 手${selects ? `（ほかに品目を選ぶだけの手 ${selects}）` : ""}`;
+  const steps = `${stats.steps - selects} 手${selects ? `（ほかに、選ぶ・開くだけの手 ${selects}）` : ""}`;
   return stats.reached ? steps : stats.stuck ? `${steps}で行き詰まり` : `${limit} 手で届かず`;
 }
 
