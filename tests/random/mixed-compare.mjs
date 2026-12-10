@@ -254,14 +254,15 @@ function summaryOf(model, withTemplate) {
   };
 }
 // 目的を、要約と同じ形に。目的の記録は、目的の作付の定植日から数えた日。目的の作付にはアプリの番号がないので、時期の順の何作目か
-// （order。「畝1の 2 作目」）で呼び、今の作付の番号（planting。アプリの「作付 n」）と取り違えないようにする
+// （order。「畝1の 2 作目」）で呼び、今の作付の番号（planting。アプリの「作付 n」）と取り違えないようにする。記録の作付には、今の記録と
+// 同じく品目と定植日を添える（「畝1の 2 作目（試験菜、定植 2026-08-12）」。2026-12-10 から）
 function goalOf(target) {
   const plantings = Object.fromEntries(
     BEDS.map((bed, k) => [`畝${k + 1}`, target.plantings[bed].map((item, j) => ({ order: j + 1, crop: item.crop, plant_date: item.plant, works: typesOf(item.crop).map((type) => WORK_NAMES[type]) }))])
   );
   const records = target.records.map((want) => {
     const planting = target.plantings[BEDS[want.at[0]]][want.at[1]];
-    return { date: recordDay(addDays(planting.plant, want.offset)), work: NAMES[want.type], planting: `畝${want.at[0] + 1}の ${want.at[1] + 1} 作目`, linked_to_plan: want.link, plan_finished_by_this: want.finishes };
+    return { date: recordDay(addDays(planting.plant, want.offset)), work: NAMES[want.type], planting: `畝${want.at[0] + 1}の ${want.at[1] + 1} 作目（${planting.crop}、定植 ${planting.plant}）`, linked_to_plan: want.link, plan_finished_by_this: want.finishes };
   });
   return { plantings, records };
 }
