@@ -190,6 +190,21 @@ export function expect(model, action) {
     if (!plantings) {
       return null;
     }
+    // 計画の実績（収穫の記録）がつながった作付。収穫の作業に実績があるので、アプリは日付を動かさない
+    const linked = model.records.some((item) => item.on === action.planting && item.linked);
+    const item = linked && Object.values(plantings).flat().find((planting) => planting.id === action.planting);
+    if (item && action.type === "process-arrange") {
+      // 並べ直しても、実績のある収穫の作業は元の日のまま（process-editor.js の arrange、schedule.js の keepActualDates）。
+      // 定植日から数えた日は、定植日を動かした分だけ変わる
+      const was = Object.values(model.plantings).flat().find((planting) => planting.id === action.planting);
+      const shift = daysBetween(action.date, was.plant);
+      item.offsets = item.offsets ? item.offsets.map((offset, i) => (item.types[i] === "harvest" ? was.offsets[i] + shift : offset)) : null;
+    }
+    if (item && action.type === "process-rebuild") {
+      // 作り直しても、実績のある収穫の作業は残り、並びは日付の順（実績のある作業は実績の日。schedule.js の rebuildWorks）。
+      // 実績の日しだいで収穫が前に来ることがあるので、並びは見ず、作業の種類がそろうかだけを見る
+      item.anyOrder = true;
+    }
     // 消した作付だけを対象にした記録は消える。ほかの工程の計画の操作では、記録は変わらない
     const records = action.type === "process-delete" ? model.records.filter((item) => item.on !== action.planting) : model.records;
     return { plantings, records };

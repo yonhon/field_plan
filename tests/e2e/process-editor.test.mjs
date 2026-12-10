@@ -303,6 +303,47 @@ test("工程の計画: 「並べ直す」の欄を開いて基準を替えても
   assert.deepEqual(page.errors, []);
 });
 
+// 並べ直しても、実績のある作業は日付を動かさない（2026-12-10。schedule.js の keepActualDates）。前は全部の作業を動かし、収穫を終えた作付を
+// 後ろへ並べ直すと、定植より前に収穫を終えた形になった（tests/random/mixed-compare.mjs のでたらめの選び方で見つけた）
+test("工程の計画: 並べ直しても、実績のある作業は日付を動かさず、欄にそう書き添える", options, async () => {
+  const data = seed();
+  data.works.push(work(ID.w4, { planting_id: ID.pl1 }, "plant", 3, "2026-11-10", "2026-11-10"));
+  data.works.push(work(ID.w5, { planting_id: ID.pl1 }, "harvest", 4, "2027-01-05", "2027-01-20"));
+  // 畝立ての計画に、実績をつないである
+  data.workLogs = [{
+    id: ID.l1, field_id: ID.f1, date: "2026-11-01", end_date: "2026-11-02", work_type: "ridge", finishes: true, spec: {}, note: "", created_at: AT, inputs: [],
+    targets: [{ id: ID.t1, log_id: ID.l1, planting_id: ID.pl1, bed_id: ID.bed1, block_id: null, work_id: ID.w3, label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 30, spray_l: null }],
+  }];
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="schedule"]');
+  await openFromBlock();
+  await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed1}`);
+  await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 3`, "畝 1 の作業");
+  const tools = `${DIALOG} .pe-planting details.pe-tools`;
+  await page.click(`${tools} > summary`);
+  await page.waitFor(`document.querySelector('${tools}').open`, "欄が開く");
+  assert.equal(await page.run(`document.querySelector('${tools} p.muted')?.textContent`), "実績のある作業（畝立て）は、日付を動かしません。");
+
+  const mode = `${DIALOG} .pe-planting [data-pe="arrange-mode"]`;
+  if ((await page.run(`document.querySelector('${mode}').value`)) !== "plant") {
+    await setValue(mode, "plant");
+  }
+  await setValue(`${DIALOG} .pe-planting [data-pe="arrange-date"]`, "2026-12-01");
+  await page.click(`${DIALOG} .pe-planting [data-pe-act="arrange"]`);
+  const starts = `Object.fromEntries([...document.querySelectorAll("${DIALOG} .pe-planting .pe-card")].map((card) => [card.querySelector("[data-pe=work_type]").value, card.querySelector("[data-pe=plan_start]").value]))`;
+  await page.waitFor(`(${starts}).plant === "2026-12-01"`, "定植を 12/1 にして並べ直す");
+  const shown = await page.run(starts);
+  assert.equal(shown.ridge, "2026-11-01", "実績のある畝立ては動かさない");
+  assert.ok(shown.harvest > "2026-12-01", "実績のない収穫は、定植のあとへ動く");
+
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "保存して閉じる");
+  await page.waitSaved((saved) => saved.works.some((item) => item.id === ID.w4 && item.plan_start === "2026-12-01"), "並べ直した作業が保存される");
+  const ridge = (await page.saved()).works.find((item) => item.id === ID.w3);
+  assert.deepEqual([ridge.plan_start, ridge.plan_end], ["2026-11-01", "2026-11-02"]);
+  assert.deepEqual(page.errors, []);
+});
+
 test("工程の計画: 前の作付が続いている畝に作付を足すと、後の記録があれば止め、残る計画は確かめてから取りやめにする", options, async () => {
   const data = seed();
   // 作付 1 は収穫の計画が 12/31 まで。記録は 12/5 まで

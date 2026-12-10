@@ -97,7 +97,8 @@ export function toward(model, target) {
 export const reached = (model, target) => toward(model, target) === null;
 
 // 操作の結果の見込み。返すのは、畝ごとの作付の見込み。作業の日の細かい並び（ひな形の日数）は写さず、
-// 足した作付は品目・定植日・作業の並びだけ、並べ直した作付は、定植日と、定植日から数えた各作業の日が変わらないことを見る
+// 足した作付は品目・定植日・作業の並びだけ、並べ直した作付は、定植日と、定植までの作業の定植日から数えた日が変わらないことを見る
+// （offsets の null は見ない）
 export function expect(model, action) {
   const crop = CROPS.find((item) => item.id === action.crop);
   const next = structuredClone(model);
@@ -107,7 +108,15 @@ export function expect(model, action) {
   } else if (action.type === "process-delete") {
     next[action.bed] = list.filter((item) => item.id !== action.planting);
   } else if (action.type === "process-arrange") {
-    list.find((item) => item.id === action.planting).plant = action.date;
+    const item = list.find((planting) => planting.id === action.planting);
+    item.plant = action.date;
+    // 定植までの作業は、定植日から数えた日が変わらない。定植のあとの作業は、定植から並べ直すので見ない（実績のある収穫は
+    // 並べ直しても動かず、実績を消してから並べ直すと定植から組み直されるので、前の日の並びが続くとは限らない。mixed-model.mjs）。
+    // 作業が工程の順（畝立てから残渣処理）に並んでいないとき（実績のある収穫を残して作り直すと、収穫が前に来ることがある）は、
+    // 定植の前後で組み直すので、どれも見ない
+    const steps = item.types.map((type) => TYPES.mulch.indexOf(type));
+    const plantAt = item.types.indexOf("plant");
+    item.offsets = steps.some((step, i) => i > 0 && step < steps[i - 1]) ? null : item.offsets?.map((offset, i) => (i <= plantAt ? offset : null)) ?? null;
   } else if (action.type === "process-rebuild") {
     // 品目のひな形で作り直す。定植日はそのまま。作業の日の細かい並びは見ない
     Object.assign(list.find((item) => item.id === action.planting), { crop: crop.name, types: typesOf(crop.name), offsets: null });
@@ -135,9 +144,12 @@ export function compare(expected, actual, label) {
     }
     wants.forEach((want, i) => {
       const have = haves[i];
-      if (have.crop !== want.crop || have.plant !== want.plant || have.types.join() !== want.types.join()) {
+      // anyOrder は、作業の並びを見ず、種類がそろっているかだけを見る（mixed-model.mjs。実績のある作業を残して作り直すと、
+      // 並びは日付の順になり、実績の日しだいで変わる）
+      const typesText = (types) => (want.anyOrder ? [...types].sort() : types).join();
+      if (have.crop !== want.crop || have.plant !== want.plant || typesText(have.types) !== typesText(want.types)) {
         problems.push(`畝 ${bed.slice(-4)} の ${i + 1} 作目: 見込み ${want.crop} ${want.plant} [${want.types}]、DB ${have.crop} ${have.plant} [${have.types}]`);
-      } else if (want.offsets && have.offsets.join() !== want.offsets.join()) {
+      } else if (want.offsets && (have.offsets.length !== want.offsets.length || want.offsets.some((offset, k) => offset !== null && offset !== have.offsets[k]))) {
         problems.push(`畝 ${bed.slice(-4)} の ${i + 1} 作目: 定植日から数えた作業の日が変わった（${want.offsets} → ${have.offsets}）`);
       } else if (want.id && have.id !== want.id) {
         problems.push(`畝 ${bed.slice(-4)} の ${i + 1} 作目: 作付の ID が変わった`);

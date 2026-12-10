@@ -9,6 +9,7 @@ import {
   bedRange,
   diffDays,
   isManagement,
+  keepActualDates,
   planProblems,
   plantingStartDefault,
   rebuildWorks,
@@ -211,13 +212,21 @@ function arrangeDefault(owner, mode) {
   return works.find((work) => work.plan_start)?.plan_start || "";
 }
 
+// 実績のある作業（並べ直しても日付を動かさない）。実績は実際に使うプランだけ
+function actualWorks(owner) {
+  const actuals = isActivePlan() ? currentActuals() : new Map();
+  return worksOf(owner).filter((work) => actuals.get(work.id));
+}
+
 function arrangeHtml(owner) {
   const key = ownerKey(owner);
   const choice = arrangeFor(owner);
+  const kept = [...new Set(actualWorks(owner).map((work) => typeLabel(work.work_type)))];
   return (
     `<div class="pe-line"><select data-pe="arrange-mode" data-owner="${key}" aria-label="並べ直しの基準">${optionList(Object.entries(ARRANGE_MODES[kindOf(owner)]), choice.mode)}</select></div>` +
     `<div class="pe-line"><input type="date" data-pe="arrange-date" data-owner="${key}" aria-label="基準にする日" value="${choice.date}" />` +
-    `<button type="button" class="chip-btn" data-pe-act="arrange" data-owner="${key}">並べ直す</button></div>`
+    `<button type="button" class="chip-btn" data-pe-act="arrange" data-owner="${key}">並べ直す</button></div>` +
+    (kept.length ? `<p class="muted">実績のある作業（${escapeHtml(kept.join("、"))}）は、日付を動かしません。</p>` : "")
   );
 }
 
@@ -479,7 +488,9 @@ function arrange(owner) {
     result = scheduleForward(works, typesFor(owner), date);
   }
   pd.arrange.delete(ownerKey(owner));
-  setWorksOf(owner, result);
+  // 実績のある作業は、並べ直す前の日付のまま（schedule.js の keepActualDates）
+  const kept = new Set(actualWorks(owner).map((work) => work.id));
+  setWorksOf(owner, keepActualDates(works, result, (work) => kept.has(work.id)));
   return true;
 }
 

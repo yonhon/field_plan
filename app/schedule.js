@@ -333,6 +333,17 @@ export function rebuildWorks(existing, template, actualOf) {
   return result.sort((a, b) => dateOf(a).localeCompare(dateOf(b)));
 }
 
+// 並べ直した作業（入力の窓の工程の計画の「並べ直す」）のうち、実績のある作業は、並べ直す前の日付に戻す（2026-12-10）。
+// rebuildWorks と同じく、行った作業の日付は動かさない。動かすと、計画だけが実績から離れ、定植より前に収穫を終えたような作付になる。
+// before は並べ直す前の作業、after は並べ直した作業（同じ ID）、actualOf(work) はその作業の実績（なければ偽）。並びは after のまま
+export function keepActualDates(before, after, actualOf) {
+  const old = new Map(before.map((work) => [work.id, work]));
+  return after.map((work) => {
+    const was = old.get(work.id);
+    return was && actualOf(was) ? { ...work, plan_start: was.plan_start, plan_end: was.plan_end } : work;
+  });
+}
+
 export const plantingStartDefault = (viewDate, bed) => (bed?.start_date && bed.start_date > viewDate ? bed.start_date : viewDate);
 
 export function sequenceProblems(works, workTypes) {

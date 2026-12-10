@@ -11,6 +11,7 @@ import {
   TEMPLATES,
   addDays,
   rebuildWorks,
+  keepActualDates,
   arrangeAfterPreps,
   bedRange,
   isOffBed,
@@ -769,5 +770,20 @@ test("rebuildWorks: 実績のある作業は残して動かさない。同じ種
   const twoRotary = [w("y", "rotary", "2026-03-12"), w("x", "rotary", "2026-03-02")];
   assert.deepEqual(show(rebuildWorks(twoRotary, rotary, actual([]))), ["x:rotary:2026-03-01", "y:rotary:2026-03-10"]);
   assert.deepEqual(show(rebuildWorks(twoRotary, rotary, actual(["x"]))), ["x:rotary:2026-03-02", "y:rotary:2026-03-10"]);
+});
+
+// 並べ直すとき、実績のある作業は日付を動かさない（2026-12-10）。動かすと、計画だけが実績から離れる（収穫を終えた作付を後ろへ並べ直すと、
+// 定植より前に収穫を終えた形になり、作業を作り直すと収穫がいちばん前に並んだ）
+test("keepActualDates: 並べ直した作業のうち、実績のある作業だけを並べ直す前の日付に戻す。並びと、ほかの作業の日付はそのまま", () => {
+  const w = (id, type, start, end = start) => ({ id, work_type: type, plan_start: start, plan_end: end });
+  const before = [w("r", "ridge", "2026-03-01"), w("p", "plant", "2026-03-05"), w("h", "harvest", "2026-04-25", "2026-05-08")];
+  const after = [w("r", "ridge", "2026-08-11"), w("p", "plant", "2026-08-15"), w("h", "harvest", "2026-10-04", "2026-10-17")];
+  const done = (ids) => (work) => ids.includes(work.id);
+  const show = (list) => list.map((item) => `${item.id}:${item.plan_start}〜${item.plan_end}`);
+  assert.deepEqual(show(keepActualDates(before, after, done(["h"]))), ["r:2026-08-11〜2026-08-11", "p:2026-08-15〜2026-08-15", "h:2026-04-25〜2026-05-08"]);
+  assert.deepEqual(show(keepActualDates(before, after, done([]))), show(after), "実績がなければ、並べ直したまま");
+  assert.deepEqual(show(keepActualDates(before, after, done(["r", "p", "h"]))), show(before));
+  // 並べ直す前にない作業（ID が違う）は、並べ直したまま
+  assert.deepEqual(show(keepActualDates([], after, done(["r"]))), show(after));
 });
 
