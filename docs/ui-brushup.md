@@ -58,6 +58,7 @@ TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" node tests/random/mixed-com
 - docs/decisions.md: 採った直し方と、採らなかった案と理由（本人と決めたこと）。
 - docs/development.md の「Jev に次の手を選ばせて比べる」: 比べの結果（前と後の数）と、渡し方の工夫。
 - app/updates.json と docs/manual: 利用者に見える変更。
+- docs/jev-runs.md: 比べの結果（届いた本数、近づかない手の内訳、費用）。前と後の両方の行を足す。
 - docs/e2e-runs.md: 流したテストと時間。
 
 ## 2026-12-10 の例

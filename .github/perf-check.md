@@ -1,4 +1,4 @@
-半年に 1 度の、画面の速さ、計算のテストの効き目、DB の指摘（Advisors）、本物の DB での通しテスト、CodeQL の指摘と、使われていないコードの確かめです。
+半年に 1 度の、画面の速さ、計算のテストの効き目、DB の指摘（Advisors）、本物の DB での通しテスト、画面の迷い（Jev）、CodeQL の指摘と、使われていないコードの確かめです。
 
 画面の速さの確かめです（`docs/performance.md`）。
 
@@ -24,6 +24,11 @@ DB の指摘の確かめです（docs/development.md の「Supabase の Advisors
 本物の DB での通しテストです（docs/development.md の「本物の DB で通しテストを流す」）。
 
 - [ ] `bun x supabase start`（SQL が前回から変わっていれば `bun x supabase db reset` も）のあと、`FIELD_PLAN_E2E_DB=local-supabase` で流せるファイルを流し、結果を `docs/e2e-runs.md` に足す。終えたら `bun x supabase stop`
+
+画面の迷いの確かめです（Jev。`docs/ui-brushup.md`）。
+
+- [ ] `TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" node tests/random/mixed-compare.mjs --seed 1 --seeds 6 --drivers 決まり,Jev` で流す（要約。費用は 0.02 ドルほど）。キーは流すときだけ渡す
+- [ ] 届いた本数と「Jev の近づかない手の内訳」を `docs/jev-runs.md` に足し、前回の要約の行と比べる。届かない種や近づかない手が目に見えて増えていれば、`docs/ui-brushup.md` の「2. 迷った所を数える」から進める
 
 日記の写真の確かめです（docs/development.md の「使われていない写真を探す」）。
 
