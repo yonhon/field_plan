@@ -10,6 +10,7 @@ import {
   workName,
   TEMPLATES,
   addDays,
+  rebuildWorks,
   arrangeAfterPreps,
   bedRange,
   isOffBed,
@@ -711,3 +712,62 @@ test("前の作付の作業が終わる日と同じ日に始めてよいかは�
   const messages = planProblems({ ...data, works }).map((problem) => `${problem.planting_id}: ${problem.message}`);
   assert.ok(messages.includes("p2: 前の作付の作業が終わる日（4/12）より前に始まっています。"), messages.join("\n"));
 });
+
+// 品目を選び直して作業を作り直すとき、実績のある作業は残して動かさず、同じ種類の作業は ID とメモを引き継ぐ（2026-12-10）
+test("rebuildWorks: 実績のある作業は残して動かさない。同じ種類は早い順に当て、ID とメモを引き継ぐ。当たらない作業は、実績がなければ消す", () => {
+  const w = (id, type, start, end = start, note = "") => ({ id, work_type: type, plan_start: start, plan_end: end, note });
+  const template = [w("t1", "ridge", "2026-03-01"), w("t2", "mulch", "2026-03-03"), w("t3", "plant", "2026-03-05"), w("t4", "harvest", "2026-04-25", "2026-05-08"), w("t5", "residue", "2026-05-09")];
+  const actual = (ids, starts = {}) => (work) => (ids.includes(work.id) ? { start: starts[work.id] || work.plan_start } : null);
+  const show = (list) => list.map((item) => `${item.id}:${item.work_type}:${item.plan_start}${item.note ? `:${item.note}` : ""}`);
+
+  // マルチなしからマルチあり。畝立てに実績がある（2/27 に行った）。畝立ては残して動かさず、マルチ張りは足し、ほかは ID とメモを引き継ぐ
+  const bare = [w("r", "ridge", "2026-02-25"), w("p", "plant", "2026-03-05", "2026-03-05", "苗は 128 穴"), w("h", "harvest", "2026-04-20", "2026-04-30"), w("x", "residue", "2026-05-01")];
+  assert.deepEqual(show(rebuildWorks(bare, template, actual(["r"], { r: "2026-02-27" }))), [
+    "r:ridge:2026-02-25",
+    "t2:mulch:2026-03-03",
+    "p:plant:2026-03-05:苗は 128 穴",
+    "h:harvest:2026-04-25",
+    "x:residue:2026-05-09",
+  ]);
+  const harvest = rebuildWorks(bare, template, actual([])).find((item) => item.id === "h");
+  assert.deepEqual([harvest.plan_start, harvest.plan_end], ["2026-04-25", "2026-05-08"], "実績がなければ、ひな形の日付にする");
+
+  // 同じ種類が 2 つ。どちらも実績がなければ 1 つにまとめ（早いほうを引き継ぐ）、実績があればそれを優先して残す。両方にあれば両方残す
+  const twice = [w("h2", "harvest", "2026-05-01"), w("h1", "harvest", "2026-04-20")];
+  const harvests = (list) => list.filter((item) => item.work_type === "harvest").map((item) => item.id);
+  assert.deepEqual(harvests(rebuildWorks(twice, template, actual([]))), ["h1"]);
+  assert.deepEqual(harvests(rebuildWorks(twice, template, actual(["h2"]))), ["h2"]);
+  assert.deepEqual(harvests(rebuildWorks(twice, template, actual(["h1", "h2"]))), ["h1", "h2"]);
+
+  // ひな形にない種類（マルチありからなし）。実績がなければ消し、あれば残す
+  const noMulch = template.filter((item) => item.work_type !== "mulch");
+  const mulched = [w("m", "mulch", "2026-03-02")];
+  assert.deepEqual(rebuildWorks(mulched, noMulch, actual([])).map((item) => item.id), ["t1", "t3", "t4", "t5"]);
+  assert.deepEqual(rebuildWorks(mulched, noMulch, actual(["m"])).map((item) => item.id), ["t1", "m", "t3", "t4", "t5"]);
+
+  // 並びは日付の順。実績のある作業は実績の日で並べ、日付のない作業は最後
+  const late = [w("r", "ridge", "2026-02-25"), w("n", "care", null)];
+  assert.deepEqual(rebuildWorks(late, template.slice(0, 3), actual(["r", "n"], { r: "2026-03-04", n: "2026-03-10" })).map((item) => item.id), ["t2", "r", "t3", "n"]);
+  assert.deepEqual(rebuildWorks([w("n", "care", null)], [], actual(["n"], { n: null })).map((item) => item.id), ["n"]);
+  // 日付のない実績の作業は最後。同じ日なら、ひな形の順（残した実績の作業は、ひな形の作業のあと）
+  assert.deepEqual(rebuildWorks([w("n", "care", null)], template.slice(0, 2), actual(["n"], { n: null })).map((item) => item.id), ["t1", "t2", "n"]);
+  assert.deepEqual(rebuildWorks([w("c", "care", "2026-03-01")], template.slice(0, 2), actual(["c"])).map((item) => item.id), ["t1", "c", "t2"]);
+  const sameDay = [w("s1", "ridge", "2026-03-01"), w("s2", "mulch", "2026-03-01"), w("s3", "plant", "2026-03-01")];
+  assert.deepEqual(rebuildWorks([w("c", "care", "2026-03-01"), w("e", "care", "2026-03-01")], sameDay, actual(["c", "e"])).map((item) => item.id), ["s1", "s2", "s3", "c", "e"]);
+
+  // 日付のない今の作業は、日付のある作業のあとに当てる（並びの向きによらない）
+  const undated = [w("u", "harvest", null), w("d", "harvest", "2026-04-10")];
+  assert.deepEqual(harvests(rebuildWorks(undated, template, actual([]))), ["d"]);
+  assert.deepEqual(harvests(rebuildWorks([...undated].reverse(), template, actual([]))), ["d"]);
+  const three = [w("h3", "harvest", "2026-05-20"), w("h2", "harvest", "2026-05-01"), w("h1", "harvest", "2026-04-20")];
+  assert.deepEqual(harvests(rebuildWorks(three, template, actual([]))), ["h1"]);
+  assert.deepEqual(harvests(rebuildWorks([three[1], three[2], three[0]], template, actual([]))), ["h1"]);
+  assert.deepEqual(harvests(rebuildWorks([three[2], three[0], three[1]], template, actual([]))), ["h1"]);
+
+  // ひな形に同じ種類が 2 つ（区画のひな形のロータリーなど）。今の作業を早い順に 1 つずつ当てる。実績のある作業は、その 1 つぶんに当たる
+  const rotary = [w("a1", "rotary", "2026-03-01"), w("a2", "rotary", "2026-03-10")];
+  const twoRotary = [w("y", "rotary", "2026-03-12"), w("x", "rotary", "2026-03-02")];
+  assert.deepEqual(show(rebuildWorks(twoRotary, rotary, actual([]))), ["x:rotary:2026-03-01", "y:rotary:2026-03-10"]);
+  assert.deepEqual(show(rebuildWorks(twoRotary, rotary, actual(["x"]))), ["x:rotary:2026-03-02", "y:rotary:2026-03-10"]);
+});
+

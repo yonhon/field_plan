@@ -168,7 +168,7 @@ test("工程の計画: 品目を選び直したあと「作業を作り直す」
   await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 2`, "畝 1 の作業");
   await setValue(`${DIALOG} .pe-planting [data-pe="crop"]`, ID.c2);
   await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe-act="rebuild"]'))`, "作り直すボタン");
-  assert.match(await page.run(`document.querySelector("${DIALOG} .pe-notes").textContent`), /定植・播種の日はそのままです。手で直した作業の日付やメモは消えます/);
+  assert.match(await page.run(`document.querySelector("${DIALOG} .pe-notes").textContent`), /定植・播種の日はそのままです。実績のある作業は残し、ほかの作業の日付は入れ直します。/);
 
   await page.click(`${DIALOG} [data-pe-act="rebuild"]`);
   const types = `[...document.querySelectorAll("${DIALOG} .pe-planting .pe-card [data-pe=work_type]")].map((el) => el.value).join()`;
@@ -189,11 +189,12 @@ test("工程の計画: 品目を選び直したあと「作業を作り直す」
   assert.deepEqual(page.errors, []);
 });
 
-// 実績につながった作業を作り直すと、実績とのつながりが切れるので、ボタンを出さない。品目名だけ替わったことと、作り直す道を書く
-test("工程の計画: 実績のある作業がある作付は、品目を選び直しても作り直すボタンを出さず、品目名だけ替わったことと、消せば作り直せる実績を書く", options, async () => {
+// 実績のある作業がある作付も、作業を作り直せる。実績のある作業は残して動かさず、実績とのつながりも外れない（2026-12-10。schedule.js の rebuildWorks）
+test("工程の計画: 実績のある作業がある作付も作り直せる。実績のある作業は日付も ID もそのままで、実績とのつながりも残る", options, async () => {
   const data = seed();
   data.crops.push({ id: ID.c2, name: "別の菜", mulch: true, bed_width_cm: 100, aisle_width_cm: 60 });
-  // 畝立ての計画に、2 日に分けた実績をつないである。書き添えは、早いほうの実績を名指しし、ほかの件数を添える
+  data.works.push(work(ID.w4, { planting_id: ID.pl1 }, "plant", 3, "2026-11-10", "2026-11-11"));
+  // 畝立ての計画に、2 日に分けた実績をつないである
   const ridgeLog = (log, target, date) => ({
     id: ID[log], field_id: ID.f1, date, end_date: null, work_type: "ridge", finishes: log === "l2", spec: {}, note: "", created_at: AT,
     targets: [{ id: ID[target], log_id: ID[log], planting_id: ID.pl1, bed_id: ID.bed1, block_id: null, work_id: ID.w3, label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 30, spray_l: null }],
@@ -204,14 +205,26 @@ test("工程の計画: 実績のある作業がある作付は、品目を選び
   await page.click('.tab-btn[data-view="schedule"]');
   await openFromBlock();
   await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed1}`);
-  await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 1`, "畝 1 の作業");
+  await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 2`, "畝 1 の作業");
   await setValue(`${DIALOG} .pe-planting [data-pe="crop"]`, ID.c2);
-  await page.waitFor(`Boolean(document.querySelector("${DIALOG} .pe-planting .pe-notes"))`, "書き添え");
-  assert.equal(await page.run(`document.querySelector("${DIALOG} .pe-planting .pe-notes").textContent`), "⚠ 品目名だけ替わり、作業は前の品目「試験菜」のままです。計画につないだ実績（11/1 畝立てほか 1 件）を消すと、作り直せます。");
-  assert.equal(await page.run(`Boolean(document.querySelector('${DIALOG} [data-pe-act="rebuild"]'))`), false, "ボタンは出さない");
-  await page.click(`${DIALOG} .log-foot [data-act="close"]`);
-  await page.click('dialog.notice [data-action="delete"]');
-  await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "捨てて閉じ、積んだ履歴が取り消される");
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe-act="rebuild"]'))`, "作り直すボタン");
+  assert.match(await page.run(`document.querySelector("${DIALOG} .pe-notes").textContent`), /実績のある作業は残し、ほかの作業の日付は入れ直します。/);
+
+  await page.click(`${DIALOG} [data-pe-act="rebuild"]`);
+  const cards = `[...document.querySelectorAll("${DIALOG} .pe-planting .pe-card")].map((card) => card.dataset.id + "|" + card.querySelector("[data-pe=work_type]").value + "|" + card.querySelector("[data-pe=plan_start]").value)`;
+  await page.waitFor(`(${cards}).length === 5`, "マルチありのひな形で作り直す");
+  const shown = await page.run(cards);
+  assert.deepEqual(shown.map((item) => item.split("|")[1]), ["ridge", "mulch", "plant", "harvest", "residue"]);
+  assert.equal(shown[0], `${ID.w3}|ridge|2026-11-01`, "実績のある畝立ては、ID も日付もそのまま");
+  assert.equal(shown[2], `${ID.w4}|plant|2026-11-10`, "定植は ID を引き継ぎ、日はそのまま");
+
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "保存して閉じる");
+  await page.waitSaved((saved) => saved.works.some((item) => item.planting_id === ID.pl1 && item.work_type === "mulch"), "作り直した作業が保存される");
+  const saved = await page.saved();
+  const ridge = saved.works.find((item) => item.id === ID.w3);
+  assert.deepEqual([ridge.plan_start, ridge.plan_end], ["2026-11-01", "2026-11-02"], "実績のある作業は動かさない");
+  assert.deepEqual(saved.workLogs.map((log) => log.targets[0].work_id), [ID.w3, ID.w3], "実績とのつながりは残る");
   assert.deepEqual(page.errors, []);
 });
 

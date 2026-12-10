@@ -3,7 +3,7 @@
 // 画面をまたぐ決まり（2026-12-10 に試して確かめた）:
 // - 工程の計画で作付を消すと、その作付だけを対象にした記録は消える（確かめの窓が、外す件数と消える件数を出す）
 // - 並べ直しても、品目を選び直しても、記録はそのまま（記録の日は動かない）
-// - 計画につないだ記録のある作付は、作業を作り直せない（実績のある作業があるため）
+// - 計画につないだ記録のある作付も、作業を作り直せる。実績のある作業は残して動かさないので、記録のつながりも残る（2026-12-10 から）
 // - 作付が畝に入った日（次の作付に切り替わる日）は、記録があれば最初の記録の日、なければ計画の最初の作業の日（logs.js の
 //   plantingStart。docs/decisions.md の「作付」）。窓の対象の一覧には、その日に畝にある作付が出る。ほかの作付は、管理作業なら
 //   「畝にいない作付」に出る（次に畝に入る作付と、出てから 60 日までの前の作付）。収穫など畝を使う作業では出ない
@@ -130,17 +130,10 @@ export const harvestState = (records, plantingId) => {
   return { links: linked.length, done: linked.some((item) => item.finishes) };
 };
 
-// 目的へ近づく操作。先に作付をそろえ（planting-model.mjs の toward）、そのあと記録をそろえる。
-// 作付の作業を作り直したいのに、計画につないだ記録があって作り直せないときは、その記録を先に消す
+// 目的へ近づく操作。先に作付をそろえ（planting-model.mjs の toward）、そのあと記録をそろえる
 export function toward(model, target) {
   const action = plantingToward(model.plantings, target.plantings);
   if (action) {
-    if (action.type === "process-rebuild") {
-      const linked = model.records.find((item) => item.on === action.planting && item.linked);
-      if (linked) {
-        return { type: "log-delete", log: linked.id };
-      }
-    }
     return action;
   }
   return recordToward(model, resolved(model, target));

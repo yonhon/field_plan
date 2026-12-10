@@ -303,6 +303,36 @@ export function arrangeAfterPreps(preps, workTypes, arrange, start) {
 }
 
 // 新しい作付の作業を並べ始める日の初期値。表示日と、畝ができる日の遅いほう
+// 作付の作業を、新しい品目のひな形に合わせて作り直した並び（入力の窓の工程の計画で、品目を選び直したとき。2026-12-10）。
+// existing は今の作業、template は新しい品目のひな形に日付まで入れた作業（新しい ID）、actualOf(work) はその作業の実績（なければ偽）。
+// 実績のある作業（完了したものも）は、残して動かさない。ひな形の作業ごとに、同じ種類の今の作業を早い順に当てる:
+// 実績のある作業があれば、それを残してひな形の作業は足さない。実績がなければ、最初の 1 つの ID とメモを引き継いで、ひな形の日付にする。
+// どれにも当たらなかった今の作業は、実績があれば残し、なければ消す（同じ種類の作業は、実績がなければ 1 つにまとまる）。
+// 実績のある作業を消さないので、作り直しで実績とのつながりは外れない。並びは日付の順（実績のある作業は実績の日）
+export function rebuildWorks(existing, template, actualOf) {
+  const byDate = (a, b) => (a.plan_start || "9999").localeCompare(b.plan_start || "9999");
+  const pool = [...existing].sort(byDate);
+  const used = new Set();
+  const result = [];
+  for (const work of template) {
+    const same = pool.filter((item) => item.work_type === work.work_type && !used.has(item.id));
+    const done = same.find((item) => actualOf(item));
+    if (done) {
+      used.add(done.id);
+      result.push(done);
+    } else if (same.length) {
+      used.add(same[0].id);
+      result.push({ ...same[0], plan_start: work.plan_start, plan_end: work.plan_end });
+    } else {
+      result.push(work);
+    }
+  }
+  result.push(...pool.filter((item) => !used.has(item.id) && actualOf(item)));
+  // sort は安定なので、同じ日の作業は、ひな形の順（残した実績の作業は、そのあと）のまま
+  const dateOf = (item) => actualOf(item)?.start || item.plan_start || "9999";
+  return result.sort((a, b) => dateOf(a).localeCompare(dateOf(b)));
+}
+
 export const plantingStartDefault = (viewDate, bed) => (bed?.start_date && bed.start_date > viewDate ? bed.start_date : viewDate);
 
 export function sequenceProblems(works, workTypes) {

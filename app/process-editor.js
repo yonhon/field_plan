@@ -11,6 +11,7 @@ import {
   isManagement,
   planProblems,
   plantingStartDefault,
+  rebuildWorks,
   scheduleAnchored,
   scheduleBefore,
   scheduleForward,
@@ -244,50 +245,24 @@ function cropChangeHtml(owner) {
   }
   const head = `作業は前の品目「${escapeHtml(from.name)}」のままです（マルチの有無、定植から収穫までの日数など）。`;
   const blocker = rebuildBlocker(owner);
-  // 実績があって作り直せないときは、変わったもの（品目名）と変わっていないもの（作業）を並べ、作り直す道を書く。
-  // 品目名が替わったのを見て、作業も替わったと思わないため（2026-12-10。tests/random/mixed-compare.mjs で Jev が迷った）
-  if (blocker === ACTUAL_BLOCKER) {
-    return `品目名だけ替わり、作業は前の品目「${escapeHtml(from.name)}」のままです。計画につないだ実績（${escapeHtml(linkedLogsText(owner))}）を消すと、作り直せます。`;
-  }
   if (blocker) {
     return head + escapeHtml(blocker);
   }
   return (
     head +
     `<br><button type="button" class="chip-btn" data-pe-act="rebuild" data-owner="${ownerKey(owner)}">作業を「${escapeHtml(planting.crop_name)}」に合わせて作り直す</button>` +
-    `<br><span class="muted">定植・播種の日はそのままです。手で直した作業の日付やメモは消えます。</span>`
+    `<br><span class="muted">定植・播種の日はそのままです。実績のある作業は残し、ほかの作業の日付は入れ直します。</span>`
   );
 }
 
-const ACTUAL_BLOCKER = "実績のある作業があるので、作業は作り直せません。";
-
-// 作業を作り直せないときに、消せばよい実績の短い名前。この作付の作業につないだ記録を日の順に並べ、最初の 1 件を「5/4 収穫」と書き、
-// ほかにもあれば「ほか n 件」と添える（2026-12-10。どの実績を消せばよいかが分からず、Jev が行き詰まった）
-function linkedLogsText(owner) {
-  const ids = new Set(worksOf(owner).map((work) => work.id));
-  const logs = (state().logs || []).filter((log) => (log.targets || []).some((target) => ids.has(target.work_id))).sort((a, b) => a.date.localeCompare(b.date));
-  if (!logs.length) {
-    return "";
-  }
-  const first = `${shortDay(logs[0].date)} ${typeLabel(logs[0].work_type)}`;
-  return logs.length > 1 ? `${first}ほか ${logs.length - 1} 件` : first;
-}
-
-// 作業を作り直せないわけ。実績のある作業を作り直すと、実績とのつながりが切れる。取りやめた作業は、次の作付を入れたときのもので、
-// 作り直すと次の作付と重なる。どちらもなければ空
+// 作業を作り直せないわけ。取りやめた作業は、次の作付を入れたときのもので、作り直すと次の作付と重なる。なければ空。
+// 実績のある作業があっても作り直せる（その作業は残して動かさない。schedule.js の rebuildWorks）
 function rebuildBlocker(owner) {
-  const works = worksOf(owner);
-  const actuals = isActivePlan() ? currentActuals() : new Map();
-  if (works.some((work) => actuals.has(work.id))) {
-    return ACTUAL_BLOCKER;
-  }
-  if (works.some((work) => work.cancelled_on)) {
-    return "取りやめた作業があるので、作業は作り直せません。";
-  }
-  return "";
+  return worksOf(owner).some((work) => work.cancelled_on) ? "取りやめた作業があるので、作業は作り直せません。" : "";
 }
 
-// 作付の作業を、今の品目のひな形で作り直す。定植・播種の日を基準にし、その作業がなければ最初の作業の日から並べる。
+// 作付の作業を、今の品目のひな形に合わせて作り直す（schedule.js の rebuildWorks。実績のある作業は残して動かさず、同じ種類の
+// 作業は ID とメモを引き継ぐ）。定植・播種の日（実績があれば実績の日）を基準にし、その作業がなければ最初の作業の日から並べる。
 // 書きかけを直すだけで、「保存する」でまとめて保存する
 function rebuildPlanting(owner) {
   const planting = plantingOf(owner);
@@ -295,9 +270,11 @@ function rebuildPlanting(owner) {
     return;
   }
   const works = worksOf(owner);
-  const plant = works.find((work) => work.work_type === "plant" && work.plan_start);
-  const timing = plant ? { mode: "plant", date: plant.plan_start } : { mode: "forward", date: worksRange(works)?.start || startDefault() };
-  setWorksOf(owner, datedTemplate(planting, timing));
+  const actuals = isActivePlan() ? currentActuals() : new Map();
+  const plant = works.find((work) => work.work_type === "plant" && (actuals.get(work.id)?.start || work.plan_start));
+  const plantDate = plant && (actuals.get(plant.id)?.start || plant.plan_start);
+  const timing = plantDate ? { mode: "plant", date: plantDate } : { mode: "forward", date: worksRange(works)?.start || startDefault() };
+  setWorksOf(owner, rebuildWorks(works, datedTemplate(planting, timing), (work) => actuals.get(work.id)));
   pd.cropFrom.delete(planting.id);
 }
 

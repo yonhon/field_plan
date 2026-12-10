@@ -97,8 +97,7 @@ function candidates(model, target, now) {
       } else {
         list.push({ action: { type: "process-crop", bed, planting: have.id, crop: other.id }, text: `${which}の品目を「${other.name}」に選び直して保存する` });
       }
-      // 計画につないだ実績のある作付は、作業を作り直せない（窓にボタンが出ない）
-      if (!SPLIT && !model.records.some((item) => item.on === have.id && item.linked)) {
+      if (!SPLIT) {
         list.push({
           action: { type: "process-rebuild", bed, planting: have.id, crop: other.id },
           text: `${which}の品目を「${other.name}」に選び直し、書き添えの「作業を「${other.name}」に合わせて作り直す」を押して保存する`,
