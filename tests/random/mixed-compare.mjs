@@ -157,6 +157,34 @@ function dialogCandidates(model, pending, buttonShown) {
 }
 
 const sameAction = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Jev が近づかない手を選んだとき、その手の種類（集計に使う。docs/ui-brushup.md の「2. 迷った所を数える」）。
+// 実績を入れる手は、同じ種類・同じ日・同じ作付の実績がもうあれば「同じ実績を入れ直す」に分ける
+const STRAY_NAMES = {
+  "process-add": "作付を足す",
+  "process-delete": "作付を消す",
+  "process-arrange": "並べ直す",
+  "process-crop": "品目だけ選び直して保存する",
+  "process-rebuild": "品目を選び直し、作業も作り直す",
+  "process-cancel": "窓をキャンセルする",
+  "log-edit": "実績の日を直す",
+  "log-delete": "実績を消す",
+  undo: "元に戻す",
+  redo: "やり直す",
+  reload: "読み直す",
+};
+function strayKind(model, action) {
+  if (action.type === "log-add") {
+    const on = action.on.join(",");
+    return model.records.some((item) => item.type === action.kind && item.date === action.date && item.on === on) ? "同じ実績を入れ直す" : "ほかの実績を入れる";
+  }
+  return STRAY_NAMES[action.type] ?? action.type;
+}
+const strayText = (strays) =>
+  [...strays.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([kind, count]) => `${kind} ${count}`)
+    .join("、");
 // 決まりの手で目的に届くまでの手数（見込みの上で数える）。見込みで足した作付と記録には、仮の ID を付ける
 function ruleSteps(model, target) {
   let current = model;
@@ -291,7 +319,7 @@ async function solve(page, driver, start, target, seedValue, jev, findings) {
   const random = randomTools(seedValue + 1000);
   const log = [];
   let state = await prepare(page, start, log);
-  const stats = { steps: 0, reached: false, stuck: false, progress: 0, onRule: 0, massOnProgress: 0, cropOnly: 0 };
+  const stats = { steps: 0, reached: false, stuck: false, progress: 0, onRule: 0, massOnProgress: 0, cropOnly: 0, strays: new Map() };
   const recent = [];
   let notes = [];
   let same = 0;
@@ -326,6 +354,11 @@ async function solve(page, driver, start, target, seedValue, jev, findings) {
       stats.progress += good.includes(chosen) ? 1 : 0;
       stats.onRule += sameAction(chosen.action, rule) ? 1 : 0;
       stats.cropOnly += chosen.action.type === "process-crop" ? 1 : 0;
+      // 近づかない手を、種類ごとに数える。品目を選んで窓を開くだけの手（--split-crop）は、それ自体では近づきも離れもしないので数えない
+      if (!good.includes(chosen) && chosen.action.type !== "process-select") {
+        const kind = strayKind(model, chosen.action);
+        stats.strays.set(kind, (stats.strays.get(kind) ?? 0) + 1);
+      }
       stats.massOnProgress += good.reduce((sum, item) => sum + (answer.probabilities[item.key] ?? 0), 0);
       if (!good.includes(chosen) || top < UNSURE) {
         const best = Object.entries(answer.probabilities)
@@ -383,6 +416,7 @@ async function main() {
   console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の状態は ${{ summary: "要約", list: "作付は要約、実績は一覧の文字", screen: "画面の文字" }[VIEW]}${replay ? "、記録した Jev の答えで" : ""}`);
   const page = await openBrowser({ uuidIds: true });
   const findings = [];
+  const strays = new Map(); // 全部の種の、Jev の近づかない手の種類ごとの回数
   try {
     for (let seedValue = FIRST; seedValue < FIRST + SEEDS; seedValue += 1) {
       const draw = randomTools(seedValue);
@@ -394,10 +428,13 @@ async function main() {
       }
       const cell = (stats) => (stats.reached ? `${stats.steps} 手` : stats.stuck ? `${stats.steps} 手で行き詰まり` : `${STEPS} 手で届かず`);
       const j = result.Jev;
+      j?.strays.forEach((count, kind) => strays.set(kind, (strays.get(kind) ?? 0) + count));
+      const strayCount = j ? [...j.strays.values()].reduce((sum, count) => sum + count, 0) : 0;
       console.log(
         `種 ${seedValue}: ${DRIVERS.map((driver) => `${driver} ${cell(result[driver])}`).join("、")}` +
           (j
-            ? `。Jev が近づく手を選んだのは ${j.progress}/${j.steps}、決まりの手と同じは ${j.onRule}/${j.steps}、品目だけの選び直しは ${j.cropOnly} 回${SPLIT ? `、窓の中の手は ${j.dialogSteps} 回` : ""}、近づく手の確率の合計の平均 ${(j.massOnProgress / Math.max(j.steps, 1)).toFixed(2)}`
+            ? `。Jev が近づく手を選んだのは ${j.progress}/${j.steps}、決まりの手と同じは ${j.onRule}/${j.steps}、品目だけの選び直しは ${j.cropOnly} 回${SPLIT ? `、窓の中の手は ${j.dialogSteps} 回` : ""}、近づく手の確率の合計の平均 ${(j.massOnProgress / Math.max(j.steps, 1)).toFixed(2)}` +
+              (strayCount ? `。近づかない手 ${strayCount} 回（${strayText(j.strays)}）` : "")
             : "")
       );
     }
@@ -409,6 +446,10 @@ async function main() {
     if (args.record) {
       writeFileSync(args.record, JSON.stringify(recorded, null, 1));
     }
+  }
+  if (strays.size) {
+    const total = [...strays.values()].reduce((sum, count) => sum + count, 0);
+    console.log(`\nJev の近づかない手の内訳（流した種すべて。品目を選んで窓を開くだけの手は数えない）: 計 ${total} 回。${strayText(strays)}`);
   }
   if (findings.length) {
     console.log(`\n見直し候補（Jev が近づかない手を選んだ所、どの手の確率も ${UNSURE} 未満だった所）:\n  ${findings.join("\n  ")}`);
