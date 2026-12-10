@@ -236,14 +236,24 @@ export async function perform(page, action) {
 // 入力の窓の工程の計画で、畝 1 本の作付を直す（書きかけを 1 つ直して保存する。process-cancel だけは捨てて閉じる）。
 // action.bed は畝の ID、action.planting は作付の ID、action.crop は品目の ID、action.date は定植・播種の日
 const DIALOG = "dialog.log-dialog[open]";
+// action.continued が真なら、窓はもう開いていて、品目も選んである（process-select のあと。mixed-compare.mjs の --split-crop）
 async function processAction(page, action) {
-  // 区画の頭の「入力」から開く（混ぜた版では、直前に今日のタブや作付の詳細にいることがある）
-  await openSchedule(page);
-  await page.click('#blockHead [data-act="record"]');
-  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe="target"]'))`, "工程の計画の窓");
-  await page.setValue(`${DIALOG} [data-pe="target"]`, `bed:${action.bed}`);
-  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe="add-crop"]'))`, "畝の工程の計画");
   const owner = `[data-owner="planting:${action.planting}"]`;
+  if (!action.continued) {
+    // 区画の頭の「入力」から開く（混ぜた版では、直前に今日のタブや作付の詳細にいることがある）
+    await openSchedule(page);
+    await page.click('#blockHead [data-act="record"]');
+    await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe="target"]'))`, "工程の計画の窓");
+    await page.setValue(`${DIALOG} [data-pe="target"]`, `bed:${action.bed}`);
+    await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe="add-crop"]'))`, "畝の工程の計画");
+  }
+  if (action.type === "process-select") {
+    // 品目を選ぶだけで、窓は開いたまま（保存も、キャンセルもしない）
+    await page.setValue(`${DIALOG} [data-pe="crop"]${owner}`, action.crop);
+    await page.waitFor(`document.querySelector('${DIALOG} [data-pe="crop"]${owner}').value === ${JSON.stringify(action.crop)}`, "品目を選ぶ");
+    const note = await page.run(`document.querySelector('${DIALOG} .pe-planting${owner} .pe-notes')?.textContent || ""`);
+    return { label: `畝 ${short(action.bed)} の作付 ${short(action.planting)} の品目を ${short(action.crop)} に選ぶ（窓は開いたまま）`, expectStatus: false, note };
+  }
   let label = "";
   if (action.type === "process-add") {
     // 品目を選ぶと日がその品目の初期値に戻るので、品目、基準、日の順に入れる
@@ -275,7 +285,9 @@ async function processAction(page, action) {
     await page.click(`${DIALOG} [data-pe-act="arrange"]${owner}`);
     label = `畝 ${short(action.bed)} の作付 ${short(action.planting)} を、定植 ${action.date} で並べ直す`;
   } else if (action.type === "process-crop" || action.type === "process-cancel" || action.type === "process-rebuild") {
-    await page.setValue(`${DIALOG} [data-pe="crop"]${owner}`, action.crop);
+    if (!action.continued) {
+      await page.setValue(`${DIALOG} [data-pe="crop"]${owner}`, action.crop);
+    }
     // 選び直したあとの、その作付の書き添え（作業は前の品目のまま、など）
     const note = await page.run(`document.querySelector('${DIALOG} .pe-planting${owner} .pe-notes')?.textContent || ""`);
     label = `畝 ${short(action.bed)} の作付 ${short(action.planting)} の品目を ${short(action.crop)} に選び直す`;
@@ -379,7 +391,16 @@ export async function readProcessDialog(page, counts) {
       `document.querySelector('${DIALOG} [data-pe="target"]').value === "bed:${bed}" && Boolean(document.querySelector('${DIALOG} [data-pe="add-crop"]')) && document.querySelectorAll("${DIALOG} .pe-planting").length === ${count}`,
       "畝の工程の計画"
     );
-    result[bed] = await page.run(`(() => {
+    result[bed] = await readOpenDialog(page);
+  }
+  await page.click(`${DIALOG} .log-foot [data-act="close"]`);
+  await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "閉じて、積んだ履歴が取り消される");
+  return result;
+}
+
+// 開いている入力の窓に見えている文字（readProcessDialog と同じ読み方）
+export function readOpenDialog(page) {
+  return page.run(`(() => {
       const read = (node) => {
         if (node.nodeType === 3) return node.textContent;
         if (node.nodeType !== 1 || !node.checkVisibility()) return "";
@@ -392,10 +413,6 @@ export async function readProcessDialog(page, counts) {
       };
       return read(document.querySelector(${JSON.stringify(DIALOG)})).split("\\n").map((line) => line.replace(/\\s+/g, " ").trim()).filter(Boolean).join("\\n");
     })()`);
-  }
-  await page.click(`${DIALOG} .log-foot [data-act="close"]`);
-  await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "閉じて、積んだ履歴が取り消される");
-  return result;
 }
 
 // ---- 失敗した並びを縮める（--shrink） ----
