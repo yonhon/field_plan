@@ -323,6 +323,8 @@ export function undoModel() {
   const undoStack = [];
   const redoStack = [];
   return {
+    // 次に元に戻す・やり直す操作の entry（Jev の比べが、元に戻す・やり直すのあとの状態を見込むのに使う。compare-core.mjs の predict）
+    peek: () => ({ undo: undoStack.at(-1) ?? null, redo: redoStack.at(-1) ?? null }),
     // 戻した・やり直した操作の entry を返す（見本が持っていなければ null）
     check(action, label, before, after, now, extra = null) {
       if (action.type === "undo") {

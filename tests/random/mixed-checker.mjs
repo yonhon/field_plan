@@ -73,7 +73,8 @@ export function mixedChecker({ verbose = false } = {}) {
       comparePlantings(expected.plantings, actual.plantings, label);
       compareRecords(expected.records, actual.records, label);
     }
-    state.history.check(action, label, before, after, now);
+    // 操作の前と後の見本も残す（mixed-compare.mjs が、元に戻す・やり直すのあとの状態を見込むのに使う）
+    state.history.check(action, label, before, after, now, { models: { before: model, after: actual } });
     // 作付ごとに、作付の詳細の使用回数と収穫の計画の行を、DB と比べる
     for (const { bed, item } of plantingsOf(actual)) {
       const harvest = data.works.find((work) => work.planting_id === item.id && work.work_type === "harvest" && !work.cancelled_on);

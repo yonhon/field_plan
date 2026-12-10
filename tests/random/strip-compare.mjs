@@ -4,11 +4,10 @@
 // 寄り道はしない。操作のたびに、strip-goal.mjs と同じく見込み・元に戻す・画面と DB の畝を確かめる。
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
 // 実行: TYPESAFE_API_KEY=... node tests/random/strip-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--record ファイル] [--replay ファイル]
-import { readFileSync, writeFileSync } from "node:fs";
 import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { seed } from "../e2e/strip-tools.mjs";
 import { AISLE, WIDTHS, compare, describe, distance, expect, layout, newTarget, reached, toward } from "./bed-model.mjs";
-import { jevClient } from "./jev.mjs";
+import { cellOf, jevAsker, judgeChoice, newStats, predict, printReport, rateText, sameAction } from "./compare-core.mjs";
 import { Finding, checkBeds, fail, openSchedule, parseArgs, perform, randomTools, settle, snapshot, undoModel } from "./tools.mjs";
 
 const args = parseArgs(process.argv.slice(2));
@@ -16,12 +15,6 @@ const FIRST = Number(args.seed ?? 1);
 const SEEDS = Number(args.seeds ?? 3);
 const STEPS = Number(args.steps ?? 25);
 const DRIVERS = ["決まり", "Jev", "でたらめ"];
-// どの候補の確率もこれより低いとき、「自信がない」として見直し候補に出す
-const UNSURE = 0.4;
-
-// 記録した Jev の答えで流し直す（同じ答えなら、同じ手を選ぶ）。記録は候補の文ごと残すので、画面が変わっていれば気づく
-const replay = args.replay ? JSON.parse(readFileSync(args.replay, "utf8")) : null;
-const recorded = [];
 
 // 今の画面でできる操作の候補。文は、利用者に見える言葉で書く
 function candidates(beds, now) {
@@ -53,13 +46,6 @@ function candidates(beds, now) {
   return list.map((item, i) => ({ ...item, key: `a${String(i + 1).padStart(2, "0")}` }));
 }
 
-const sameAction = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-// 見込みで、目的との違いが減る手か。元に戻す・やり直す・読み直すは、近づく手に数えない
-const progresses = (beds, target, action) => {
-  const after = expect(beds, action);
-  return Boolean(after) && distance(after, target) < distance(beds, target);
-};
-
 // Jev に見せる画面の要約。今の畝、目的、元に戻す・やり直すが押せるか、直前の操作
 function jevState(beds, target, now, recent) {
   const show = (list) => list.map((bed, i) => ({ position: i + 1, width_cm: bed.width, planting: bed.crop ? "試験菜" : "なし" }));
@@ -75,21 +61,10 @@ function jevState(beds, target, now, recent) {
 }
 const TASK = "You operate this screen for a farmer. Choose the single next action that brings the beds on screen closer to the goal layout, comparing beds left to right by position.";
 
-async function askJev(jev, beds, target, now, recent, options) {
-  if (replay) {
-    const saved = replay.shift();
-    if (!saved || JSON.stringify(saved.options) !== JSON.stringify(options)) {
-      throw new Error("記録の候補が、今の画面の候補と違います（記録のあとに、画面か候補の作りが変わった）");
-    }
-    recorded.push(saved);
-    return saved.answer;
-  }
-  const answer = await jev.choose(jevState(beds, target, now, recent), TASK, options);
-  recorded.push({ options, answer });
-  return answer;
-}
+// 記録した Jev の答えで流し直す（同じ答えなら、同じ手を選ぶ）。候補の文と渡した状態が記録と違えば止まる（compare-core.mjs の jevAsker）
+const asker = jevAsker(args, TASK);
 
-async function solve(page, driver, target, seedValue, jev, notes) {
+async function solve(page, driver, target, seedValue, notes) {
   const random = randomTools(seedValue + 1000);
   const history = undoModel();
   const log = [];
@@ -97,7 +72,7 @@ async function solve(page, driver, target, seedValue, jev, notes) {
   await openSchedule(page);
   let { now } = await settle(page, log, false);
   let beds = layout(await page.saved(), now.date);
-  const stats = { steps: 0, reached: false, progress: 0, onRule: 0, massOnProgress: 0, unsure: 0 };
+  const stats = newStats();
   const recent = [];
   while (!reached(beds, target)) {
     if (stats.steps >= STEPS) {
@@ -113,22 +88,22 @@ async function solve(page, driver, target, seedValue, jev, notes) {
       chosen = random.pick(list);
     } else {
       const options = Object.fromEntries(list.map((item) => [item.key, item.text]));
-      const answer = await askJev(jev, beds, target, now, recent, options);
+      const answer = await asker.ask(jevState(beds, target, now, recent), options);
       chosen = list.find((item) => item.key === answer.choice);
-      const good = list.filter((item) => progresses(beds, target, item.action));
-      const top = Math.max(...Object.values(answer.probabilities));
-      stats.progress += good.includes(chosen) ? 1 : 0;
-      stats.onRule += sameAction(chosen.action, rule) ? 1 : 0;
-      stats.massOnProgress += good.reduce((sum, item) => sum + (answer.probabilities[item.key] ?? 0), 0);
-      if (!good.includes(chosen) || top < UNSURE) {
-        stats.unsure += top < UNSURE ? 1 : 0;
-        const best = Object.entries(answer.probabilities)
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 3)
-          .map(([key, p]) => `${p.toFixed(2)} ${options[key]}${good.some((item) => item.key === key) ? "（近づく）" : ""}`);
-        notes.push(
-          `種 ${seedValue} の ${stats.steps} 手目（今: ${describe(beds)}、目的: ${describe(target)}）: ${good.includes(chosen) ? "どの手にも自信がない" : "近づかない手を選んだ"}\n      ${best.join("\n      ")}`
-        );
+      // 近づく手は、見込みで目的との違いが減る手。元に戻す・やり直すは、見本の履歴に残した操作の前・後の畝で見込む
+      const { finding } = judgeChoice({
+        list,
+        chosen,
+        answer,
+        rule,
+        options,
+        model: beds,
+        score: (value) => distance(value, target),
+        after: (action) => predict(beds, action, history, expect),
+        stats,
+      });
+      if (finding) {
+        notes.push(`種 ${seedValue} の ${stats.steps} 手目（今: ${describe(beds)}、目的: ${describe(target)}）: ${finding}`);
       }
     }
     if (!chosen) {
@@ -144,7 +119,7 @@ async function solve(page, driver, target, seedValue, jev, notes) {
     if (expected) {
       compare(expected, actual, label);
     }
-    history.check(chosen.action, label, before, await snapshot(page), now);
+    history.check(chosen.action, label, before, await snapshot(page), now, { models: { before: beds, after: actual } });
     await checkBeds(page, now);
     if (page.errors.length) {
       fail(`例外: ${page.errors.join(" / ")}`);
@@ -160,8 +135,7 @@ async function main() {
     console.error("Chrome が見つかりません");
     process.exit(2);
   }
-  const jev = replay ? null : jevClient();
-  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}${replay ? "、記録した Jev の答えで" : ""}`);
+  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}${asker.replaying ? "、記録した Jev の答えで" : ""}`);
   const page = await openBrowser({ uuidIds: true });
   const notes = [];
   const rows = [];
@@ -170,32 +144,18 @@ async function main() {
       const target = newTarget(randomTools(seedValue));
       const result = {};
       for (const driver of DRIVERS) {
-        result[driver] = await solve(page, driver, target, seedValue, jev, notes);
+        result[driver] = await solve(page, driver, target, seedValue, notes);
       }
-      rows.push({ seedValue, target, result });
-      const cell = (stats) => (stats.reached ? `${stats.steps} 手` : `${STEPS} 手で届かず`);
-      const j = result.Jev;
-      console.log(
-        `種 ${seedValue}（目的 ${describe(target)}）: ${DRIVERS.map((driver) => `${driver} ${cell(result[driver])}`).join("、")}` +
-          `。Jev が近づく手を選んだのは ${j.progress}/${j.steps}、決まりの手と同じは ${j.onRule}/${j.steps}、近づく手の確率の合計の平均 ${(j.massOnProgress / Math.max(j.steps, 1)).toFixed(2)}`
-      );
+      console.log(`種 ${seedValue}（目的 ${describe(target)}）: ${DRIVERS.map((driver) => `${driver} ${cellOf(result[driver], STEPS)}`).join("、")}。${rateText(result.Jev)}`);
     }
   } catch (error) {
     console.log(`\n${error instanceof Finding ? "見つかった" : "テストの道具で失敗"}: ${error.message}`);
     process.exitCode = 1;
   } finally {
     await page.close();
-    if (args.record) {
-      writeFileSync(args.record, JSON.stringify(recorded, null, 1));
-    }
+    asker.save();
   }
-  if (notes.length) {
-    console.log(`\n見直し候補（Jev が近づかない手を選んだ所、どの手の確率も ${UNSURE} 未満だった所）:\n  ${notes.join("\n  ")}`);
-  }
-  if (jev) {
-    const spent = jev.spent();
-    console.log(`\nJev: ${spent.calls} 回、入力 ${spent.inputTokens} トークン、${(spent.ms / 1000).toFixed(1)} 秒、$${spent.usd.toFixed(5)}`);
-  }
+  printReport(notes, asker);
 }
 
 await main();

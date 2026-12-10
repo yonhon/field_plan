@@ -11,12 +11,11 @@
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
 // 実行: TYPESAFE_API_KEY=... node tests/random/mixed-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen]
 //       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--record ファイル] [--replay ファイル]
-import { readFileSync, writeFileSync } from "node:fs";
 import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { mixedChecker } from "./mixed-checker.mjs";
 import { BEDS, OFFSETS, describe, expect, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
 import { CROPS, addDays, typesOf } from "./planting-model.mjs";
-import { jevClient } from "./jev.mjs";
+import { cellOf, jevAsker, judgeChoice, newStats, predict, printReport, rateText, ruleSteps, sameAction, stuckWatch } from "./compare-core.mjs";
 import { Finding, fail, openRecords, parseArgs, perform, randomTools, readOpenDialog, readProcessDialog, snapshot } from "./tools.mjs";
 
 const args = parseArgs(process.argv.slice(2));
@@ -29,8 +28,6 @@ if (!["summary", "list", "screen"].includes(VIEW)) {
   throw new Error("--view は summary、list、screen のどれかです");
 }
 const SPLIT = "split-crop" in args;
-const UNSURE = 0.4;
-const STUCK = 5;
 const WINDOWS = ["2026-03-01", "2026-08-01"];
 const windowOf = (iso) => (iso >= WINDOWS[1] ? 1 : 0);
 const NAMES = { weed: "除草", spray: "防除", harvest: "収穫" };
@@ -46,9 +43,6 @@ const recordDay = (iso) => {
   const [year, month, day] = iso.split("-").map(Number);
   return `${month}/${day}（${WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()]}）`;
 };
-
-const replay = args.replay ? JSON.parse(readFileSync(args.replay, "utf8")) : null;
-const recorded = [];
 
 // 作付を、利用者に見える呼び方で（畝 1 の作付 2（別の菜、定植 2026-08-25））
 function plantingNames(model) {
@@ -156,8 +150,6 @@ function dialogCandidates(model, pending, buttonShown) {
   return list.map((item, i) => ({ ...item, key: `w${i + 1}` }));
 }
 
-const sameAction = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
 // Jev が近づかない手を選んだとき、その手の種類（集計に使う。docs/ui-brushup.md の「2. 迷った所を数える」）。
 // 実績を入れる手は、同じ種類・同じ日・同じ作付の実績がもうあれば「同じ実績を入れ直す」に分ける
 const STRAY_NAMES = {
@@ -185,29 +177,17 @@ const strayText = (strays) =>
     .sort((a, b) => b[1] - a[1])
     .map(([kind, count]) => `${kind} ${count}`)
     .join("、");
-// 決まりの手で目的に届くまでの手数（見込みの上で数える）。見込みで足した作付と記録には、仮の ID を付ける
-function ruleSteps(model, target) {
-  let current = model;
-  for (let steps = 0; steps < 30; steps += 1) {
-    const action = toward(current, target);
-    if (!action) {
-      return steps;
-    }
-    const next = expect(current, action);
-    if (!next) {
-      return 30;
-    }
+// 目的までの遠さ: 決まりの手で目的に届くまでの手数（見込みの上で数える）。見込みで足した作付と記録には、仮の ID を付ける
+const RULE = {
+  toward,
+  expect,
+  cap: 30,
+  name: (next, steps) => {
     for (const items of Object.values(next.plantings)) {
       items.forEach((item, i) => (item.id ||= `新作付${steps}-${i}`));
     }
     next.records = next.records.map((item, i) => (item.id ? item : { ...item, id: `新記録${steps}-${i}` }));
-    current = next;
-  }
-  return 30;
-}
-const progresses = (model, target, action) => {
-  const after = expect(model, action);
-  return Boolean(after) && ruleSteps(after, target) < ruleSteps(model, target);
+  },
 };
 
 // Jev に見せる要約
@@ -289,20 +269,7 @@ function jevState(model, target, now, recent, notes, shown, openDialog = null) {
 }
 const TASK =
   "You operate this farm planning app for a farmer. Choose the single next action that brings the plantings and the work records closer to the goal: the same plantings per bed (crop, planting date, works that match the crop) and the same records for each planting.";
-
-async function askJev(jev, state, options) {
-  if (replay) {
-    const saved = replay.shift();
-    if (!saved || JSON.stringify(saved.options) !== JSON.stringify(options)) {
-      throw new Error("記録の候補が、今の画面の候補と違います（記録のあとに、画面か候補の作りが変わった）");
-    }
-    recorded.push(saved);
-    return saved.answer;
-  }
-  const answer = await jev.choose(state, TASK, options);
-  recorded.push({ options, answer });
-  return answer;
-}
+const asker = jevAsker(args, TASK, { needed: DRIVERS.includes("Jev") });
 
 // 最初の作付と記録を決まりの手で作り、読み直して元に戻すの履歴を消す（比べる手数には入れない）
 async function prepare(page, start, log) {
@@ -315,22 +282,21 @@ async function prepare(page, start, log) {
   return { ...state, count: 0 };
 }
 
-async function solve(page, driver, start, target, seedValue, jev, findings) {
+async function solve(page, driver, start, target, seedValue, findings) {
   const random = randomTools(seedValue + 1000);
   const log = [];
   let state = await prepare(page, start, log);
-  const stats = { steps: 0, reached: false, stuck: false, progress: 0, onRule: 0, massOnProgress: 0, cropOnly: 0, strays: new Map() };
+  // selects は品目を選ぶだけの手（--split-crop）。決まりの手とそろえるため、手数からは外して添える（compare-core.mjs の cellOf）
+  const stats = { ...newStats(), cropOnly: 0, strays: new Map(), selects: 0, dialogSteps: 0 };
   const recent = [];
   let notes = [];
-  let same = 0;
-  const seen = new Map();
+  const watch = stuckWatch(describe);
   let pending = null; // 品目を選んで開いている窓（--split-crop）{ bed, planting, crop, text, button }
-  stats.dialogSteps = 0;
   while (!reached(state.model, target)) {
     if (stats.steps >= STEPS) {
       return stats;
     }
-    if (same >= STUCK || Math.max(0, ...seen.values()) >= STUCK) {
+    if (watch.stuck()) {
       stats.stuck = true;
       return stats;
     }
@@ -347,25 +313,31 @@ async function solve(page, driver, start, target, seedValue, jev, findings) {
     } else {
       const options = Object.fromEntries(list.map((item) => [item.key, item.text]));
       const shown = pending ? null : VIEW === "screen" ? await screenOf(page, model) : VIEW === "list" ? { records_list_only: await listOf(page) } : null;
-      const answer = await askJev(jev, jevState(model, target, now, recent, notes, shown, pending?.text), options);
+      const answer = await asker.ask(jevState(model, target, now, recent, notes, shown, pending?.text), options);
       chosen = list.find((item) => item.key === answer.choice);
-      const good = list.filter((item) => progresses(model, target, item.action));
-      const top = Math.max(...Object.values(answer.probabilities));
-      stats.progress += good.includes(chosen) ? 1 : 0;
-      stats.onRule += sameAction(chosen.action, rule) ? 1 : 0;
       stats.cropOnly += chosen.action.type === "process-crop" ? 1 : 0;
-      // 近づかない手を、種類ごとに数える。品目を選んで窓を開くだけの手（--split-crop）は、それ自体では近づきも離れもしないので数えない
-      if (!good.includes(chosen) && chosen.action.type !== "process-select") {
-        const kind = strayKind(model, chosen.action);
-        stats.strays.set(kind, (stats.strays.get(kind) ?? 0) + 1);
-      }
-      stats.massOnProgress += good.reduce((sum, item) => sum + (answer.probabilities[item.key] ?? 0), 0);
-      if (!good.includes(chosen) || top < UNSURE) {
-        const best = Object.entries(answer.probabilities)
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 3)
-          .map(([key, p]) => `${p.toFixed(2)} ${options[key]}${good.some((item) => item.key === key) ? "（近づく）" : ""}`);
-        findings.push(`種 ${seedValue} の ${stats.steps} 手目（今: ${describe(model)}）: ${good.includes(chosen) ? "どの手にも自信がない" : "近づかない手を選んだ"}\n      ${best.join("\n      ")}`);
+      // 品目を選んで窓を開くだけの手（--split-crop）は、それ自体では近づきも離れもしないので、判定せず、近づく手の割合にも見直し候補にも入れない
+      if (chosen.action.type !== "process-select") {
+        // 近づく手は、決まりの手で届くまでの手数が減る手。元に戻す・やり直すは、見本の履歴に残した操作の前・後の状態で見込む
+        const { progress, finding } = judgeChoice({
+          list,
+          chosen,
+          answer,
+          rule,
+          options,
+          model,
+          score: (value) => ruleSteps(value, target, RULE),
+          after: (action) => predict(model, action, state.history, expect),
+          stats,
+        });
+        // 近づかない手を、種類ごとに数える
+        if (!progress) {
+          const kind = strayKind(model, chosen.action);
+          stats.strays.set(kind, (stats.strays.get(kind) ?? 0) + 1);
+        }
+        if (finding) {
+          findings.push(`種 ${seedValue} の ${stats.steps} 手目（今: ${describe(model)}）: ${finding}`);
+        }
       }
     }
     if (!chosen) {
@@ -382,6 +354,7 @@ async function solve(page, driver, start, target, seedValue, jev, findings) {
       const text = await readOpenDialog(page);
       pending = { ...chosen.action, text, button: text.includes("作り直す〕") };
       recent.push(chosen.text);
+      stats.selects += 1;
       stats.dialogSteps += 1;
       continue;
     }
@@ -399,8 +372,7 @@ async function solve(page, driver, start, target, seedValue, jev, findings) {
     recent.push(chosen.text);
     // 品目を選び直したときの書き添えと、作付を消すときの確かめの文を、次の 1 手だけ渡す
     notes = log.filter((line) => line.startsWith("    （")).slice(-1);
-    same = describe(next.model) === describe(model) ? same + 1 : 0;
-    seen.set(describe(next.model), (seen.get(describe(next.model)) ?? 0) + 1);
+    watch.note(model, next.model);
     state = next;
   }
   stats.reached = true;
@@ -412,8 +384,7 @@ async function main() {
     console.error("Chrome が見つかりません");
     process.exit(2);
   }
-  const jev = replay || !DRIVERS.includes("Jev") ? null : jevClient();
-  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の状態は ${{ summary: "要約", list: "作付は要約、実績は一覧の文字", screen: "画面の文字" }[VIEW]}${replay ? "、記録した Jev の答えで" : ""}`);
+  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の状態は ${{ summary: "要約", list: "作付は要約、実績は一覧の文字", screen: "画面の文字" }[VIEW]}${asker.replaying ? "、記録した Jev の答えで" : ""}`);
   const page = await openBrowser({ uuidIds: true });
   const findings = [];
   const strays = new Map(); // 全部の種の、Jev の近づかない手の種類ごとの回数
@@ -424,16 +395,15 @@ async function main() {
       const target = newTarget(draw);
       const result = {};
       for (const driver of DRIVERS) {
-        result[driver] = await solve(page, driver, start, target, seedValue, jev, findings);
+        result[driver] = await solve(page, driver, start, target, seedValue, findings);
       }
-      const cell = (stats) => (stats.reached ? `${stats.steps} 手` : stats.stuck ? `${stats.steps} 手で行き詰まり` : `${STEPS} 手で届かず`);
       const j = result.Jev;
       j?.strays.forEach((count, kind) => strays.set(kind, (strays.get(kind) ?? 0) + count));
       const strayCount = j ? [...j.strays.values()].reduce((sum, count) => sum + count, 0) : 0;
       console.log(
-        `種 ${seedValue}: ${DRIVERS.map((driver) => `${driver} ${cell(result[driver])}`).join("、")}` +
+        `種 ${seedValue}: ${DRIVERS.map((driver) => `${driver} ${cellOf(result[driver], STEPS)}`).join("、")}` +
           (j
-            ? `。Jev が近づく手を選んだのは ${j.progress}/${j.steps}、決まりの手と同じは ${j.onRule}/${j.steps}、品目だけの選び直しは ${j.cropOnly} 回${SPLIT ? `、窓の中の手は ${j.dialogSteps} 回` : ""}、近づく手の確率の合計の平均 ${(j.massOnProgress / Math.max(j.steps, 1)).toFixed(2)}` +
+            ? `。${rateText(j)}、品目だけの選び直しは ${j.cropOnly} 回${SPLIT ? `、窓の中の手は ${j.dialogSteps} 回` : ""}` +
               (strayCount ? `。近づかない手 ${strayCount} 回（${strayText(j.strays)}）` : "")
             : "")
       );
@@ -443,21 +413,13 @@ async function main() {
     process.exitCode = 1;
   } finally {
     await page.close();
-    if (args.record) {
-      writeFileSync(args.record, JSON.stringify(recorded, null, 1));
-    }
+    asker.save();
   }
   if (strays.size) {
     const total = [...strays.values()].reduce((sum, count) => sum + count, 0);
     console.log(`\nJev の近づかない手の内訳（流した種すべて。品目を選んで窓を開くだけの手は数えない）: 計 ${total} 回。${strayText(strays)}`);
   }
-  if (findings.length) {
-    console.log(`\n見直し候補（Jev が近づかない手を選んだ所、どの手の確率も ${UNSURE} 未満だった所）:\n  ${findings.join("\n  ")}`);
-  }
-  if (jev) {
-    const spent = jev.spent();
-    console.log(`\nJev: ${spent.calls} 回、入力 ${spent.inputTokens} トークン、${(spent.ms / 1000).toFixed(1)} 秒、$${spent.usd.toFixed(5)}`);
-  }
+  printReport(findings, asker);
 }
 
 await main();
