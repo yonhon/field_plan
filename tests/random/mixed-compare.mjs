@@ -4,7 +4,7 @@
 // 操作のたびの確かめは mixed-goal.mjs と同じ（mixed-checker.mjs）。寄り道はしない。作付が同じまま 5 手続くか、同じ状態に 5 回戻ったら、
 // 行き詰まりとして打ち切る。
 // --view summary（既定）は、今の作付と記録を DB から作った要約で、--view screen は、工程の計画の窓（畝ごと）と、今日のタブの
-// 実績の一覧に見えている文字で渡す。目的と候補の文は同じ。
+// 実績の一覧に見えている文字で渡す。--view list は、作付は要約、実績は一覧の文字で渡す（一覧の書き方だけの効き目を見る）。
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
 // 実行: TYPESAFE_API_KEY=... node tests/random/mixed-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen]
 //       [--drivers 決まり,Jev,でたらめ] [--record ファイル] [--replay ファイル]
@@ -22,8 +22,8 @@ const SEEDS = Number(args.seeds ?? 3);
 const STEPS = Number(args.steps ?? 40);
 const DRIVERS = args.drivers ? String(args.drivers).split(",") : ["決まり", "Jev", "でたらめ"];
 const VIEW = args.view ?? "summary";
-if (!["summary", "screen"].includes(VIEW)) {
-  throw new Error("--view は summary か screen です");
+if (!["summary", "list", "screen"].includes(VIEW)) {
+  throw new Error("--view は summary、list、screen のどれかです");
 }
 const UNSURE = 0.4;
 const STUCK = 5;
@@ -32,11 +32,11 @@ const windowOf = (iso) => (iso >= WINDOWS[1] ? 1 : 0);
 const NAMES = { weed: "除草", spray: "防除", harvest: "収穫" };
 const WORK_NAMES = { ridge: "畝立て", mulch: "マルチ張り", plant: "定植・播種", harvest: "収穫", residue: "残渣処理" };
 const checker = mixedChecker();
-// 画面の文字で渡すときは、実績の日を、今日のタブの実績の一覧と同じ書き方（3/16（月））にする。一覧と目的・候補の書き方が違うと、
+// 画面の文字で渡すとき（--view screen と list）は、実績の日を、今日のタブの実績の一覧と同じ書き方（3/16（月））にする。一覧と目的・候補の書き方が違うと、
 // Jev が突き合わせきれないかを確かめるため（2026-12-10）。作付の定植日は、窓の入力欄から読む文字と同じ 2026-03-16 のまま
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 const recordDay = (iso) => {
-  if (VIEW !== "screen") {
+  if (VIEW === "summary") {
     return iso;
   }
   const [year, month, day] = iso.split("-").map(Number);
@@ -188,6 +188,11 @@ function goalOf(target) {
   return { plantings, records };
 }
 
+async function listOf(page) {
+  await openRecords(page);
+  return page.run(`document.getElementById("logList").innerText`);
+}
+
 async function screenOf(page, model) {
   const dialog = await readProcessDialog(page, Object.fromEntries(BEDS.map((bed) => [bed, model.plantings[bed].length])));
   await openRecords(page);
@@ -199,7 +204,14 @@ async function screenOf(page, model) {
 }
 
 function jevState(model, target, now, recent, notes, shown) {
-  const current = shown
+  const current = shown?.records_list_only
+    ? {
+        screen:
+          "畑の計画アプリ。now.plantings は畝ごとの作付（工程の計画。作業は畝立てから残渣処理まで）。records_list は、今日のタブの「最近の実績」の一覧の文字（日、作業、対象、農薬）。",
+        now: { plantings: summaryOf(model, false).plantings },
+        records_list: shown.records_list_only,
+      }
+    : shown
     ? {
         screen:
           "畑の計画アプリ。process_dialog_by_bed は、作業を入力する窓の「工程の計画」のタブで、畝を選んだときに見えている文字。records_list は、今日のタブの「最近の実績」の一覧の文字。［ ▾］は選ぶ欄の値、［ ］は入力欄の値、〔 〕はボタン。",
@@ -276,7 +288,7 @@ async function solve(page, driver, start, target, seedValue, jev, findings) {
       chosen = random.pick(list);
     } else {
       const options = Object.fromEntries(list.map((item) => [item.key, item.text]));
-      const shown = VIEW === "screen" ? await screenOf(page, model) : null;
+      const shown = VIEW === "screen" ? await screenOf(page, model) : VIEW === "list" ? { records_list_only: await listOf(page) } : null;
       const answer = await askJev(jev, jevState(model, target, now, recent, notes, shown), options);
       chosen = list.find((item) => item.key === answer.choice);
       const good = list.filter((item) => progresses(model, target, item.action));
@@ -320,7 +332,7 @@ async function main() {
     process.exit(2);
   }
   const jev = replay || !DRIVERS.includes("Jev") ? null : jevClient();
-  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の状態は ${VIEW === "screen" ? "画面の文字" : "要約"}${replay ? "、記録した Jev の答えで" : ""}`);
+  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の状態は ${{ summary: "要約", list: "作付は要約、実績は一覧の文字", screen: "画面の文字" }[VIEW]}${replay ? "、記録した Jev の答えで" : ""}`);
   const page = await openBrowser({ uuidIds: true });
   const findings = [];
   try {
