@@ -151,7 +151,9 @@ export async function settle(page, log, expectStatus = true) {
       if (now.logDialog) {
         log.push("    （開いた作付の窓 → 閉じる）");
         await page.click('dialog.log-dialog[open] [data-act="close"]');
-        await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "作付の窓が閉じる");
+        // 窓を閉じると、アプリは開いたときに積んだ履歴を history.back() で戻し、その戻りの popstate を 1 回読み飛ばす。
+        // 戻りの前に次の操作で URL のハッシュを替えると、その切り替えが読み飛ばされるので、戻りが済むまで待つ
+        await page.waitFor(`!document.querySelector("dialog.log-dialog[open]") && history.state?.fieldPlanDialog !== true`, "作付の窓が閉じ、積んだ履歴が戻る");
       }
       return { now: await screen(page), notice };
     }
