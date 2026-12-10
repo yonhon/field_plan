@@ -530,6 +530,34 @@ test("育苗の播種の実績: まだ畝に入っていない次の作付を選
   assert.deepEqual(page.errors, []);
 });
 
+// 作付が畝に入った日は最初の記録の日。記録を直すときは、直している記録を除いて数える。前は直す前の日で数えたので、作付のただ 1 つの
+// 記録の日を早めると、作付がまだ畝に入っていない扱いになり、対象から外れて保存できなかった（2026-12-10。tests/random/mixed-compare.mjs で見つけた）
+test("実績を直す: 作付のただ 1 つの記録の日を早めても、その作付は対象に残り、保存できる", options, async () => {
+  const DIALOG = "dialog.log-dialog[open]";
+  const data = seed();
+  // 畝 1 の試験菜（3/13 定植）のあとに、別の作付（8/22 定植）。後の作付の記録は 10/19 の収穫だけ
+  const work = (id, planting_id, work_type, date) => ({ id, plan_id: ID.p1, block_id: null, planting_id, work_type, seq: 1, plan_start: date, plan_end: date, note: "", batch_id: null, cancelled_on: null, detail: {} });
+  data.plantings.push({ id: ID.pn, plan_id: ID.p1, bed_id: ID.bed1, seq: 2, crop_id: null, crop_name: "別の菜" });
+  data.works = [work(ID.w1, ID.pl1, "plant", "2026-03-13"), work(ID.w2, ID.pn, "plant", "2026-08-22")];
+  data.workLogs = [{
+    id: ID.l1, field_id: ID.f1, date: "2026-10-19", end_date: null, work_type: "harvest", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+    targets: [{ id: ID.t1, log_id: ID.l1, planting_id: ID.pn, bed_id: ID.bed1, block_id: null, work_id: null, label: "A 畝1 別の菜", crop_name: "別の菜", area_m2: 3, spray_l: null }],
+  }];
+  await page.loadApp(data);
+  await page.openView("today");
+  await page.click('.wt-tab[data-wtab="log"]');
+  await page.click(`#logList li[data-log="${ID.l1}"]`);
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-act="delete"]'))`, "実績の窓");
+  await page.setValue(`${DIALOG} [data-f="date"]`, "2026-10-13");
+  const picked = `[...document.querySelectorAll('${DIALOG} [data-act="bed"].is-on')].map((chip) => chip.dataset.id)`;
+  await page.waitFor(`JSON.stringify(${picked}) === ${JSON.stringify(JSON.stringify([ID.pn]))}`, "別の菜の作付が選ばれたまま");
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "保存して窓が閉じる");
+  const saved = (await page.saved()).workLogs.find((log) => log.id === ID.l1);
+  assert.deepEqual([saved.date, saved.targets.map((target) => target.planting_id)], ["2026-10-13", [ID.pn]]);
+  assert.deepEqual(page.errors, []);
+});
+
 // 実績の一覧の対象は、作付 1 つの記録なら畝まで出し、その畝に作付が 2 つ以上あれば何作目かを添える（同じ品目の作付を見分けるため）
 test("実績の一覧: 作付 1 つの記録は畝まで出し、作付が 2 つある畝では「作付 n」を添える。対象が 2 つ以上なら品目ごとの本数", options, async () => {
   const data = seed();

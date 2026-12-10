@@ -607,9 +607,13 @@ function blankInput(kind) {
   return { kind, name: "", method: kind === "pesticide" ? METHODS[0] : "", dilution: null, amount: null, unit: kind === "pesticide" ? "mL" : "kg", fertilizer_id: null, per_hole: null };
 }
 
+// 直している記録を除いた記録。作付が畝に入った日は最初の記録の日なので、直す前の記録を数えると、その記録の日を早めたとき、
+// 作付がまだ畝に入っていない扱いになり、対象から外れた（2026-12-10。tests/random/mixed-compare.mjs のでたらめの選び方で見つけた）
+const otherLogs = () => (state().logs || []).filter((log) => log.id !== draft.id);
+
 // 対象の一覧。作業の種類が畝を使わない作業（育苗の播種、管理作業など）なら、畝にいない作付（これから入る、出た）も入る
 function currentChoices() {
-  return targetChoices({ ...data, logs: state().logs || [] }, draft.date || localToday(), draft.work_type);
+  return targetChoices({ ...data, logs: otherLogs() }, draft.date || localToday(), draft.work_type);
 }
 
 // 選んでいる対象。品目で選ぶときは畝ごと（まとまりの key 付き）、区画で選ぶときは区画ごと
@@ -621,7 +625,7 @@ function pickedItems(choices = currentChoices()) {
 }
 
 // 計画の作業の実績。直している記録そのものは除いて求める（自分の「終わり」で自分を外さないように）
-const otherActuals = () => workActuals((state().logs || []).filter((log) => log.id !== draft.id));
+const otherActuals = () => workActuals(otherLogs());
 
 // 選んだ対象（畝の作付、または区画）の計画の作業か
 const ownsWork = (item, work) => (item.bed_id ? work.planting_id === item.planting_id : work.block_id === item.block_id && !work.planting_id);
@@ -1169,7 +1173,7 @@ function sprayGroups(items = pickedItems()) {
   // 区画で選んだときは、その日に区画にある畝の作付の使用回数と収穫の開始で照らす（logs.js の blockPlantings。
   // 区画を対象にした記録は、その作付の記録として数える）
   if (draft.mode === "blocks" && draft.date) {
-    const plantingsOn = blockPlantings({ ...data, logs: state().logs || [] });
+    const plantingsOn = blockPlantings({ ...data, logs: otherLogs() });
     for (const group of groups.values()) {
       group.plantingIds = plantingsOn(group.key, draft.date).map((item) => item.planting.id);
     }
