@@ -7,6 +7,7 @@ import {
   bedAreas,
   bedRemoval,
   logsWithout,
+  recordTargetText,
   handoverChange,
   handoverGroup,
   compressedAxis,
@@ -1567,4 +1568,23 @@ test("logsWithout: 消す区画・畝・作付を対象から外し、ほかに�
   assert.equal(byBlock.changed.length, 0);
   assert.deepEqual(logsWithout(logs, {}), { changed: [], emptied: [], count: 0 });
   assert.deepEqual(logsWithout(null, { plantingIds: ["p1"] }), { changed: [], emptied: [], count: 0 });
+});
+
+// 実績の一覧の対象。作付 1 つの記録は、畝と（その畝に作付が 2 つ以上あれば）何作目かまで出す。同じ品目の作付を見分けるため
+test("recordTargetText: 作付 1 つの記録は記録した時点の名前、その畝に作付が 2 つ以上なら「作付 n」を添える。2 つ以上の対象は品目ごとの本数", () => {
+  const plantings = [
+    { id: "p1", bed_id: "b1", seq: 1 },
+    { id: "p2", bed_id: "b1", seq: 2 },
+    { id: "p3", bed_id: "b2", seq: 1 },
+  ];
+  const target = (planting_id, label, crop_name = "試験菜") => ({ planting_id, bed_id: planting_id ? "b" : null, block_id: "k", label, crop_name });
+  assert.equal(recordTargetText([target("p2", "A 畝1 試験菜")], plantings), "A 畝1 試験菜（作付 2）");
+  assert.equal(recordTargetText([target("p1", "A 畝1 試験菜")], plantings), "A 畝1 試験菜（作付 1）");
+  assert.equal(recordTargetText([target("p3", "A 畝2 試験菜")], plantings), "A 畝2 試験菜", "作付が 1 つの畝は添えない");
+  assert.equal(recordTargetText([target("p2", "A 畝1 試験菜")], []), "A 畝1 試験菜", "作付が分からなければ添えない");
+  assert.equal(recordTargetText([target("gone", "A 畝1 試験菜")], plantings), "A 畝1 試験菜", "消えた作付も、記録した時点の名前");
+  assert.equal(recordTargetText([target("p1", "A 畝1 試験菜"), target("p3", "A 畝2 試験菜")], plantings), "試験菜 2 本");
+  assert.equal(recordTargetText([target(null, "A", "")], plantings), "A", "区画の記録は区画の名前");
+  assert.equal(recordTargetText([target("p1", "", "試験菜")], plantings), "試験菜", "名前のない対象は品目名");
+  assert.equal(recordTargetText([], plantings), "");
 });

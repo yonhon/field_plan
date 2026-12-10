@@ -3,7 +3,7 @@
 import { WORK_COLORS, WORK_ITEMS, addDays, diffDays, isManagement, isOffBed, localToday, workName } from "./schedule.js";
 import { confirmAction, confirmDelete, notify } from "./dialog.js";
 import { record } from "./journal.js";
-import { AFTER_BED_DAYS, SPEC_FIELDS, blockPlantings, formatAmount, isBlockTarget, logEnd, perHoleScale, perHoleUnit, productAmount, specText, splitByArea, targetChoices, targetSummary, withBlockShares, workActuals } from "./logs.js";
+import { AFTER_BED_DAYS, SPEC_FIELDS, blockPlantings, formatAmount, isBlockTarget, logEnd, perHoleScale, perHoleUnit, productAmount, recordTargetText, specText, splitByArea, targetChoices, withBlockShares, workActuals } from "./logs.js";
 import * as famic from "./pesticide.js";
 import { draw } from "./draw.js";
 import { holesOf } from "./crops.js";
@@ -102,6 +102,8 @@ function formatDay(iso) {
 export const logDays = (log) => (logEnd(log) > log.date ? `${formatDay(log.date)}〜${formatDay(logEnd(log))}` : formatDay(log.date));
 
 const activePlan = () => state().plans.find((plan) => plan.id === state().field.active_plan_id) || null;
+// 実際に使うプランの作付。実績はそのプランの畝に入る。別のプランを開いているときは分からないので空（一覧に「作付 n」を添えない）
+const activePlantings = () => (state().plan?.id === state().field.active_plan_id ? state().plantings : []);
 
 // ---- 最近の記録 ----
 
@@ -128,7 +130,7 @@ export function renderLogs() {
     shown.length
       ? shown
           .map((log) => {
-            const details = [escapeHtml(targetSummary(log.targets || [])), ...(log.inputs || []).map(famic.inputHtml), escapeHtml(log.note)].filter(Boolean).join(" / ");
+            const details = [escapeHtml(recordTargetText(log.targets || [], activePlantings())), ...(log.inputs || []).map(famic.inputHtml), escapeHtml(log.note)].filter(Boolean).join(" / ");
             return (
               `<li data-log="${log.id}"><span class="week-date">${logDays(log)}</span>` +
               `<span class="week-work"><span class="swatch" style="background:${WORK_COLORS[log.work_type] || "#888"}"></span>` +
@@ -2000,7 +2002,7 @@ async function remove() {
     return;
   }
   const message = log.targets.some((target) => target.work_id) ? "この実績を削除します。つながった計画の作業は、未完了に戻ります。" : "この実績を削除します。";
-  const ok = await confirmDelete(message, `${logDays(log)} ${typeLabel(log.work_type)}（${targetSummary(log.targets)}）`);
+  const ok = await confirmDelete(message, `${logDays(log)} ${typeLabel(log.work_type)}（${recordTargetText(log.targets, activePlantings())}）`);
   if (!ok) {
     return;
   }

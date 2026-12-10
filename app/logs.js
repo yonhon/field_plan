@@ -1154,6 +1154,20 @@ export function productAmount(liters, dilution) {
 export const isBlockTarget = (target) => Boolean(target.block_id) && !target.bed_id && !target.planting_id && !target.crop_name;
 
 // 記録の対象を、品目ごとの本数で短く表す。例: リーフレタス 3 本、ニンジン 2 本
+// 実績の一覧に出す、記録の対象の文。対象が作付 1 つなら、記録した時点の名前（区画 畝 品目）。その畝に作付が 2 つ以上あれば、
+// 何作目か（工程の計画の窓の見出しと同じ「作付 n」）を添える。plantings は実際に使うプランの作付（分からなければ空の並びを渡し、添えない）。
+// 対象が 2 つ以上か、作付の対象でなければ targetSummary（品目ごとの本数）。同じ品目の作付が並ぶと、品目名だけでは見分けられないため
+// （2026-12-10。tests/random/mixed-compare.mjs で Jev が同じ実績を入れ直した）
+export function recordTargetText(targets, plantings) {
+  const target = targets.length === 1 && targets[0].planting_id && targets[0].label ? targets[0] : null;
+  if (!target) {
+    return targetSummary(targets);
+  }
+  const planting = plantings.find((item) => item.id === target.planting_id);
+  const shared = planting && plantings.filter((item) => item.bed_id === planting.bed_id).length > 1;
+  return shared ? `${target.label}（作付 ${planting.seq}）` : target.label;
+}
+
 export function targetSummary(targets) {
   const counts = new Map();
   for (const target of targets) {

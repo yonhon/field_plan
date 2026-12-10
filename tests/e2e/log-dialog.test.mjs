@@ -529,3 +529,26 @@ test("育苗の播種の実績: まだ畝に入っていない次の作付を選
   assert.equal((await chips()).includes(ID.pn), true);
   assert.deepEqual(page.errors, []);
 });
+
+// 実績の一覧の対象は、作付 1 つの記録なら畝まで出し、その畝に作付が 2 つ以上あれば何作目かを添える（同じ品目の作付を見分けるため）
+test("実績の一覧: 作付 1 つの記録は畝まで出し、作付が 2 つある畝では「作付 n」を添える。対象が 2 つ以上なら品目ごとの本数", options, async () => {
+  const data = seed();
+  data.plantings.push({ id: ID.pl13, plan_id: ID.p1, bed_id: ID.bed1, seq: 2, crop_id: ID.c1, crop_name: "試験菜" });
+  const target = (log, n, planting, bed, label) => ({ id: ID[`${log}t${n}`], log_id: ID[log], planting_id: planting, bed_id: bed, block_id: ID.b1, work_id: null, label, crop_name: "試験菜", area_m2: 30, spray_l: null });
+  const record = (log, date, targets) => ({ id: ID[log], field_id: ID.f1, date, end_date: null, work_type: "weed", finishes: false, spec: {}, note: "", created_at: AT, targets, inputs: [] });
+  data.workLogs = [
+    record("r1", "2026-11-03", [target("r1", 1, ID.pl13, ID.bed1, "A 畝1 試験菜")]),
+    record("r2", "2026-11-04", [target("r2", 1, ID.pl2, ID.bed2, "A 畝2 試験菜")]),
+    record("r3", "2026-11-05", [target("r3", 1, ID.pl3, ID.bed3, "A 畝3 試験菜"), target("r3", 2, ID.pl4, ID.bed4, "A 畝4 試験菜")]),
+  ];
+  await page.loadApp(data);
+  await page.openView("today");
+  await page.click('.wt-tab[data-wtab="log"]');
+  const text = (log) => page.run(`document.querySelector('#logList li[data-log="${ID[log]}"] .muted')?.textContent`);
+  await page.waitFor(`document.querySelectorAll("#logList li[data-log]").length === 3`, "実績の一覧");
+  assert.equal(await text("r1"), "A 畝1 試験菜（作付 2）");
+  assert.equal(await text("r2"), "A 畝2 試験菜", "作付が 1 つの畝は添えない");
+  assert.equal(await text("r3"), "試験菜 2 本");
+  assert.deepEqual(page.errors, []);
+});
+
