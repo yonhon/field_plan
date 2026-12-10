@@ -5,12 +5,15 @@
 // 行き詰まりとして打ち切る。
 // --view summary（既定）は、今の作付と記録を DB から作った要約で、--view screen は、工程の計画の窓（畝ごと）と、今日のタブの
 // 実績の一覧に見えている文字で渡す。--view list は、作付は要約、実績は一覧の文字で渡す（一覧の書き方だけの効き目を見る）。
+// 窓や欄が開いている間（--split-crop、--split-arrange）は、開く前に読んだ文字を渡す。
 // --split-crop は、品目を選び直す手を、人と同じく 2 手に分ける（2026-12-10）。品目を選ぶと窓は開いたままで、次の問いでは、
 // その窓に見えている文字（書き添えを含む）を足して渡し、候補を窓の中でできる手（保存する、作業を作り直して保存する、作付を消して
 // 保存する、キャンセル）だけにする。保存の前の書き添えを読んで決めるかを見る。決まりの手は、まとめた 1 手のまま動く
 // --split-arrange は、並べ直す手を、人と同じく 2 手に分ける（2026-12-10）。1 手目で作付の「並べ直す」を開き、2 手目で基準の日を選ぶ
 // （並べ直さずに閉じることもできる）。日付ごとの候補が作付 1 つに 4〜5 個あり、Jev の確率がそこに散って、1 つにまとまった実績の手や
-// 元に戻すが選ばれがちだった（種 1 の行き詰まり）。開くだけの手は、品目を選ぶだけの手と同じく、判定せず、手数からも外す
+// 元に戻すが選ばれがちだった（種 1 の行き詰まり）。開くだけの手は、品目を選ぶだけの手と同じく、判定せず、手数からも上限からも外す。
+// 2 手目は本物の欄を開かず、欄の文（open_section）と日付の候補はこの道具が作り、窓の操作は日付を選んだ手でまとめて行う。測るのは
+// 候補の分け方で Jev の迷いが減るかで、本物の欄が分かりやすいかではない
 // --with-refused は、アプリが断る作付の追加（後に始まる作付より前に足す、前の作付に後の記録がある）も候補に入れる（2026-12-10）。試すと
 // 断りの文が出て、作付や実績が変わるまで「画面に出た文」として渡し、直前の操作の欄にも断られたと添える。人と同じく、断られて決まりを知る
 // 形を試したもの。候補の文はふつうの追加と同じで、断られることは知らせない。試しでは、Jev は日付や品目を替えて断られる追加をくり返し、
@@ -330,16 +333,20 @@ async function solve(page, driver, start, target, seedValue, findings) {
   const random = randomTools(seedValue + 1000);
   const log = [];
   let state = await prepare(page, start, log);
-  // selects は品目を選ぶだけの手（--split-crop）。決まりの手とそろえるため、手数からは外して添える（compare-core.mjs の cellOf）
+  // selects は品目を選ぶだけの手（--split-crop）と「並べ直す」を開くだけの手（--split-arrange）。決まりの手とそろえるため、手数からも
+  // 上限（--steps）からも外し、手数には添える（compare-core.mjs の cellOf）
   const stats = { ...newStats(), cropOnly: 0, strays: new Map(), selects: 0, dialogSteps: 0 };
   const recent = [];
   let notes = [];
+  // 最後に読んだ画面の文字（--view screen と list）。窓や欄が開いている間は読み直せない（読むには窓を開き直す）ので、これを渡す。
+  // 品目を選ぶ手と「並べ直す」を開く手は DB を変えないので、窓の後ろの画面は読んだときのまま
+  let lastShown = null;
   let refusals = []; // アプリの断りの文（作付や実績が変わるまで、画面に出た文として渡し続ける）
   const watch = stuckWatch(describe);
   let pending = null; // 品目を選んで開いている窓（--split-crop）{ bed, planting, crop, text, button }
   let arranging = null; // 開いている「並べ直す」の欄（--split-arrange）{ bed, planting, dates, which }
   while (!reached(state.model, target)) {
-    if (stats.steps >= STEPS) {
+    if (stats.steps - stats.selects >= STEPS) {
       return stats;
     }
     if (watch.stuck()) {
@@ -358,7 +365,10 @@ async function solve(page, driver, start, target, seedValue, findings) {
       chosen = random.pick(list);
     } else {
       const options = Object.fromEntries(list.map((item) => [item.key, item.text]));
-      const shown = pending || arranging ? null : VIEW === "screen" ? await screenOf(page, model) : VIEW === "list" ? { records_list_only: await listOf(page) } : null;
+      if (!pending && !arranging) {
+        lastShown = VIEW === "screen" ? await screenOf(page, model) : VIEW === "list" ? { records_list_only: await listOf(page) } : null;
+      }
+      const shown = lastShown;
       const answer = await asker.ask(jevState(model, target, now, recent, notes, shown, pending?.text, arranging?.which), options);
       chosen = list.find((item) => item.key === answer.choice);
       stats.cropOnly += chosen.action.type === "process-crop" ? 1 : 0;
