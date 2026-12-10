@@ -189,8 +189,8 @@ test("工程の計画: 品目を選び直したあと「作業を作り直す」
   assert.deepEqual(page.errors, []);
 });
 
-// 実績につながった作業を作り直すと、実績とのつながりが切れるので、ボタンを出さない
-test("工程の計画: 実績のある作業がある作付は、品目を選び直しても作り直すボタンを出さず、わけを書く", options, async () => {
+// 実績につながった作業を作り直すと、実績とのつながりが切れるので、ボタンを出さない。品目名だけ替わったことと、作り直す道を書く
+test("工程の計画: 実績のある作業がある作付は、品目を選び直しても作り直すボタンを出さず、品目名だけ替わったことと、実績を消せば作り直せることを書く", options, async () => {
   const data = seed();
   data.crops.push({ id: ID.c2, name: "別の菜", mulch: true, bed_width_cm: 100, aisle_width_cm: 60 });
   data.workLogs = [{
@@ -204,7 +204,8 @@ test("工程の計画: 実績のある作業がある作付は、品目を選び
   await setValue(`${DIALOG} [data-pe="target"]`, `bed:${ID.bed1}`);
   await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 1`, "畝 1 の作業");
   await setValue(`${DIALOG} .pe-planting [data-pe="crop"]`, ID.c2);
-  await page.waitFor(`(document.querySelector("${DIALOG} .pe-planting .pe-notes")?.textContent || "").includes("実績のある作業があるので、作業は作り直せません。")`, "作り直せないわけ");
+  await page.waitFor(`Boolean(document.querySelector("${DIALOG} .pe-planting .pe-notes"))`, "書き添え");
+  assert.equal(await page.run(`document.querySelector("${DIALOG} .pe-planting .pe-notes").textContent`), "⚠ 品目名だけ替わり、作業は前の品目「試験菜」のままです。実績を消すと、作り直せます。");
   assert.equal(await page.run(`Boolean(document.querySelector('${DIALOG} [data-pe-act="rebuild"]'))`), false, "ボタンは出さない");
   await page.click(`${DIALOG} .log-foot [data-act="close"]`);
   await page.click('dialog.notice [data-action="delete"]');
