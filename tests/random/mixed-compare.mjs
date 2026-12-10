@@ -1,7 +1,7 @@
 // 工程の計画と実績を混ぜて、同じ目的（作付と記録）を、3 つの選び方で解かせて比べる（試し）。決まりの手（mixed-model.mjs の toward）、
 // Jev（候補ごとの確率を尋ね、いちばん高い手を選ぶ）、でたらめ（候補から等しく選ぶ）。planting-compare.mjs の混ぜた版。
 // 最初の作付と記録も種から決め、決まりの手で作っておく。「近づく」は、決まりの手で目的に届くまでの手数が減ること。
-// 操作のたびの確かめは mixed-goal.mjs と同じ（mixed-checker.mjs）。寄り道はしない。作付が同じまま 5 手続くか、同じ状態に 5 回戻ったら、
+// 操作のたびの確かめは mixed-goal.mjs と同じ（mixed-checker.mjs）。寄り道はしない。解かせるループは compare-core.mjs の runCompare。作付が同じまま 5 手続くか、同じ状態に 5 回戻ったら、
 // 行き詰まりとして打ち切る。
 // --view summary（既定）は、今の作付と記録を DB から作った要約で、--view screen は、工程の計画の窓（畝ごと）と、今日のタブの
 // 実績の一覧に見えている文字で渡す。--view list は、作付は要約、実績は一覧の文字で渡す（一覧の書き方だけの効き目を見る）。
@@ -23,33 +23,14 @@
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
 // 実行: TYPESAFE_API_KEY=... node tests/random/mixed-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen]
 //       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--split-arrange] [--with-refused] [--history 手数] [--record ファイル] [--replay ファイル]
-import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { mixedChecker } from "./mixed-checker.mjs";
 import { BEDS, OFFSETS, describe, expect, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
 import { CROPS, addDays, typesOf } from "./planting-model.mjs";
-import {
-  cellOf,
-  historyFields,
-  historyLength,
-  historyText,
-  jevAsker,
-  judgeChoice,
-  newStats,
-  predict,
-  printReport,
-  rateText,
-  ruleSteps,
-  sameAction,
-  stuckWatch,
-  trailKeeper,
-} from "./compare-core.mjs";
-import { Finding, fail, openRecords, parseArgs, perform, randomTools, readOpenDialog, readProcessDialog, snapshot } from "./tools.mjs";
+import { host } from "./compare-host.mjs";
+import { ruleSteps, runCompare } from "./compare-core.mjs";
+import { fail, openRecords, parseArgs, perform, randomTools, readOpenDialog, readProcessDialog, snapshot } from "./tools.mjs";
 
 const args = parseArgs(process.argv.slice(2));
-const FIRST = Number(args.seed ?? 1);
-const SEEDS = Number(args.seeds ?? 3);
-const STEPS = Number(args.steps ?? 40);
-const DRIVERS = args.drivers ? String(args.drivers).split(",") : ["決まり", "Jev", "でたらめ"];
 const VIEW = args.view ?? "summary";
 if (!["summary", "list", "screen"].includes(VIEW)) {
   throw new Error("--view は summary、list、screen のどれかです");
@@ -57,8 +38,6 @@ if (!["summary", "list", "screen"].includes(VIEW)) {
 const SPLIT = "split-crop" in args;
 const SPLIT_ARRANGE = "split-arrange" in args;
 const WITH_REFUSED = "with-refused" in args;
-// 経緯として渡す手数（compare-core.mjs の historyLength。既定は全部）
-const HISTORY = historyLength(args);
 const WINDOWS = ["2026-03-01", "2026-08-01"];
 const windowOf = (iso) => (iso >= WINDOWS[1] ? 1 : 0);
 const NAMES = { weed: "除草", spray: "防除", harvest: "収穫" };
@@ -236,11 +215,6 @@ function strayKind(model, action) {
   }
   return STRAY_NAMES[action.type] ?? action.type;
 }
-const strayText = (strays) =>
-  [...strays.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([kind, count]) => `${kind} ${count}`)
-    .join("、");
 // 目的までの遠さ: 決まりの手で目的に届くまでの手数（見込みの上で数える）。見込みで足した作付と記録には、仮の ID を付ける
 const RULE = {
   toward,
@@ -301,7 +275,16 @@ async function screenOf(page, model) {
   };
 }
 
-function jevState(model, target, now, recent, notes, shown, openDialog, openArrange, trail) {
+// 画面の文字で渡すとき（--view screen と list）は、問いのたびに読む。窓や欄が開いている間は読み直せない（読むには窓を開き直す）ので、
+// 最後に読んだ文字（session.lastShown）を渡す。品目を選ぶ手と「並べ直す」を開く手は DB を変えないので、窓の後ろの画面は読んだときのまま
+async function jevState(page, session, target, { recent, notes, history }) {
+  const { model, now, pending, arranging } = session;
+  if (!pending && !arranging) {
+    session.lastShown = VIEW === "screen" ? await screenOf(page, model) : VIEW === "list" ? { records_list_only: await listOf(page) } : null;
+  }
+  const shown = session.lastShown;
+  const openDialog = pending?.text;
+  const openArrange = arranging?.which;
   const current = shown?.records_list_only
     ? {
         screen:
@@ -331,13 +314,10 @@ function jevState(model, target, now, recent, notes, shown, openDialog, openArra
     notes_on_screen: notes,
     undo_available: now.undo,
     redo_available: now.redo,
-    recent_actions: recent.slice(-3),
-    ...historyFields(trail, HISTORY),
+    recent_actions: recent,
+    ...history,
   };
 }
-const TASK =
-  "You operate this farm planning app for a farmer. Choose the single next action that brings the plantings and the work records closer to the goal: the same plantings per bed (crop, planting date, works that match the crop) and the same records for each planting.";
-const asker = jevAsker(args, TASK, { needed: DRIVERS.includes("Jev") });
 
 // 最初の作付と記録を決まりの手で作り、読み直して元に戻すの履歴を消す（比べる手数には入れない）
 async function prepare(page, start, log) {
@@ -350,185 +330,97 @@ async function prepare(page, start, log) {
   return { ...state, count: 0 };
 }
 
-async function solve(page, driver, start, target, seedValue, findings) {
-  const random = randomTools(seedValue + 1000);
-  const log = [];
-  let state = await prepare(page, start, log);
-  // selects は品目を選ぶだけの手（--split-crop）と「並べ直す」を開くだけの手（--split-arrange）。決まりの手とそろえるため、手数からも
-  // 上限（--steps）からも外し、手数には添える（compare-core.mjs の cellOf）
-  const stats = { ...newStats(), cropOnly: 0, strays: new Map(), selects: 0, dialogSteps: 0 };
-  const recent = [];
-  let notes = [];
-  // 最後に読んだ画面の文字（--view screen と list）。窓や欄が開いている間は読み直せない（読むには窓を開き直す）ので、これを渡す。
-  // 品目を選ぶ手と「並べ直す」を開く手は DB を変えないので、窓の後ろの画面は読んだときのまま
-  let lastShown = null;
-  let refusals = []; // アプリの断りの文（作付や実績が変わるまで、画面に出た文として渡し続ける）
-  const watch = stuckWatch(describe);
-  let pending = null; // 品目を選んで開いている窓（--split-crop）{ bed, planting, crop, text, button }
-  let arranging = null; // 開いている「並べ直す」の欄（--split-arrange）{ bed, planting, dates, which }
-  const trail = trailKeeper(describe, state.model); // これまでの手と結果（既定で Jev に渡す。--history で手数を決める）
-  while (!reached(state.model, target)) {
-    if (stats.steps - stats.selects >= STEPS) {
-      return stats;
-    }
-    if (watch.stuck()) {
-      stats.stuck = true;
-      return stats;
-    }
-    stats.steps += 1;
-    const { model, now } = state;
-    const list = pending ? dialogCandidates(model, pending, pending.button) : arranging ? arrangeCandidates(arranging) : candidates(model, target, now);
-    const rule = toward(model, target);
-    let chosen;
-    if (driver === "決まり") {
-      // 決まりの手は、まとめた 1 手で動く（--split-crop、--split-arrange でも）。候補にない手（作り直す、日付を決めた並べ直しなど）もそのまま使う
-      chosen = list.find((item) => sameAction(item.action, rule)) || (SPLIT || SPLIT_ARRANGE ? { action: rule, text: "決まりの手" } : null);
-    } else if (driver === "でたらめ") {
-      chosen = random.pick(list);
-    } else {
-      const options = Object.fromEntries(list.map((item) => [item.key, item.text]));
-      if (!pending && !arranging) {
-        lastShown = VIEW === "screen" ? await screenOf(page, model) : VIEW === "list" ? { records_list_only: await listOf(page) } : null;
-      }
-      const shown = lastShown;
-      const answer = await asker.ask(jevState(model, target, now, recent, notes, shown, pending?.text, arranging?.which, trail), options);
-      chosen = list.find((item) => item.key === answer.choice);
-      stats.cropOnly += chosen.action.type === "process-crop" ? 1 : 0;
-      // 品目を選んで窓を開くだけの手（--split-crop）と、「並べ直す」を開くだけの手（--split-arrange）は、それ自体では近づきも離れもしないので、
-      // 判定せず、近づく手の割合にも見直し候補にも入れない
-      if (chosen.action.type !== "process-select" && chosen.action.type !== "arrange-pick") {
-        // 近づく手は、決まりの手で届くまでの手数が減る手。元に戻す・やり直すは、見本の履歴に残した操作の前・後の状態で見込む
-        const { progress, finding } = judgeChoice({
-          list,
-          chosen,
-          answer,
-          rule,
-          options,
-          model,
-          score: (value) => ruleSteps(value, target, RULE),
-          after: (action) => predict(model, action, state.history, expect),
-          stats,
-        });
-        // 近づかない手を、種類ごとに数える
-        if (!progress) {
-          const kind = strayKind(model, chosen.action);
-          stats.strays.set(kind, (stats.strays.get(kind) ?? 0) + 1);
-        }
-        if (finding) {
-          findings.push(`種 ${seedValue} の ${stats.steps} 手目（今: ${describe(model)}）: ${finding}`);
-        }
-      }
-    }
-    if (!chosen) {
-      throw new Error(`候補にない手: ${JSON.stringify(rule)}`);
-    }
-    // 品目を選ぶだけの手（--split-crop）。DB は変わらない。窓は開いたままにし、その文字を次の問いで渡す
-    if (chosen.action.type === "process-select") {
-      const before = await snapshot(page);
-      const { label } = await perform(page, chosen.action);
-      log.push(`${state.count + 1}. ${label}`);
-      if ((await snapshot(page)) !== before) {
-        fail(`品目を選んだだけで DB が変わった（${label}）`);
-      }
-      const text = await readOpenDialog(page);
-      pending = { ...chosen.action, text, button: text.includes("作り直す〕") };
-      recent.push(chosen.text);
-      trail.opened(stats.steps, chosen.text);
-      stats.selects += 1;
-      stats.dialogSteps += 1;
-      continue;
-    }
-    // 「並べ直す」を開くだけの手（--split-arrange）。窓の操作は、日付を選んだ次の手でまとめて行う（DB はそれまで変わらない）
-    if (chosen.action.type === "arrange-pick") {
-      arranging = { ...chosen.action, which: plantingNames(model).get(chosen.action.planting) };
-      log.push(`${state.count + 1}. ${arranging.which}の「並べ直す」を開く`);
-      recent.push(chosen.text);
-      trail.opened(stats.steps, chosen.text);
-      stats.selects += 1;
-      continue;
-    }
-    arranging = null;
-    // 並べ直さずに閉じる手は、何も変えない（判定では、近づかない手に数える）
-    if (chosen.action.type === "arrange-cancel") {
-      log.push(`${state.count + 1}. 並べ直さずに閉じる`);
-      recent.push(chosen.text);
-      trail.done(stats.steps, chosen.text, model, model);
-      watch.note(model, model);
-      continue;
-    }
-    if (pending) {
-      stats.dialogSteps += 1;
-    }
-    pending = null;
-    let next;
-    try {
-      next = await checker.step(page, state, chosen.action, log);
-    } catch (error) {
-      error.message = `${driver}、種 ${seedValue} の ${stats.steps} 手目で: ${error.message}\n  直前の操作:\n  ${log.slice(-10).join("\n  ")}`;
-      throw error;
-    }
-    // 断られた手は、直前の操作の欄にそう添える（人は、断られたことを覚えている）
-    recent.push(chosen.action.refused ? `${chosen.text}（アプリが断った）` : chosen.text);
-    // この手で窓に出た文だけ（mixed-checker.mjs の step が返す）。前はログの「    （」の行の最後を拾っていて、文の出ない手のあとも
-    // 前の手（最初の作付を作るときを含む）の文や、窓を閉じた知らせ（tools.mjs の settle）を渡していた（2026-12-10 に直した）。
-    // 作業を作り直した手とキャンセルした手の書き添え（「作業は前の品目のままです」）は、その手で答えたあとの文で、保存した結果とは
-    // 違う（作り直した、または何も保存していない）ので渡さない（planting-compare.mjs と同じく、品目だけ選び直して保存した手でだけ渡す）。
-    // 前は渡していて、経緯（--history）にも残り続け、作り直した作付の作業が前の品目のままと読める形だった（2026-12-10 に直した）
-    const shownNote = next.note && !["process-rebuild", "process-cancel"].includes(chosen.action.type) ? next.note : null;
-    trail.done(stats.steps, recent.at(-1), model, next.model, shownNote);
-    // 品目を選び直したときの書き添えと、作付を消すときの確かめの文は、次の 1 手だけ渡す。アプリの断りの文は、作付や実績が変わるまで渡し続ける
-    const latest = shownNote ? [shownNote] : [];
-    const changed = describe(next.model) !== describe(model);
-    refusals = changed ? [] : chosen.action.refused ? [...new Set([...refusals, ...latest])] : refusals;
-    notes = chosen.action.refused ? refusals : [...new Set([...refusals, ...latest])];
-    watch.note(model, next.model);
-    state = next;
-  }
-  stats.reached = true;
-  return stats;
+// 最初の作付と記録を作り、開いている窓・欄、最後に読んだ画面の文字、アプリの断りの文の置き場を用意する
+async function begin(page, start, log) {
+  // pending は品目を選んで開いている窓（--split-crop）{ bed, planting, crop, text, button }、arranging は開いている「並べ直す」の欄
+  // （--split-arrange）{ bed, planting, dates, which }、refusals はアプリの断りの文（作付や実績が変わるまで、画面に出た文として渡し続ける）
+  return { ...(await prepare(page, start, log)), pending: null, arranging: null, lastShown: null, refusals: [] };
 }
 
-async function main() {
-  if (!findChrome()) {
-    console.error("Chrome が見つかりません");
-    process.exit(2);
-  }
-  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の状態は ${{ summary: "要約", list: "作付は要約、実績は一覧の文字", screen: "画面の文字" }[VIEW]}、経緯は ${historyText(HISTORY)}${asker.replaying ? "、記録した Jev の答えで" : ""}`);
-  const page = await openBrowser({ uuidIds: true });
-  const findings = [];
-  const strays = new Map(); // 全部の種の、Jev の近づかない手の種類ごとの回数
-  try {
-    for (let seedValue = FIRST; seedValue < FIRST + SEEDS; seedValue += 1) {
-      const draw = randomTools(seedValue);
-      const start = newTarget(draw);
-      const target = newTarget(draw);
-      const result = {};
-      for (const driver of DRIVERS) {
-        result[driver] = await solve(page, driver, start, target, seedValue, findings);
-      }
-      const j = result.Jev;
-      j?.strays.forEach((count, kind) => strays.set(kind, (strays.get(kind) ?? 0) + count));
-      const strayCount = j ? [...j.strays.values()].reduce((sum, count) => sum + count, 0) : 0;
-      console.log(
-        `種 ${seedValue}: ${DRIVERS.map((driver) => `${driver} ${cellOf(result[driver], STEPS)}`).join("、")}` +
-          (j
-            ? `。${rateText(j)}、品目だけの選び直しは ${j.cropOnly} 回${SPLIT ? `、窓の中の手は ${j.dialogSteps} 回` : ""}` +
-              (strayCount ? `。近づかない手 ${strayCount} 回（${strayText(j.strays)}）` : "")
-            : "")
-      );
-    }
-  } catch (error) {
-    console.log(`\n${error instanceof Finding ? "見つかった" : "テストの道具で失敗"}: ${error.message}`);
-    process.exitCode = 1;
-  } finally {
-    await page.close();
-    asker.save();
-  }
-  if (strays.size) {
-    const total = [...strays.values()].reduce((sum, count) => sum + count, 0);
-    console.log(`\nJev の近づかない手の内訳（流した種すべて。品目を選んで窓を開くだけの手は数えない）: 計 ${total} 回。${strayText(strays)}`);
-  }
-  printReport(findings, asker);
+function candidatesNow(session, target) {
+  const { model, now, pending, arranging } = session;
+  return pending ? dialogCandidates(model, pending, pending.button) : arranging ? arrangeCandidates(arranging) : candidates(model, target, now);
 }
 
-await main();
+// 手を打って確かめる（mixed-checker.mjs）。窓や欄を開くだけの手は、DB を変えずに開いたことだけ残す
+async function act(page, session, chosen, { log, stats }) {
+  const { model, pending } = session;
+  // 品目を選ぶだけの手（--split-crop）。DB は変わらない。窓は開いたままにし、その文字を次の問いで渡す
+  if (chosen.action.type === "process-select") {
+    const before = await snapshot(page);
+    const { label } = await perform(page, chosen.action);
+    log.push(`${session.count + 1}. ${label}`);
+    if ((await snapshot(page)) !== before) {
+      fail(`品目を選んだだけで DB が変わった（${label}）`);
+    }
+    const text = await readOpenDialog(page);
+    stats.dialogSteps += 1;
+    return { session: { ...session, pending: { ...chosen.action, text, button: text.includes("作り直す〕") } }, opened: true };
+  }
+  // 「並べ直す」を開くだけの手（--split-arrange）。窓の操作は、日付を選んだ次の手でまとめて行う（DB はそれまで変わらない）
+  if (chosen.action.type === "arrange-pick") {
+    const arranging = { ...chosen.action, which: plantingNames(model).get(chosen.action.planting) };
+    log.push(`${session.count + 1}. ${arranging.which}の「並べ直す」を開く`);
+    return { session: { ...session, arranging }, opened: true };
+  }
+  // 並べ直さずに閉じる手は、何も変えない（判定では、近づかない手に数える）
+  if (chosen.action.type === "arrange-cancel") {
+    log.push(`${session.count + 1}. 並べ直さずに閉じる`);
+    return { session: { ...session, arranging: null } };
+  }
+  if (pending) {
+    stats.dialogSteps += 1;
+  }
+  const next = await checker.step(page, session, chosen.action, log);
+  // この手で窓に出た文だけ（mixed-checker.mjs の step が返す）。前はログの「    （」の行の最後を拾っていて、文の出ない手のあとも
+  // 前の手（最初の作付を作るときを含む）の文や、窓を閉じた知らせ（tools.mjs の settle）を渡していた（2026-12-10 に直した）。
+  // 作業を作り直した手とキャンセルした手の書き添え（「作業は前の品目のままです」）は、その手で答えたあとの文で、保存した結果とは
+  // 違う（作り直した、または何も保存していない）ので渡さない（planting-compare.mjs と同じく、品目だけ選び直して保存した手でだけ渡す）。
+  // 前は渡していて、経緯（--history）にも残り続け、作り直した作付の作業が前の品目のままと読める形だった（2026-12-10 に直した）
+  const shown = next.note && !["process-rebuild", "process-cancel"].includes(chosen.action.type) ? next.note : null;
+  // 品目を選び直したときの書き添えと、作付を消すときの確かめの文は、次の 1 手だけ渡す。アプリの断りの文は、作付や実績が変わるまで渡し続ける
+  const latest = shown ? [shown] : [];
+  const changed = describe(next.model) !== describe(model);
+  const refusals = changed ? [] : chosen.action.refused ? [...new Set([...session.refusals, ...latest])] : session.refusals;
+  return {
+    session: { ...next, pending: null, arranging: null, lastShown: session.lastShown, refusals },
+    // 断られた手は、直前の操作の欄と経緯にそう添える（人は、断られたことを覚えている）
+    text: chosen.action.refused ? `${chosen.text}（アプリが断った）` : chosen.text,
+    shown,
+    notes: chosen.action.refused ? refusals : [...new Set([...refusals, ...latest])],
+  };
+}
+
+await runCompare(args, {
+  host,
+  task: "You operate this farm planning app for a farmer. Choose the single next action that brings the plantings and the work records closer to the goal: the same plantings per bed (crop, planting date, works that match the crop) and the same records for each planting.",
+  steps: 40,
+  settings: [`Jev に渡す今の状態は ${{ summary: "要約", list: "作付は要約、実績は一覧の文字", screen: "画面の文字" }[VIEW]}`],
+  seed: (seedValue) => {
+    const draw = randomTools(seedValue);
+    const start = newTarget(draw);
+    return { start, target: newTarget(draw) };
+  },
+  begin,
+  describe,
+  reached,
+  toward,
+  expect,
+  // 目的までの遠さは、決まりの手で届くまでの手数
+  score: (model, target) => ruleSteps(model, target, RULE),
+  candidates: candidatesNow,
+  jevState,
+  act,
+  // 品目を選ぶだけの手（--split-crop）と「並べ直す」を開くだけの手（--split-arrange）。決まりの手とそろえるため、判定せず、手数からも
+  // 上限（--steps）からも外し、手数には添える
+  isPick: (action) => action.type === "process-select" || action.type === "arrange-pick",
+  // 決まりの手は、まとめた 1 手で動く（--split-crop、--split-arrange でも）。候補にない手（作り直す、日付を決めた並べ直しなど）もそのまま使う
+  ruleOutside: SPLIT || SPLIT_ARRANGE,
+  place: (model) => `今: ${describe(model)}`,
+  stats: () => ({ cropOnly: 0, dialogSteps: 0 }),
+  tally: (stats, action) => {
+    stats.cropOnly += action.type === "process-crop" ? 1 : 0;
+  },
+  strayKind,
+  rowExtra: (j) => `、品目だけの選び直しは ${j.cropOnly} 回${SPLIT ? `、窓の中の手は ${j.dialogSteps} 回` : ""}`,
+});

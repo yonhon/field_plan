@@ -5,44 +5,25 @@
 // 画面の書き添え（「作業は前の品目のままです」）を Jev にも見せ、紛らわしい作りかどうかを見る。
 // 「近づく」は、決まりの手で目的に届くまでの手数が減ること（並べた作付を時期の順に突き合わせるので、手数で測る）。
 // 最初の作付も種から決め、決まりの手で作っておく（品目違いや日違いを直す場面を作るため）。
-// 操作のたびに、planting-goal.mjs と同じく見込み・元に戻す・画面と DB の畝を確かめる。寄り道はしない。
+// 操作のたびに、planting-goal.mjs と同じく見込み・元に戻す・画面と DB の畝を確かめる。寄り道はしない。解かせるループは compare-core.mjs の runCompare。
+// 作付が同じまま 5 手続くか、同じ作付に 5 回戻ったら、行き詰まりとして打ち切る（読み直しの繰り返し、同じ 2 つの日のあいだの並べ直しなど）。
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
 // --view screen では、今の作付を要約の代わりに、窓に見えている文字で渡す（畝ごとに窓を開いて読み、何も変えずに閉じる）。
-// 実行: TYPESAFE_API_KEY=... node tests/random/planting-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen] [--drivers 決まり,Jev,でたらめ] [--history 手数] [--record ファイル] [--replay ファイル]
-import { DB_MODE, ID, findChrome, openBrowser } from "../e2e/browser.mjs";
+// 実行: TYPESAFE_API_KEY=... node tests/random/planting-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen]
+//       [--drivers 決まり,Jev,でたらめ] [--history 手数] [--record ファイル] [--replay ファイル]
+import { ID } from "../e2e/browser.mjs";
 import { seed } from "../e2e/strip-tools.mjs";
 import { CROPS, WINDOWS, addDays, compare, describe, expect, newTarget, plantingLayout, reached, toward, typesOf } from "./planting-model.mjs";
-import {
-  cellOf,
-  historyFields,
-  historyLength,
-  historyText,
-  jevAsker,
-  judgeChoice,
-  newStats,
-  predict,
-  printReport,
-  rateText,
-  ruleSteps,
-  sameAction,
-  stuckWatch,
-  trailKeeper,
-} from "./compare-core.mjs";
-import { Finding, checkBeds, fail, openSchedule, parseArgs, perform, randomTools, readProcessDialog, settle, snapshot, undoModel } from "./tools.mjs";
+import { host } from "./compare-host.mjs";
+import { ruleSteps, runCompare } from "./compare-core.mjs";
+import { checkBeds, fail, openSchedule, parseArgs, perform, randomTools, readProcessDialog, settle, snapshot, undoModel } from "./tools.mjs";
 
 const args = parseArgs(process.argv.slice(2));
-const FIRST = Number(args.seed ?? 1);
-const SEEDS = Number(args.seeds ?? 3);
-const STEPS = Number(args.steps ?? 25);
-// Jev に渡す経緯（これまでの手と結果）の手数。既定は全部（compare-core.mjs の historyLength）
-const HISTORY = historyLength(args);
-const DRIVERS = args.drivers ? String(args.drivers).split(",") : ["決まり", "Jev", "でたらめ"];
 // Jev に渡す今の作付。summary は DB から作った要約、screen は工程の計画の窓に見えている文字（畝ごとに窓を開いて読む）
 const VIEW = args.view ?? "summary";
 if (!["summary", "screen"].includes(VIEW)) {
   throw new Error("--view は summary か screen です");
 }
-// 作付が同じまま 5 手続くか、同じ作付に 5 回戻ったら、行き詰まりとして打ち切る（読み直しの繰り返し、同じ 2 つの日のあいだの並べ直しなど。compare-core.mjs の stuckWatch）
 const BEDS = [ID.bed1, ID.bed2];
 const BED_NAME = Object.fromEntries(BEDS.map((bed, i) => [bed, `畝 ${i + 1}`]));
 const WORK_NAMES = { ridge: "畝立て", mulch: "マルチ張り", plant: "定植・播種", harvest: "収穫", residue: "残渣処理" };
@@ -57,7 +38,7 @@ function datesOf(target) {
 
 // 今の画面でできる操作の候補。文は利用者に見える言葉で書く。アプリが断る操作（後に始まる作付より前に足す、
 // 作付が重なる並べ直し）は入れない。行動の形（キーの順）は toward と同じにする（決まりの手を候補から探すため）
-function candidates(model, target, now) {
+function candidates({ model, now }, target) {
   const list = [];
   const dates = datesOf(target);
   for (const bed of BEDS) {
@@ -109,7 +90,8 @@ const RULE = {
   },
 };
 
-function jevState(model, target, now, recent, notes, dialog, trail) {
+async function jevState(page, { model, now }, target, { recent, notes, history }) {
+  const dialog = VIEW === "screen" ? await readProcessDialog(page, Object.fromEntries(BEDS.map((bed) => [bed, model[bed].length]))) : null;
   const works = (types) => types.map((type) => WORK_NAMES[type] || type);
   const show = (source, withTemplate) =>
     Object.fromEntries(
@@ -142,12 +124,10 @@ function jevState(model, target, now, recent, notes, dialog, trail) {
     notes_on_screen: notes,
     undo_available: now.undo,
     redo_available: now.redo,
-    recent_actions: recent.slice(-3),
-    ...historyFields(trail, HISTORY),
+    recent_actions: recent,
+    ...history,
   };
 }
-const TASK = "You operate this screen for a farmer. Choose the single next action that brings the plantings on screen closer to the goal: same plantings per bed in time order, same crop, same planting date, and works that match the crop.";
-const asker = jevAsker(args, TASK, { needed: DRIVERS.includes("Jev") });
 
 // 最初の作付を、決まりの手で作り、読み直して元に戻すの履歴を消す（比べる手数には入れない）
 async function prepare(page, start, log) {
@@ -167,118 +147,62 @@ async function prepare(page, start, log) {
   return { now, model };
 }
 
-async function solve(page, driver, start, target, seedValue, findings) {
-  const random = randomTools(seedValue + 1000);
-  const log = [];
-  let { now, model } = await prepare(page, start, log);
-  const history = undoModel();
-  const stats = { ...newStats(), cropPicks: 0, rebuildPicks: 0 };
-  const watch = stuckWatch(describe);
-  const trail = trailKeeper(describe, model);
-  const recent = [];
-  let notes = [];
-  while (!reached(model, target)) {
-    if (stats.steps >= STEPS) {
-      return stats;
-    }
-    if (watch.stuck()) {
-      stats.stuck = true;
-      return stats;
-    }
-    stats.steps += 1;
-    const list = candidates(model, target, now);
-    const rule = toward(model, target);
-    let chosen;
-    if (driver === "決まり") {
-      chosen = list.find((item) => sameAction(item.action, rule));
-    } else if (driver === "でたらめ") {
-      chosen = random.pick(list);
-    } else {
-      const options = Object.fromEntries(list.map((item) => [item.key, item.text]));
-      const dialog = VIEW === "screen" ? await readProcessDialog(page, Object.fromEntries(BEDS.map((bed) => [bed, model[bed].length]))) : null;
-      const answer = await asker.ask(jevState(model, target, now, recent, notes, dialog, trail), options);
-      chosen = list.find((item) => item.key === answer.choice);
-      stats.cropPicks += chosen.action.type === "process-crop" ? 1 : 0;
-      stats.rebuildPicks += chosen.action.type === "process-rebuild" ? 1 : 0;
-      // 近づく手は、決まりの手で届くまでの手数が減る手。元に戻す・やり直すは、見本の履歴に残した操作の前・後の作付で見込む
-      const { finding } = judgeChoice({
-        list,
-        chosen,
-        answer,
-        rule,
-        options,
-        model,
-        score: (value) => ruleSteps(value, target, RULE),
-        after: (action) => predict(model, action, history, expect),
-        stats,
-      });
-      if (finding) {
-        findings.push(`種 ${seedValue} の ${stats.steps} 手目（今: ${describe(model)}、目的: ${describe(target)}${notes.length ? "、書き添えあり" : ""}）: ${finding}`);
-      }
-    }
-    if (!chosen) {
-      throw new Error(`候補にない手: ${JSON.stringify(rule)}`);
-    }
-    const before = await snapshot(page);
-    const { label, expectStatus, note } = await perform(page, chosen.action);
-    recent.push(chosen.text);
-    // 品目を選び直したとき、保存の前に窓に出た書き添えを、次の 1 手だけ渡す（保存して開き直すと、もう出ない）
-    notes = chosen.action.type === "process-crop" && note ? [note] : [];
-    const settled = await settle(page, log, expectStatus);
-    now = settled.now;
-    const actual = plantingLayout(await page.saved(), BEDS);
-    const expected = expect(model, chosen.action);
-    if (expected) {
-      compare(expected, actual, label);
-    }
-    history.check(chosen.action, label, before, await snapshot(page), now, { models: { before: model, after: actual } });
-    await checkBeds(page, now);
-    if (page.errors.length) {
-      fail(`例外: ${page.errors.join(" / ")}`);
-    }
-    trail.done(stats.steps, chosen.text, model, actual, notes[0] ?? null);
-    watch.note(model, actual);
-    model = actual;
-  }
-  stats.reached = true;
-  return stats;
+// 最初の作付を作り、元に戻すの見本を用意する
+async function begin(page, start, log) {
+  return { ...(await prepare(page, start, log)), history: undoModel() };
 }
 
-async function main() {
-  if (!findChrome()) {
-    console.error("Chrome が見つかりません");
-    process.exit(2);
+// 手を打ち、見込み・元に戻す・画面と DB の畝を確かめる
+async function act(page, { model, history }, chosen, { log }) {
+  const before = await snapshot(page);
+  const { label, expectStatus, note } = await perform(page, chosen.action);
+  // 品目を選び直したとき、保存の前に窓に出た書き添えを、次の 1 手だけ渡す（保存して開き直すと、もう出ない）
+  const notes = chosen.action.type === "process-crop" && note ? [note] : [];
+  const { now } = await settle(page, log, expectStatus);
+  const actual = plantingLayout(await page.saved(), BEDS);
+  const expected = expect(model, chosen.action);
+  if (expected) {
+    compare(expected, actual, label);
   }
-  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の作付は ${VIEW === "screen" ? "窓の文字" : "要約"}、経緯は ${historyText(HISTORY)}${asker.replaying ? "、記録した Jev の答えで" : ""}。作付は 品目の頭 2 文字＋定植日、→ は後作、/ で畝を分ける`);
-  const page = await openBrowser({ uuidIds: true });
-  const findings = [];
-  try {
-    for (let seedValue = FIRST; seedValue < FIRST + SEEDS; seedValue += 1) {
-      // 最初の作付と目的は、同じ種から続けて引く。同じなら引き直す
-      const draw = randomTools(seedValue);
-      const start = newTarget(draw, BEDS);
-      let target = newTarget(draw, BEDS);
-      while (describe(target) === describe(start)) {
-        target = newTarget(draw, BEDS);
-      }
-      const result = {};
-      for (const driver of DRIVERS) {
-        result[driver] = await solve(page, driver, start, target, seedValue, findings);
-      }
-      const j = result.Jev;
-      console.log(
-        `種 ${seedValue}（最初 ${describe(start)}、目的 ${describe(target)}）: ${DRIVERS.map((driver) => `${driver} ${cellOf(result[driver], STEPS)}`).join("、")}` +
-          (j ? `。${rateText(j)}、品目だけの選び直しは ${j.cropPicks} 回、作業も作り直すのは ${j.rebuildPicks} 回` : "")
-      );
-    }
-  } catch (error) {
-    console.log(`\n${error instanceof Finding ? "見つかった" : "テストの道具で失敗"}: ${error.message}`);
-    process.exitCode = 1;
-  } finally {
-    await page.close();
-    asker.save();
+  history.check(chosen.action, label, before, await snapshot(page), now, { models: { before: model, after: actual } });
+  await checkBeds(page, now);
+  if (page.errors.length) {
+    fail(`例外: ${page.errors.join(" / ")}`);
   }
-  printReport(findings, asker);
+  return { session: { model: actual, now, history }, shown: notes[0] ?? null, notes };
 }
 
-await main();
+await runCompare(args, {
+  host,
+  task: "You operate this screen for a farmer. Choose the single next action that brings the plantings on screen closer to the goal: same plantings per bed in time order, same crop, same planting date, and works that match the crop.",
+  steps: 25,
+  settings: [`Jev に渡す今の作付は ${VIEW === "screen" ? "窓の文字" : "要約"}`],
+  legend: "作付は 品目の頭 2 文字＋定植日、→ は後作、/ で畝を分ける",
+  // 最初の作付と目的は、同じ種から続けて引く。同じなら引き直す
+  seed: (seedValue) => {
+    const draw = randomTools(seedValue);
+    const start = newTarget(draw, BEDS);
+    let target = newTarget(draw, BEDS);
+    while (describe(target) === describe(start)) {
+      target = newTarget(draw, BEDS);
+    }
+    return { start, target, label: `（最初 ${describe(start)}、目的 ${describe(target)}）` };
+  },
+  begin,
+  describe,
+  reached,
+  toward,
+  expect,
+  // 目的までの遠さは、決まりの手で届くまでの手数
+  score: (model, target) => ruleSteps(model, target, RULE),
+  candidates,
+  jevState,
+  act,
+  place: (model, target, notes) => `今: ${describe(model)}、目的: ${describe(target)}${notes.length ? "、書き添えあり" : ""}`,
+  stats: () => ({ cropPicks: 0, rebuildPicks: 0 }),
+  tally: (stats, action) => {
+    stats.cropPicks += action.type === "process-crop" ? 1 : 0;
+    stats.rebuildPicks += action.type === "process-rebuild" ? 1 : 0;
+  },
+  rowExtra: (j) => `、品目だけの選び直しは ${j.cropPicks} 回、作業も作り直すのは ${j.rebuildPicks} 回`,
+});
