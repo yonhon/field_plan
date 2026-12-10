@@ -247,7 +247,7 @@ function cropChangeHtml(owner) {
   // 実績があって作り直せないときは、変わったもの（品目名）と変わっていないもの（作業）を並べ、作り直す道を書く。
   // 品目名が替わったのを見て、作業も替わったと思わないため（2026-12-10。tests/random/mixed-compare.mjs で Jev が迷った）
   if (blocker === ACTUAL_BLOCKER) {
-    return `品目名だけ替わり、作業は前の品目「${escapeHtml(from.name)}」のままです。実績を消すと、作り直せます。`;
+    return `品目名だけ替わり、作業は前の品目「${escapeHtml(from.name)}」のままです。計画につないだ実績（${escapeHtml(linkedLogsText(owner))}）を消すと、作り直せます。`;
   }
   if (blocker) {
     return head + escapeHtml(blocker);
@@ -260,6 +260,18 @@ function cropChangeHtml(owner) {
 }
 
 const ACTUAL_BLOCKER = "実績のある作業があるので、作業は作り直せません。";
+
+// 作業を作り直せないときに、消せばよい実績の短い名前。この作付の作業につないだ記録を日の順に並べ、最初の 1 件を「5/4 収穫」と書き、
+// ほかにもあれば「ほか n 件」と添える（2026-12-10。どの実績を消せばよいかが分からず、Jev が行き詰まった）
+function linkedLogsText(owner) {
+  const ids = new Set(worksOf(owner).map((work) => work.id));
+  const logs = (state().logs || []).filter((log) => (log.targets || []).some((target) => ids.has(target.work_id))).sort((a, b) => a.date.localeCompare(b.date));
+  if (!logs.length) {
+    return "";
+  }
+  const first = `${shortDay(logs[0].date)} ${typeLabel(logs[0].work_type)}`;
+  return logs.length > 1 ? `${first}ほか ${logs.length - 1} 件` : first;
+}
 
 // 作業を作り直せないわけ。実績のある作業を作り直すと、実績とのつながりが切れる。取りやめた作業は、次の作付を入れたときのもので、
 // 作り直すと次の作付と重なる。どちらもなければ空

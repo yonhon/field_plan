@@ -190,14 +190,16 @@ test("工程の計画: 品目を選び直したあと「作業を作り直す」
 });
 
 // 実績につながった作業を作り直すと、実績とのつながりが切れるので、ボタンを出さない。品目名だけ替わったことと、作り直す道を書く
-test("工程の計画: 実績のある作業がある作付は、品目を選び直しても作り直すボタンを出さず、品目名だけ替わったことと、実績を消せば作り直せることを書く", options, async () => {
+test("工程の計画: 実績のある作業がある作付は、品目を選び直しても作り直すボタンを出さず、品目名だけ替わったことと、消せば作り直せる実績を書く", options, async () => {
   const data = seed();
   data.crops.push({ id: ID.c2, name: "別の菜", mulch: true, bed_width_cm: 100, aisle_width_cm: 60 });
-  data.workLogs = [{
-    id: ID.l1, field_id: ID.f1, date: "2026-11-01", end_date: null, work_type: "ridge", finishes: true, spec: {}, note: "", created_at: AT,
-    targets: [{ id: ID.t1, log_id: ID.l1, planting_id: ID.pl1, bed_id: ID.bed1, block_id: null, work_id: ID.w3, label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 30, spray_l: null }],
+  // 畝立ての計画に、2 日に分けた実績をつないである。書き添えは、早いほうの実績を名指しし、ほかの件数を添える
+  const ridgeLog = (log, target, date) => ({
+    id: ID[log], field_id: ID.f1, date, end_date: null, work_type: "ridge", finishes: log === "l2", spec: {}, note: "", created_at: AT,
+    targets: [{ id: ID[target], log_id: ID[log], planting_id: ID.pl1, bed_id: ID.bed1, block_id: null, work_id: ID.w3, label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 30, spray_l: null }],
     inputs: [],
-  }];
+  });
+  data.workLogs = [ridgeLog("l2", "t2", "2026-11-02"), ridgeLog("l1", "t1", "2026-11-01")];
   await page.loadApp(data);
   await page.click('.tab-btn[data-view="schedule"]');
   await openFromBlock();
@@ -205,7 +207,7 @@ test("工程の計画: 実績のある作業がある作付は、品目を選び
   await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting .pe-card").length === 1`, "畝 1 の作業");
   await setValue(`${DIALOG} .pe-planting [data-pe="crop"]`, ID.c2);
   await page.waitFor(`Boolean(document.querySelector("${DIALOG} .pe-planting .pe-notes"))`, "書き添え");
-  assert.equal(await page.run(`document.querySelector("${DIALOG} .pe-planting .pe-notes").textContent`), "⚠ 品目名だけ替わり、作業は前の品目「試験菜」のままです。実績を消すと、作り直せます。");
+  assert.equal(await page.run(`document.querySelector("${DIALOG} .pe-planting .pe-notes").textContent`), "⚠ 品目名だけ替わり、作業は前の品目「試験菜」のままです。計画につないだ実績（11/1 畝立てほか 1 件）を消すと、作り直せます。");
   assert.equal(await page.run(`Boolean(document.querySelector('${DIALOG} [data-pe-act="rebuild"]'))`), false, "ボタンは出さない");
   await page.click(`${DIALOG} .log-foot [data-act="close"]`);
   await page.click('dialog.notice [data-action="delete"]');
