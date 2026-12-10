@@ -30,6 +30,10 @@ DB の指摘の確かめです（docs/development.md の「Supabase の Advisors
 - [ ] `TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" node tests/random/mixed-compare.mjs --seed 1 --seeds 6 --drivers 決まり,Jev` で流す（要約。費用は 0.02 ドルほど）。キーは流すときだけ渡す
 - [ ] 届いた本数と「Jev の近づかない手の内訳」を `docs/jev-runs.md` に足し、前回の要約の行と比べる。届かない種や近づかない手が目に見えて増えていれば、`docs/ui-brushup.md` の「2. 迷った所を数える」から進める
 
+操作を乱数で選んで流すテストの、種を多めに流す確かめです（docs/development.md の「操作を乱数で選んで流す」の「種を多めに流す」）。
+
+- [ ] `mixed-goal.mjs` を種 1〜20 で流し、`mixed-compare.mjs --seed 1 --seeds 20 --drivers 決まり,でたらめ` を流す（Jev は呼ばない）。落ちた種と「見つかった」は、アプリの不具合か道具の誤りかを確かめ、不具合なら縮めて Issue にする
+
 日記の写真の確かめです（docs/development.md の「使われていない写真を探す」）。
 
 - [ ] `python scripts/diary_unused_photos.py` を動かす。使われていない写真や、一覧にないファイルがたまっていれば、一覧を見て確かめてから消す。多ければ、片付けから漏れる原因を探して Issue にする

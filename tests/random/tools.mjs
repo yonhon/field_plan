@@ -238,6 +238,23 @@ export async function perform(page, action) {
 // 入力の窓の工程の計画で、畝 1 本の作付を直す（書きかけを 1 つ直して保存する。process-cancel だけは捨てて閉じる）。
 // action.bed は畝の ID、action.planting は作付の ID、action.crop は品目の ID、action.date は定植・播種の日
 const DIALOG = "dialog.log-dialog[open]";
+
+// 保存（や削除）を押したあと、窓が閉じ、積んだ履歴が取り消されるのを待つ。窓が開いたままで、窓に断りの文（#logError）か
+// 知らせの窓が出ていれば、アプリが保存を断ったとして「見つかった」にする（文を添える）。前は待ちきれないと道具の誤りとして出していて、
+// 実績を直す窓が対象を外して保存を断る不具合を、道具の不安定さと取り違えた（2026-12-10）。断りの文がなければ、待ちの問題として道具の誤りのまま
+async function closedAfter(page, label) {
+  try {
+    await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, label);
+  } catch (error) {
+    const said = await page.run(
+      `[document.querySelector('${DIALOG} #logError')?.textContent, ...[...document.querySelectorAll("dialog.notice[open] .notice-text")].map((el) => el.textContent)].map((text) => (text || "").trim()).filter(Boolean).join(" / ")`
+    );
+    if (said && (await page.run(`Boolean(document.querySelector("${DIALOG}"))`))) {
+      fail(`保存しても窓が閉じない（${label}。窓の文: ${said}）`);
+    }
+    throw error;
+  }
+}
 // action.continued が真なら、窓はもう開いていて、品目も選んである（process-select のあと。mixed-compare.mjs の --split-crop）
 async function processAction(page, action) {
   const owner = `[data-owner="planting:${action.planting}"]`;
@@ -289,7 +306,7 @@ async function processAction(page, action) {
       await page.waitFor(`!document.querySelector("dialog.notice[open]") && !document.querySelector('${DIALOG} .pe-planting${owner}')`, "作付が消える");
     }
     await page.click(`${DIALOG} [data-act="save"]`);
-    await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "保存して閉じる");
+    await closedAfter(page, "保存して閉じる");
     return { label: `畝 ${short(action.bed)} の作付 ${short(action.planting)} を削除する`, expectStatus: true, note };
   } else if (action.type === "process-arrange") {
     // 人と同じく、欄を開いてから、基準が違うときだけ選ぶ（選ぶと窓を描き直す。前は欄が閉じた。2026-12-09 に見つけて直した）
@@ -321,13 +338,13 @@ async function processAction(page, action) {
       return { label: `${label}が、キャンセルで捨てる`, expectStatus: false, note };
     }
     await page.click(`${DIALOG} [data-act="save"]`);
-    await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "保存して閉じる");
+    await closedAfter(page, "保存して閉じる");
     return { label, expectStatus: true, note };
   } else {
     throw new Error(`知らない操作: ${action.type}`);
   }
   await page.click(`${DIALOG} [data-act="save"]`);
-  await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "保存して閉じる");
+  await closedAfter(page, "保存して閉じる");
   return { label, expectStatus: true };
 }
 
@@ -445,7 +462,7 @@ export function readOpenDialog(page) {
 // 縮めるときは、記録した並びの一部を外して最初から流し直し、同じ失敗が出れば外したままにする（delta debugging の簡単な形）
 
 // 失敗の種類。見込みとの違いの中身や ID は、縮めると変わるので比べない。届かない（目的のある版）は、縮めない
-const KINDS = ["結果が見込みと違う", "元に戻しても、操作の前と違う", "やり直しても、操作の後と違う", "読み直しただけで DB が変わった", "画面の畝と DB の畝が違う", "書き添えていない", "回目と違う", "使用回数が DB と違う", "収穫の計画の行が DB と違う", "作付を消すときの確かめが見本と違う", "キャンセルしたのに DB が変わった", "例外", "失敗の知らせ", "保存が終わらない", "思わない窓が出た"];
+const KINDS = ["結果が見込みと違う", "元に戻しても、操作の前と違う", "やり直しても、操作の後と違う", "読み直しただけで DB が変わった", "画面の畝と DB の畝が違う", "書き添えていない", "回目と違う", "使用回数が DB と違う", "収穫の計画の行が DB と違う", "作付を消すときの確かめが見本と違う", "キャンセルしたのに DB が変わった", "例外", "失敗の知らせ", "保存が終わらない", "思わない窓が出た", "保存しても窓が閉じない"];
 export function findingKind(error, action) {
   if (!(error instanceof Finding)) {
     return null;
@@ -635,7 +652,6 @@ const sprayNth = async (page) => {
 };
 
 // 窓が閉じ、開いたときに積んだ履歴が取り消されるのを待つ。待たずに画面を移ると、取り消しが移動を戻す
-const closed = (page, label) => page.waitFor(`!document.querySelector("${LOG}") && history.state?.fieldPlanDialog !== true`, label);
 
 // action: log-add { kind（作業の種類）, date, on（作付の ID の並びか "block"）, link（計画の実績にする）, finishes（この日で終わり） }、
 // log-edit { log, date?, on? }、log-delete { log }。防除の記録を保存するときは、窓に出た「本剤 n 回目」を nth で返す
@@ -682,7 +698,7 @@ async function recordAction(page, action) {
       nth = await sprayNth(page);
     }
     await page.click(`${LOG} [data-act="save"]`);
-    await closed(page, "保存して閉じる");
+    await closedAfter(page, "保存して閉じる");
     const names = { spray: "防除", weed: "除草", harvest: "収穫" };
     const on = action.on === "block" ? "区画" : action.on.map(short).join("・");
     const link = action.link ? `、計画の実績にする${action.finishes ? "、この日で終わり" : ""}` : "";
@@ -693,7 +709,7 @@ async function recordAction(page, action) {
   if (action.type === "log-delete") {
     await page.click(`${LOG} [data-act="delete"]`);
     await page.click('dialog.notice [data-action="delete"]');
-    await closed(page, "削除して閉じる");
+    await closedAfter(page, "削除して閉じる");
     return { label: `実績 ${short(action.log)} を消す`, expectStatus: true };
   }
   if (action.date) {
@@ -706,7 +722,7 @@ async function recordAction(page, action) {
     nth = await sprayNth(page);
   }
   await page.click(`${LOG} [data-act="save"]`);
-  await closed(page, "保存して閉じる");
+  await closedAfter(page, "保存して閉じる");
   const what = [action.date && `日を ${action.date}`, action.on && `対象を ${action.on.map(short).join("・")}`].filter(Boolean).join("、");
   return { label: `実績 ${short(action.log)} の${what}にする`, expectStatus: true, nth };
 }

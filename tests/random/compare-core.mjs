@@ -302,7 +302,7 @@ export async function runCompare(args, spec) {
       try {
         result = await spec.act(page, session, chosen, { log, stats });
       } catch (error) {
-        error.message = `${driver}、種 ${seedValue} の ${stats.steps} 手目で: ${error.message}\n  直前の操作:\n  ${log.slice(-10).join("\n  ")}`;
+        error.message = `${driver}、種 ${seedValue} の ${stats.steps} 手目（${chosen.text}）で: ${error.message}\n  直前の操作:\n  ${log.slice(-10).join("\n  ")}`;
         throw error;
       }
       const text = result.text ?? chosen.text;

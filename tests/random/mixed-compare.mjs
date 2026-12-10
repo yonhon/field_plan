@@ -147,9 +147,12 @@ function candidates(model, target, now) {
     list.push({ action: { type: "log-delete", log: record.id }, text: `「最近の実績」で${which}を開き、「この実績を削除」で消す` });
     const planting = BEDS.flatMap((bed) => model.plantings[bed]).find((item) => item.id === record.on);
     if (planting && OFFSETS[record.type]) {
+      // 足す手と同じく、窓でその作付を選べる日だけ。直している記録は除いて数える（アプリの otherLogs と同じ）。前は絞らず、
+      // 同じ作付にもう 1 件後の記録があると、その日より前へ直す手を出し、アプリが断って止まった（種 19。2026-12-10）
+      const others = { ...model, records: model.records.filter((item) => item.id !== record.id) };
       for (const offset of OFFSETS[record.type]) {
         const date = addDays(planting.plant, offset);
-        if (date !== record.date) {
+        if (date !== record.date && selectable(others, record.on, date, record.type)) {
           list.push({ action: { type: "log-edit", log: record.id, date }, text: `「最近の実績」で${which}を開き、作業をした日を ${recordDay(date)} に直して保存する` });
         }
       }
