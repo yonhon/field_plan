@@ -32,6 +32,16 @@ const windowOf = (iso) => (iso >= WINDOWS[1] ? 1 : 0);
 const NAMES = { weed: "除草", spray: "防除", harvest: "収穫" };
 const WORK_NAMES = { ridge: "畝立て", mulch: "マルチ張り", plant: "定植・播種", harvest: "収穫", residue: "残渣処理" };
 const checker = mixedChecker();
+// 画面の文字で渡すときは、実績の日を、今日のタブの実績の一覧と同じ書き方（3/16（月））にする。一覧と目的・候補の書き方が違うと、
+// Jev が突き合わせきれないかを確かめるため（2026-12-10）。作付の定植日は、窓の入力欄から読む文字と同じ 2026-03-16 のまま
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+const recordDay = (iso) => {
+  if (VIEW !== "screen") {
+    return iso;
+  }
+  const [year, month, day] = iso.split("-").map(Number);
+  return `${month}/${day}（${WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()]}）`;
+};
 
 const replay = args.replay ? JSON.parse(readFileSync(args.replay, "utf8")) : null;
 const recorded = [];
@@ -93,21 +103,21 @@ function candidates(model, target, now) {
           const links = kind === "harvest" ? [[false, false], [true, false], [true, true]] : [[false, false]];
           for (const [link, finishes] of links) {
             const tail = link ? `、「計画の実績にする」に印を付け${finishes ? "、「この日で終わり」のまま" : "、「この日で終わり」の印を外して"}` : "";
-            list.push({ action: { type: "log-add", kind, date, on: [have.id], link, finishes }, text: `今日のタブの「＋ 入力する」で、${date} の${NAMES[kind]}の実績を、${which}に入れて保存する${tail}` });
+            list.push({ action: { type: "log-add", kind, date, on: [have.id], link, finishes }, text: `今日のタブの「＋ 入力する」で、${recordDay(date)} の${NAMES[kind]}の実績を、${which}に入れて保存する${tail}` });
           }
         }
       }
     });
   });
   for (const record of model.records) {
-    const which = `${record.date} の${NAMES[record.type] ?? record.type}の実績（${plantingNames(model).get(record.on) ?? "作付なし"}${record.linked ? "、計画の実績" : ""}${record.finishes ? "、この日で終わり" : ""}）`;
+    const which = `${recordDay(record.date)} の${NAMES[record.type] ?? record.type}の実績（${plantingNames(model).get(record.on) ?? "作付なし"}${record.linked ? "、計画の実績" : ""}${record.finishes ? "、この日で終わり" : ""}）`;
     list.push({ action: { type: "log-delete", log: record.id }, text: `「最近の実績」で${which}を開き、「この実績を削除」で消す` });
     const planting = BEDS.flatMap((bed) => model.plantings[bed]).find((item) => item.id === record.on);
     if (planting && OFFSETS[record.type]) {
       for (const offset of OFFSETS[record.type]) {
         const date = addDays(planting.plant, offset);
         if (date !== record.date) {
-          list.push({ action: { type: "log-edit", log: record.id, date }, text: `「最近の実績」で${which}を開き、作業をした日を ${date} に直して保存する` });
+          list.push({ action: { type: "log-edit", log: record.id, date }, text: `「最近の実績」で${which}を開き、作業をした日を ${recordDay(date)} に直して保存する` });
         }
       }
     }
@@ -173,7 +183,7 @@ function goalOf(target) {
   );
   const records = target.records.map((want) => {
     const planting = target.plantings[BEDS[want.at[0]]][want.at[1]];
-    return { date: addDays(planting.plant, want.offset), work: NAMES[want.type], planting: `畝${want.at[0] + 1}の作付 ${want.at[1] + 1}`, linked_to_plan: want.link, plan_finished_by_this: want.finishes };
+    return { date: recordDay(addDays(planting.plant, want.offset)), work: NAMES[want.type], planting: `畝${want.at[0] + 1}の作付 ${want.at[1] + 1}`, linked_to_plan: want.link, plan_finished_by_this: want.finishes };
   });
   return { plantings, records };
 }
