@@ -18,11 +18,11 @@
 // 断りの文が出て、作付や実績が変わるまで「画面に出た文」として渡し、直前の操作の欄にも断られたと添える。人と同じく、断られて決まりを知る
 // 形を試したもの。候補の文はふつうの追加と同じで、断られることは知らせない。試しでは、Jev は日付や品目を替えて断られる追加をくり返し、
 // 行き詰まる種が増えたので、既定では入れない（docs/jev-runs.md）
-// --history は、これまでの手と、その結果（変わった、変わらなかった、何手目のあとと同じ状態に戻った）を、古い順にすべて渡す（2026-12-10）。
-// --history N なら直近の N 手だけ渡す（手の番号は、通しのまま）。Jev は前の問いを覚えていないので、人なら覚えている経緯を渡す（compare-core.mjs の trailKeeper）。直前の 3 手（recent_actions）はそのまま
+// 既定で、これまでの手と、その結果（変わった、変わらなかった、何手目のあとと同じ状態に戻った）を、古い順にすべて渡す（2026-12-10 から）。
+// --history N なら直近の N 手だけ渡し（手の番号は、通しのまま）、--history 0 なら渡さない（2026-12-10 より前の既定）。Jev は前の問いを覚えていないので、人なら覚えている経緯を渡す（compare-core.mjs の trailKeeper）。直前の 3 手（recent_actions）はそのまま
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
 // 実行: TYPESAFE_API_KEY=... node tests/random/mixed-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen]
-//       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--split-arrange] [--with-refused] [--history [手数]] [--record ファイル] [--replay ファイル]
+//       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--split-arrange] [--with-refused] [--history 手数] [--record ファイル] [--replay ファイル]
 import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { mixedChecker } from "./mixed-checker.mjs";
 import { BEDS, OFFSETS, describe, expect, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
@@ -42,10 +42,10 @@ if (!["summary", "list", "screen"].includes(VIEW)) {
 const SPLIT = "split-crop" in args;
 const SPLIT_ARRANGE = "split-arrange" in args;
 const WITH_REFUSED = "with-refused" in args;
-// 経緯として渡す手数。--history だけなら全部、--history N なら直近の N 手、付けなければ 0（渡さない）
-const HISTORY = "history" in args ? (args.history === undefined ? Infinity : Number(args.history)) : 0;
+// 経緯として渡す手数。既定（付けない、または --history だけ）は全部、--history N なら直近の N 手、--history 0 で渡さない（2026-12-10 から既定は全部）
+const HISTORY = args.history === undefined ? Infinity : Number(args.history);
 if (!(HISTORY === Infinity || (Number.isInteger(HISTORY) && HISTORY >= 0))) {
-  throw new Error("--history は、手数（0 以上の整数）を付けるか、何も付けません（全部を渡す）");
+  throw new Error("--history には、渡す手数（0 以上の整数。0 で渡さない）を付けます。付けなければ全部を渡します");
 }
 const WINDOWS = ["2026-03-01", "2026-08-01"];
 const windowOf = (iso) => (iso >= WINDOWS[1] ? 1 : 0);
@@ -359,7 +359,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
   const watch = stuckWatch(describe);
   let pending = null; // 品目を選んで開いている窓（--split-crop）{ bed, planting, crop, text, button }
   let arranging = null; // 開いている「並べ直す」の欄（--split-arrange）{ bed, planting, dates, which }
-  const trail = trailKeeper(describe, state.model); // これまでの手と結果（--history で Jev に渡す）
+  const trail = trailKeeper(describe, state.model); // これまでの手と結果（既定で Jev に渡す。--history で手数を決める）
   while (!reached(state.model, target)) {
     if (stats.steps - stats.selects >= STEPS) {
       return stats;
@@ -486,7 +486,7 @@ async function main() {
     console.error("Chrome が見つかりません");
     process.exit(2);
   }
-  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の状態は ${{ summary: "要約", list: "作付は要約、実績は一覧の文字", screen: "画面の文字" }[VIEW]}${asker.replaying ? "、記録した Jev の答えで" : ""}`);
+  console.log(`種 ${FIRST}〜${FIRST + SEEDS - 1}、上限 ${STEPS} 手、${DB_MODE ? "本物の DB（手元の Supabase）" : "ローカルの保存（strict）"}、Jev に渡す今の状態は ${{ summary: "要約", list: "作付は要約、実績は一覧の文字", screen: "画面の文字" }[VIEW]}、経緯は ${HISTORY === Infinity ? "全部" : HISTORY === 0 ? "渡さない" : `直近の ${HISTORY} 手`}${asker.replaying ? "、記録した Jev の答えで" : ""}`);
   const page = await openBrowser({ uuidIds: true });
   const findings = [];
   const strays = new Map(); // 全部の種の、Jev の近づかない手の種類ごとの回数
