@@ -93,7 +93,9 @@ export function mixedChecker({ verbose = false } = {}) {
     if (page.errors.length) {
       fail(`例外: ${page.errors.join(" / ")}`);
     }
-    return { ...state, now, model: actual, count: state.count + 1 };
+    // note は、この手で窓に出た文（品目を選び直したときの書き添え、作付を消すときの確かめ、アプリの断り）。出なければ null。
+    // mixed-compare.mjs が、次の問いで Jev に渡す（ログの行を探して拾わない）
+    return { ...state, now, model: actual, count: state.count + 1, note: note || null };
   },
   record(state, action) {
     const { model } = state;

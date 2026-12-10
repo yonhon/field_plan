@@ -445,7 +445,9 @@ async function solve(page, driver, start, target, seedValue, findings) {
     // 断られた手は、直前の操作の欄にそう添える（人は、断られたことを覚えている）
     recent.push(chosen.action.refused ? `${chosen.text}（アプリが断った）` : chosen.text);
     // 品目を選び直したときの書き添えと、作付を消すときの確かめの文は、次の 1 手だけ渡す。アプリの断りの文は、作付や実績が変わるまで渡し続ける
-    const latest = log.filter((line) => line.startsWith("    （")).slice(-1);
+    // この手で窓に出た文だけ（mixed-checker.mjs の step が返す）。前はログの「    （」の行の最後を拾っていて、文の出ない手のあとも
+    // 前の手（最初の作付を作るときを含む）の文や、窓を閉じた知らせ（tools.mjs の settle）を渡していた（2026-12-10 に直した）
+    const latest = next.note ? [next.note] : [];
     const changed = describe(next.model) !== describe(model);
     refusals = changed ? [] : chosen.action.refused ? [...new Set([...refusals, ...latest])] : refusals;
     notes = chosen.action.refused ? refusals : [...new Set([...refusals, ...latest])];
