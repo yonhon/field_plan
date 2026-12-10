@@ -48,6 +48,8 @@ export function plantingLayout(data, beds) {
     const plant = works.find((work) => work.work_type === "plant")?.plan_start || null;
     result[planting.bed_id].push({
       id: planting.id,
+      // アプリの作付の番号（工程の計画の窓の「作付 n」）。作付を消しても、残りの番号は詰めない
+      seq: planting.seq,
       crop: planting.crop_name,
       plant,
       types: works.map((work) => work.work_type),

@@ -48,10 +48,12 @@ const recordDay = (iso) => {
   return `${month}/${day}（${WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()]}）`;
 };
 
-// 作付を、利用者に見える呼び方で（畝 1 の作付 2（別の菜、定植 2026-08-25））
+// 作付を、利用者に見える呼び方で（畝 1 の作付 2（別の菜、定植 2026-08-25））。番号はアプリと同じ作付の seq（工程の計画の窓の見出しの
+// 「作付 n」。作付を消しても、残りの番号は詰めない）。見込みで足した作付で seq が分からなければ、畝の中の順
+const plantingNumber = (item, j) => item.seq ?? j + 1;
 function plantingNames(model) {
   return new Map(
-    BEDS.flatMap((bed, k) => model.plantings[bed].map((item, j) => [item.id, `畝${k + 1}の作付 ${j + 1}（${item.crop}、定植 ${item.plant}）`]))
+    BEDS.flatMap((bed, k) => model.plantings[bed].map((item, j) => [item.id, `畝${k + 1}の作付 ${plantingNumber(item, j)}（${item.crop}、定植 ${item.plant}）`]))
   );
 }
 
@@ -219,7 +221,7 @@ function summaryOf(model, withTemplate) {
       BEDS.map((bed, k) => [
         `畝${k + 1}`,
         model.plantings[bed].map((item, j) => ({
-          planting: j + 1,
+          planting: plantingNumber(item, j),
           crop: item.crop,
           plant_date: item.plant,
           works: (withTemplate ? typesOf(item.crop) : item.types).map((type) => WORK_NAMES[type] || type),
@@ -229,14 +231,15 @@ function summaryOf(model, withTemplate) {
     records: model.records.map((item) => ({ date: item.date, work: NAMES[item.type] ?? item.type, planting: names.get(item.on) ?? "なし", linked_to_plan: item.linked, plan_finished_by_this: item.finishes })),
   };
 }
-// 目的を、要約と同じ形に。目的の記録は、目的の作付の定植日から数えた日
+// 目的を、要約と同じ形に。目的の記録は、目的の作付の定植日から数えた日。目的の作付にはアプリの番号がないので、時期の順の何作目か
+// （order。「畝1の 2 作目」）で呼び、今の作付の番号（planting。アプリの「作付 n」）と取り違えないようにする
 function goalOf(target) {
   const plantings = Object.fromEntries(
-    BEDS.map((bed, k) => [`畝${k + 1}`, target.plantings[bed].map((item, j) => ({ planting: j + 1, crop: item.crop, plant_date: item.plant, works: typesOf(item.crop).map((type) => WORK_NAMES[type]) }))])
+    BEDS.map((bed, k) => [`畝${k + 1}`, target.plantings[bed].map((item, j) => ({ order: j + 1, crop: item.crop, plant_date: item.plant, works: typesOf(item.crop).map((type) => WORK_NAMES[type]) }))])
   );
   const records = target.records.map((want) => {
     const planting = target.plantings[BEDS[want.at[0]]][want.at[1]];
-    return { date: recordDay(addDays(planting.plant, want.offset)), work: NAMES[want.type], planting: `畝${want.at[0] + 1}の作付 ${want.at[1] + 1}`, linked_to_plan: want.link, plan_finished_by_this: want.finishes };
+    return { date: recordDay(addDays(planting.plant, want.offset)), work: NAMES[want.type], planting: `畝${want.at[0] + 1}の ${want.at[1] + 1} 作目`, linked_to_plan: want.link, plan_finished_by_this: want.finishes };
   });
   return { plantings, records };
 }
@@ -278,7 +281,7 @@ function jevState(model, target, now, recent, notes, shown, openDialog = null, o
     ...current,
     goal: goalOf(target),
     goal_note:
-      "目的は、畝ごとの作付（数と時期の順、品目、定植・播種の日、作業がその品目のもの）と、作付ごとの実績（日、作業、計画の実績にするか、この日で終わりか）が goal と同じになること。",
+      "目的は、畝ごとの作付（数と時期の順、品目、定植・播種の日、作業がその品目のもの）と、作付ごとの実績（日、作業、計画の実績にするか、この日で終わりか）が goal と同じになること。goal の order は畝の中の時期の順の何作目かで、今の作付の番号（planting。アプリの「作付 n」で、作付を消しても詰めない）とは別。",
     ...(openDialog
       ? { open_dialog: openDialog, open_dialog_note: "工程の計画の窓が開いていて、品目を選んだところ（まだ保存していない）。open_dialog は、その窓に見えている文字。候補は、窓の中でできる手だけ。" }
       : {}),

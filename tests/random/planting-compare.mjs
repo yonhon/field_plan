@@ -54,7 +54,8 @@ function candidates(model, target, now) {
       }
     }
     haves.forEach((have, i) => {
-      const which = `${name}の作付 ${i + 1}（${have.crop}、定植 ${have.plant}）`;
+      // 番号はアプリと同じ作付の seq（工程の計画の窓の「作付 n」。作付を消しても詰めない）
+      const which = `${name}の作付 ${have.seq ?? i + 1}（${have.crop}、定植 ${have.plant}）`;
       list.push({ action: { type: "process-delete", bed, planting: have.id }, text: `${which}を「この作付を削除」で消して保存する` });
       const range = haves.length === 2 ? dates.filter((d) => windowOf(d) === i) : dates;
       for (const date of range.filter((d) => d !== have.plant)) {
@@ -97,7 +98,13 @@ function jevState(model, target, now, recent, notes, dialog) {
     Object.fromEntries(
       BEDS.map((bed) => [
         BED_NAME[bed],
-        source[bed].map((item, i) => ({ planting: i + 1, crop: item.crop, plant_date: item.plant, works: works(withTemplate ? typesOf(item.crop) : item.types) })),
+        // 今の作付はアプリの番号（planting。作付の seq）、目的の作付は時期の順の何作目か（order）で呼ぶ
+        source[bed].map((item, i) => ({
+          ...(withTemplate ? { order: i + 1 } : { planting: item.seq ?? i + 1 }),
+          crop: item.crop,
+          plant_date: item.plant,
+          works: works(withTemplate ? typesOf(item.crop) : item.types),
+        })),
       ])
     );
   const now_ = dialog
@@ -113,7 +120,8 @@ function jevState(model, target, now, recent, notes, dialog) {
   return {
     ...now_,
     goal: show(target, true),
-    goal_note: "目的は、畝ごとに、作付の数と時期の順、品目、定植・播種の日が goal と同じで、作業がその品目のもの（works）と同じになること。",
+    goal_note:
+      "目的は、畝ごとに、作付の数と時期の順、品目、定植・播種の日が goal と同じで、作業がその品目のもの（works）と同じになること。goal の order は畝の中の時期の順の何作目かで、今の作付の番号（planting。アプリの「作付 n」で、作付を消しても詰めない）とは別。",
     notes_on_screen: notes,
     undo_available: now.undo,
     redo_available: now.redo,
