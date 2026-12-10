@@ -181,6 +181,10 @@ export const reached = (model, target) => toward(model, target) === null;
 
 // 操作の結果の見込み。元に戻す・やり直す・読み直すは null（元に戻すの見本と、DB の写しで見る）
 export function expect(model, action) {
+  // アプリが断る作付の追加（mixed-compare.mjs の候補）は、何も変えない
+  if (action.refused) {
+    return { plantings: model.plantings, records: model.records };
+  }
   if (action.type.startsWith("process-")) {
     const plantings = expectPlantings(model.plantings, action);
     if (!plantings) {

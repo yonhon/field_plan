@@ -11,9 +11,13 @@
 // --split-arrange は、並べ直す手を、人と同じく 2 手に分ける（2026-12-10）。1 手目で作付の「並べ直す」を開き、2 手目で基準の日を選ぶ
 // （並べ直さずに閉じることもできる）。日付ごとの候補が作付 1 つに 4〜5 個あり、Jev の確率がそこに散って、1 つにまとまった実績の手や
 // 元に戻すが選ばれがちだった（種 1 の行き詰まり）。開くだけの手は、品目を選ぶだけの手と同じく、判定せず、手数からも外す
+// --with-refused は、アプリが断る作付の追加（後に始まる作付より前に足す、前の作付に後の記録がある）も候補に入れる（2026-12-10）。試すと
+// 断りの文が出て、作付や実績が変わるまで「画面に出た文」として渡し、直前の操作の欄にも断られたと添える。人と同じく、断られて決まりを知る
+// 形を試したもの。候補の文はふつうの追加と同じで、断られることは知らせない。試しでは、Jev は日付や品目を替えて断られる追加をくり返し、
+// 行き詰まる種が増えたので、既定では入れない（docs/jev-runs.md）
 // 普段の通しテストには入れない。Jev を呼ぶので、TypeSafe のキーが要る（docs/development.md の「操作を乱数で選んで流す」）。
 // 実行: TYPESAFE_API_KEY=... node tests/random/mixed-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen]
-//       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--split-arrange] [--record ファイル] [--replay ファイル]
+//       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--split-arrange] [--with-refused] [--record ファイル] [--replay ファイル]
 import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { mixedChecker } from "./mixed-checker.mjs";
 import { BEDS, OFFSETS, describe, expect, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
@@ -32,6 +36,7 @@ if (!["summary", "list", "screen"].includes(VIEW)) {
 }
 const SPLIT = "split-crop" in args;
 const SPLIT_ARRANGE = "split-arrange" in args;
+const WITH_REFUSED = "with-refused" in args;
 const WINDOWS = ["2026-03-01", "2026-08-01"];
 const windowOf = (iso) => (iso >= WINDOWS[1] ? 1 : 0);
 const NAMES = { weed: "除草", spray: "防除", harvest: "収穫" };
@@ -78,6 +83,17 @@ function candidates(model, target, now) {
     for (const crop of CROPS) {
       for (const date of addable) {
         list.push({ action: { type: "process-add", bed, crop: crop.id, date }, text: `畝${k + 1}を選び、品目「${crop.name}」、定植・播種 ${date} で作付を追加して保存する` });
+      }
+    }
+    // アプリが確実に断る追加。後に始まる作付がある日か、前の作付の記録が新しい作付の畝に入る日より後になる日（logs.js の bedRemoval）
+    const refusedDates = (WITH_REFUSED ? dates : []).filter(
+      (date) =>
+        haves.some((have) => have.plant > date) ||
+        (haves.length === 1 && windowOf(haves[0].plant) === 0 && windowOf(date) === 1 && lastRecord && lastRecord >= addDays(date, -10))
+    );
+    for (const crop of CROPS) {
+      for (const date of refusedDates) {
+        list.push({ action: { type: "process-add", bed, crop: crop.id, date, refused: true }, text: `畝${k + 1}を選び、品目「${crop.name}」、定植・播種 ${date} で作付を追加して保存する` });
       }
     }
     haves.forEach((have, j) => {
@@ -189,6 +205,9 @@ const STRAY_NAMES = {
   reload: "読み直す",
 };
 function strayKind(model, action) {
+  if (action.refused) {
+    return "断られる作付を足す";
+  }
   if (action.type === "log-add") {
     const on = action.on.join(",");
     return model.records.some((item) => item.type === action.kind && item.date === action.date && item.on === on) ? "同じ実績を入れ直す" : "ほかの実績を入れる";
@@ -315,6 +334,7 @@ async function solve(page, driver, start, target, seedValue, findings) {
   const stats = { ...newStats(), cropOnly: 0, strays: new Map(), selects: 0, dialogSteps: 0 };
   const recent = [];
   let notes = [];
+  let refusals = []; // アプリの断りの文（作付や実績が変わるまで、画面に出た文として渡し続ける）
   const watch = stuckWatch(describe);
   let pending = null; // 品目を選んで開いている窓（--split-crop）{ bed, planting, crop, text, button }
   let arranging = null; // 開いている「並べ直す」の欄（--split-arrange）{ bed, planting, dates, which }
@@ -412,9 +432,13 @@ async function solve(page, driver, start, target, seedValue, findings) {
       error.message = `${driver}、種 ${seedValue} の ${stats.steps} 手目で: ${error.message}\n  直前の操作:\n  ${log.slice(-10).join("\n  ")}`;
       throw error;
     }
-    recent.push(chosen.text);
-    // 品目を選び直したときの書き添えと、作付を消すときの確かめの文を、次の 1 手だけ渡す
-    notes = log.filter((line) => line.startsWith("    （")).slice(-1);
+    // 断られた手は、直前の操作の欄にそう添える（人は、断られたことを覚えている）
+    recent.push(chosen.action.refused ? `${chosen.text}（アプリが断った）` : chosen.text);
+    // 品目を選び直したときの書き添えと、作付を消すときの確かめの文は、次の 1 手だけ渡す。アプリの断りの文は、作付や実績が変わるまで渡し続ける
+    const latest = log.filter((line) => line.startsWith("    （")).slice(-1);
+    const changed = describe(next.model) !== describe(model);
+    refusals = changed ? [] : chosen.action.refused ? [...new Set([...refusals, ...latest])] : refusals;
+    notes = chosen.action.refused ? refusals : [...new Set([...refusals, ...latest])];
     watch.note(model, next.model);
     state = next;
   }

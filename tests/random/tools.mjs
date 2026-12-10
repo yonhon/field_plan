@@ -264,6 +264,20 @@ async function processAction(page, action) {
     await page.setValue(`${DIALOG} [data-pe="add-date"]`, action.date);
     await page.click(`${DIALOG} [data-pe-act="add-planting"]`);
     label = `畝 ${short(action.bed)} に作付を足す（${short(action.crop)}、定植 ${action.date}）`;
+    if (action.refused) {
+      // アプリが断る追加（後に始まる作付がある、前の作付に後の記録がある）。断りの文を note で返し、OK で閉じてから、窓も閉じる（DB は変わらない）
+      await page.waitFor(`Boolean(document.querySelector("dialog.notice[open] .notice-text")?.textContent)`, "断りの知らせ");
+      const note = await page.run(`document.querySelector("dialog.notice[open] .notice-text").textContent`);
+      await page.click('dialog.notice[open] [data-action="close"]');
+      await page.waitFor(`!document.querySelector("dialog.notice[open]")`, "知らせを閉じる");
+      await page.click(`${DIALOG} .log-foot [data-act="close"]`);
+      await page.advance(300);
+      if (await page.run(`Boolean(document.querySelector('dialog.notice[open] [data-action="delete"]'))`)) {
+        await page.click('dialog.notice[open] [data-action="delete"]');
+      }
+      await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "窓を閉じる");
+      return { label: `${label}（アプリが断った）`, expectStatus: false, note };
+    }
   } else if (action.type === "process-delete") {
     // 作業の記録のある作付なら、記録から外すことを確かめる窓が出る。その文を note で返し、「作付を削除」を押す
     await page.click(`${DIALOG} [data-pe-act="delete-planting"]${owner}`);
