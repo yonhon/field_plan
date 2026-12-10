@@ -96,11 +96,17 @@ export const screen = (page) =>
     };
   })()`);
 
+// 日程の画面（畝の図のある画面）を開く。作付の詳細も日程のタブの中なので、タブではなく、畝の図が見えているかで見る
 export async function openSchedule(page) {
-  if (!(await page.run(`document.querySelector('.tab-btn[data-view="schedule"]').classList.contains("is-active")`))) {
+  const visible = `Boolean(document.getElementById("strip")?.checkVisibility())`;
+  if (!(await page.run(visible))) {
     await page.click('.tab-btn[data-view="schedule"]');
   }
-  await page.waitFor(`Boolean(document.getElementById("strip"))`, "畝の図");
+  // 日程のタブは、最後に開いていた作付の詳細に戻ることがある。そのときは、区画の日程の URL に移る
+  if (!(await page.run(visible)) && (await page.run(`location.hash.startsWith("#detail/")`))) {
+    await page.run(`location.hash = "#schedule/block/${ID.b1}"`);
+  }
+  await page.waitFor(visible, "畝の図");
 }
 
 // 「元に戻すものがありませんでした」も失敗とみなす（ボタンが押せたのに、戻すものがない。2026-12-09 の空振り）
@@ -111,6 +117,8 @@ const ROOM = /入ったのは|入りません|はみ出しています/;
 // 操作のあとの保存が終わるまで、アプリの時間を進める。消すことを確かめる窓が出たら、消す（元に戻すで出る）。
 // 操作の前に保存の状態の文字を空にしておき（perform）、アプリが新しい文字を出して「…」で終わらなくなるまで待つ
 // （空のままでは、保存がまだ始まっていない。確かめる窓の答えを待つあいだは、保存が始まらない）。
+// expectStatus が正規表現なら、保存の状態の文がそれに合うまで待つ（元に戻すは、操作をした画面へ移る前に、まだ送っていない保存を
+// 送って「保存しました」を出す。その文で止まると、戻し終える前に次へ進む）。
 // 返すのは、画面の様子と、閉じた区画の知らせ（notice）
 export async function settle(page, log, expectStatus = true) {
   let notice = "";
@@ -137,7 +145,8 @@ export async function settle(page, log, expectStatus = true) {
     if (FAILED.test(now.status)) {
       fail(`失敗の知らせ: ${now.status}`);
     }
-    if ((now.status || !expectStatus) && !now.status.endsWith("…")) {
+    const awaited = !(expectStatus instanceof RegExp) || expectStatus.test(now.status);
+    if ((now.status || !expectStatus) && !now.status.endsWith("…") && awaited) {
       // 作付の窓の操作を元に戻すと、その窓を開いて戻す（app/history.js）。戻したあとは閉じる
       if (now.logDialog) {
         log.push("    （開いた作付の窓 → 閉じる）");
@@ -209,11 +218,11 @@ export async function perform(page, action) {
   }
   if (action.type === "undo") {
     await page.click("#undoBtn");
-    return { label: "元に戻す", expectStatus: true };
+    return { label: "元に戻す", expectStatus: /元に戻し|元に戻すもの|元に戻すのを|せませんでした/ };
   }
   if (action.type === "redo") {
     await page.click("#redoBtn");
-    return { label: "やり直す", expectStatus: true };
+    return { label: "やり直す", expectStatus: /やり直し|やり直すもの|やり直すのを|せませんでした/ };
   }
   if (action.type === "reload") {
     await page.run("location.reload()");
@@ -228,6 +237,8 @@ export async function perform(page, action) {
 // action.bed は畝の ID、action.planting は作付の ID、action.crop は品目の ID、action.date は定植・播種の日
 const DIALOG = "dialog.log-dialog[open]";
 async function processAction(page, action) {
+  // 区画の頭の「入力」から開く（混ぜた版では、直前に今日のタブや作付の詳細にいることがある）
+  await openSchedule(page);
   await page.click('#blockHead [data-act="record"]');
   await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-pe="target"]'))`, "工程の計画の窓");
   await page.setValue(`${DIALOG} [data-pe="target"]`, `bed:${action.bed}`);
@@ -242,8 +253,18 @@ async function processAction(page, action) {
     await page.click(`${DIALOG} [data-pe-act="add-planting"]`);
     label = `畝 ${short(action.bed)} に作付を足す（${short(action.crop)}、定植 ${action.date}）`;
   } else if (action.type === "process-delete") {
+    // 作業の記録のある作付なら、記録から外すことを確かめる窓が出る。その文を note で返し、「作付を削除」を押す
     await page.click(`${DIALOG} [data-pe-act="delete-planting"]${owner}`);
-    label = `畝 ${short(action.bed)} の作付 ${short(action.planting)} を削除する`;
+    await page.waitFor(`Boolean(document.querySelector("dialog.notice[open]")) || !document.querySelector('${DIALOG} .pe-planting${owner}')`, "作付が消えるか、確かめの窓");
+    let note = "";
+    if (await page.run(`Boolean(document.querySelector("dialog.notice[open]"))`)) {
+      note = await page.run(`document.querySelector("dialog.notice[open] .notice-text").textContent`);
+      await page.click('dialog.notice[open] [data-action="delete"]');
+      await page.waitFor(`!document.querySelector("dialog.notice[open]") && !document.querySelector('${DIALOG} .pe-planting${owner}')`, "作付が消える");
+    }
+    await page.click(`${DIALOG} [data-act="save"]`);
+    await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "保存して閉じる");
+    return { label: `畝 ${short(action.bed)} の作付 ${short(action.planting)} を削除する`, expectStatus: true, note };
   } else if (action.type === "process-arrange") {
     // 人と同じく、欄を開いてから、基準が違うときだけ選ぶ（選ぶと窓を描き直す。前は欄が閉じた。2026-12-09 に見つけて直した）
     await page.click(`${DIALOG} .pe-planting${owner} details.pe-tools > summary`);
@@ -268,17 +289,17 @@ async function processAction(page, action) {
       // 書きかけを捨てて閉じる。DB は変わらない
       await page.click(`${DIALOG} .log-foot [data-act="close"]`);
       await page.click('dialog.notice [data-action="delete"]');
-      await page.waitFor(`!document.querySelector("${DIALOG}")`, "捨てて閉じる");
+      await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "捨てて閉じる");
       return { label: `${label}が、キャンセルで捨てる`, expectStatus: false, note };
     }
     await page.click(`${DIALOG} [data-act="save"]`);
-    await page.waitFor(`!document.querySelector("${DIALOG}")`, "保存して閉じる");
+    await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "保存して閉じる");
     return { label, expectStatus: true, note };
   } else {
     throw new Error(`知らない操作: ${action.type}`);
   }
   await page.click(`${DIALOG} [data-act="save"]`);
-  await page.waitFor(`!document.querySelector("${DIALOG}")`, "保存して閉じる");
+  await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "保存して閉じる");
   return { label, expectStatus: true };
 }
 
@@ -389,7 +410,7 @@ export async function readProcessDialog(page, counts) {
 // 縮めるときは、記録した並びの一部を外して最初から流し直し、同じ失敗が出れば外したままにする（delta debugging の簡単な形）
 
 // 失敗の種類。見込みとの違いの中身や ID は、縮めると変わるので比べない。届かない（目的のある版）は、縮めない
-const KINDS = ["結果が見込みと違う", "元に戻しても、操作の前と違う", "やり直しても、操作の後と違う", "読み直しただけで DB が変わった", "画面の畝と DB の畝が違う", "書き添えていない", "回目と違う", "使用回数が DB と違う", "収穫の計画の行が DB と違う", "キャンセルしたのに DB が変わった", "例外", "失敗の知らせ", "保存が終わらない", "思わない窓が出た"];
+const KINDS = ["結果が見込みと違う", "元に戻しても、操作の前と違う", "やり直しても、操作の後と違う", "読み直しただけで DB が変わった", "画面の畝と DB の畝が違う", "書き添えていない", "回目と違う", "使用回数が DB と違う", "収穫の計画の行が DB と違う", "作付を消すときの確かめが見本と違う", "キャンセルしたのに DB が変わった", "例外", "失敗の知らせ", "保存が終わらない", "思わない窓が出た"];
 export function findingKind(error, action) {
   if (!(error instanceof Finding)) {
     return null;
@@ -539,8 +560,14 @@ async function pickTargets(page, on) {
   await pickPlantings(page, on);
 }
 
-// 対象の畝のチップを、on（作付の ID の並び）と同じになるよう押す
+// 対象の畝のチップを、on（作付の ID の並び）と同じになるよう押す。一覧にない作付は、「畝にいない作付」を開いて探す
+// （次に畝に入る作付と、畝を出た作付。管理作業のときだけ出る）
 async function pickPlantings(page, on) {
+  const shown = await page.run(`[...document.querySelectorAll('${LOG} [data-act="bed"]')].map((chip) => chip.dataset.id)`);
+  if (on.some((id) => !shown.includes(id)) && (await page.run(`document.querySelector('${LOG} [data-act="outside"]')?.getAttribute("aria-expanded") === "false"`))) {
+    await page.click(`${LOG} [data-act="outside"]`);
+    await page.waitFor(`document.querySelector('${LOG} [data-act="outside"]').getAttribute("aria-expanded") === "true"`, "畝にいない作付を開く");
+  }
   const chips = await page.run(`[...document.querySelectorAll('${LOG} [data-act="bed"]')].map((chip) => [chip.dataset.id, chip.classList.contains("is-on")])`);
   for (const [id, selected] of chips) {
     if (selected !== on.includes(id)) {
@@ -550,8 +577,24 @@ async function pickPlantings(page, on) {
   }
 }
 
-// 防除のときに窓に出る「本剤 n 回目」。農薬の使用基準を読み終えるまで待つ
+// 農薬の作物名の当てはめの選びが出ていれば、品目のまとまりごとに最初の作物名を選ぶ。対象の作付が「いまの作付」と
+// 「畝にいない作付」のあいだで移ると、まとまりが替わり、選んだ作物名が外れる（直すときに日を替えたときなど）
+async function pickFamicCrops(page) {
+  for (let i = 0; i < 4; i += 1) {
+    const group = await page.run(`document.querySelector('${LOG} [data-act="famic-crop"]')?.dataset.g ?? null`);
+    if (group === null) {
+      return;
+    }
+    await page.click(`${LOG} [data-act="famic-crop"][data-g="${group}"]`);
+    await page.waitFor(`!document.querySelector('${LOG} [data-act="famic-crop"][data-g="${group}"]')`, "作物名を選ぶ");
+  }
+}
+
+// 防除のときに窓に出る「本剤 n 回目」。作物名を選び、農薬の使用基準を読み終えるまで待つ
 const sprayNth = async (page) => {
+  const NTH = `/本剤 \\d+ 回目/.test(document.querySelector('${LOG} .log-body').textContent)`;
+  await page.waitFor(`Boolean(document.querySelector('${LOG} [data-act="famic-crop"]')) || ${NTH}`, "作物名の選びか、本剤の何回目か");
+  await pickFamicCrops(page);
   await page.waitFor(`/本剤 \\d+ 回目/.test(document.querySelector('${LOG} .log-body').textContent)`, "本剤の何回目か");
   return Number(/本剤 (\d+) 回目/.exec(await page.run(`document.querySelector('${LOG} .log-body').textContent`))[1]);
 };
@@ -582,8 +625,11 @@ async function recordAction(page, action) {
         await page.click(`${LOG} [data-act="link"][data-ids="${ids}"]`);
         await page.waitFor(`document.querySelector('${LOG} [data-act="link"][data-ids="${ids}"]')?.checked !== false`, "計画の実績にする");
       }
-      await page.waitFor(`Boolean(document.querySelector('${LOG} [data-f="finishes"]'))`, "この日で終わり");
-      if ((await page.run(`document.querySelector('${LOG} [data-f="finishes"]').checked`)) !== Boolean(action.finishes)) {
+      if (await page.run(`Boolean(document.querySelector('${LOG} [data-act="link"]:checked'))`)) {
+        await page.waitFor(`Boolean(document.querySelector('${LOG} [data-f="finishes"]'))`, "この日で終わり");
+      }
+      // 計画がもう終わっていれば、つなぐ印も「この日で終わり」も出ない（終わった計画にはつなげない）
+      if ((await page.run(`Boolean(document.querySelector('${LOG} [data-act="link"]:checked'))`)) && (await page.run(`document.querySelector('${LOG} [data-f="finishes"]').checked`)) !== Boolean(action.finishes)) {
         await page.click(`${LOG} [data-f="finishes"]`);
       }
     }
