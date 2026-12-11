@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DB_MODE, findChrome, openBrowser } from "../e2e/browser.mjs";
 import { mixedChecker, plantingsOf } from "./mixed-checker.mjs";
-import { OFFSETS, describe, editable, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
+import { OFFSETS, addable, describe, editable, newTarget, reached, toward } from "./mixed-model.mjs";
 import { CROPS, addDays } from "./planting-model.mjs";
 import { Finding, fail, findingKind, parseArgs, randomTools, replayActions, reportShrunk, shrinkTrail } from "./tools.mjs";
 
@@ -63,7 +63,7 @@ function detour(model, now) {
       const kind = pick(Object.keys(OFFSETS));
       const date = addDays(item.plant, pick(OFFSETS[kind]));
       const link = kind === "harvest" && next() < 0.6;
-      if (selectable(model, item.id, date, kind)) {
+      if (addable(model, item.id, date, kind)) {
         return { type, kind, date, on: [item.id], link, finishes: link && next() < 0.5 };
       }
     }

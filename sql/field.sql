@@ -198,8 +198,9 @@ alter table field.works drop column if exists actual_end;
 alter table field.works add column if not exists cancelled_on date;
 alter table field.works add column if not exists cancel_note text not null default '';
 
--- 作業の種類のうち、工程の作業（「作業の計画」の表で計画を入れ、順番の確認と並べ直しの対象）か。
--- false は管理作業（防除、追肥、除草、灌水、株の手入れ、その他）。管理作業の計画と実績は、入力の窓で入れる
+-- 作業の種類のうち、工程作業（「作業の計画」の表で計画を入れ、順番の確認と並べ直しの対象）か。
+-- false は管理作業（育苗の播種、防除、追肥、除草、灌水、株の手入れ、管理作業（他））。管理作業の計画と実績は、入力の窓で入れる。
+-- 作付が畝にいる期間は、工程作業の実績と計画だけで決める（管理作業は期間を変えない。docs/decisions.md の「作付」）
 alter table field.work_types add column if not exists plannable boolean not null default true;
 
 insert into field.work_types (code, label, sort, default_days, min_gap_days, scope, plannable) values
@@ -209,8 +210,13 @@ insert into field.work_types (code, label, sort, default_days, min_gap_days, sco
   ('weed',        '除草',        220, 1, 0, 'bed', false),
   ('water',       '灌水',        230, 1, 0, 'bed', false),
   ('care',        '株の手入れ',  240, 1, 0, 'bed', false),
-  ('other',       'その他',      250, 1, 0, 'bed', false)
+  ('other',       '管理作業（他）', 250, 1, 0, 'bed', false),
+  ('bed_other',   '工程作業（他）', 140, 1, 0, 'bed', true)
 on conflict (code) do update set sort = excluded.sort;
+-- 版 5（2026-12-11）: 育苗の播種を管理作業に移し（並びは管理作業の先頭）、「その他」を「管理作業（他）」に改めた。
+-- 上の insert は、前からある行の sort しか直さないので、ここで直す。「工程作業（他）」は、ほかに当てはまる種類がない工程作業
+update field.work_types set plannable = false, sort = 195 where code = 'nursery_sow' and (plannable or sort <> 195);
+update field.work_types set label = '管理作業（他）' where code = 'other' and label <> '管理作業（他）';
 
 -- 管理作業の計画の、予定の中身（仕様、株の手入れ・その他の中身、予定の農薬や肥料）。入力の窓の内容をそのまま持つ
 alter table field.works add column if not exists detail jsonb not null default '{}';
@@ -533,6 +539,10 @@ update field.app_compat set min_version = 3 where min_version < 3;
 -- 版 4: 収穫の記録の対象に、畝ごとの収穫量（work_log_targets.harvest_kg）を持つ。版 3 の画面は、収穫の記録を直すと畝ごとの量を消す。
 -- 上の列を足してから版 4 の画面を公開し、そのあとで流す
 update field.app_compat set min_version = 4 where min_version < 4;
+-- 版 5: 作付が畝にいる期間を、工程作業の実績と計画だけで決める（管理作業の記録では切り替えない）。育苗の播種は管理作業。
+-- 版 4 の画面は、管理作業の記録でも作付を切り替え、育苗の播種を工程の計画に出すので、記録の付け先が版 5 と食い違う。
+-- 上の作業の種類を直してから版 5 の画面を公開し、開いている古い画面を閉じたあとで流す
+update field.app_compat set min_version = 5 where min_version < 5;
 
 -- 圃場ごとだったころのメモの表。中身を dev_notes に写したあと、2026-10-24 に消した
 drop table if exists field.day_notes;

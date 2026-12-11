@@ -344,14 +344,16 @@ test("工程の計画: 並べ直しても、実績のある作業は日付を動
   assert.deepEqual(page.errors, []);
 });
 
-test("工程の計画: 前の作付が続いている畝に作付を足すと、後の記録があれば止め、残る計画は確かめてから取りやめにする", options, async () => {
+test("工程の計画: 前の作付が続いている畝に作付を足すと、後の工程作業の実績があれば止め、残る工程作業の計画は確かめてから取りやめにし、管理作業は残す", options, async () => {
   const data = seed();
-  // 作付 1 は収穫の計画が 12/31 まで。記録は 12/5 まで
+  // 作付 1 は収穫の計画が 12/31 まで。収穫の実績は 12/5 まで。そのあとに防除の実績（12/10）と、出荷作業の計画（12/15）がある
   data.works.push(work(ID.w4, { planting_id: ID.pl1 }, "harvest", 3, "2026-11-10", "2026-12-31"));
-  data.workLogs = [{
-    id: ID.l1, field_id: ID.f1, date: "2026-12-05", end_date: null, work_type: "harvest", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
-    targets: [{ id: ID.t1, log_id: ID.l1, planting_id: ID.pl1, bed_id: ID.bed1, block_id: ID.b1, work_id: null, label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 10, spray_l: null }],
-  }];
+  data.works.push({ ...work(ID.w9, { planting_id: ID.pl1 }, "other", 9, "2026-12-15", "2026-12-15"), cancelled_on: null, detail: {} });
+  const log = (id, target, date, type) => ({
+    id, field_id: ID.f1, date, end_date: null, work_type: type, finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+    targets: [{ id: target, log_id: id, planting_id: ID.pl1, bed_id: ID.bed1, block_id: ID.b1, work_id: null, label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 10, spray_l: null }],
+  });
+  data.workLogs = [log(ID.l1, ID.t1, "2026-12-05", "harvest"), log(ID.l2, ID.t2, "2026-12-10", "spray")];
   await page.loadApp(data);
   await page.click('.tab-btn[data-view="schedule"]');
   await openFromBlock();
@@ -360,18 +362,20 @@ test("工程の計画: 前の作付が続いている畝に作付を足すと、
   await setValue(`${DIALOG} [data-pe="add-crop"]`, ID.c1);
   await setValue(`${DIALOG} [data-pe="add-mode"]`, "forward");
 
-  // 12/1 から: 前の作付に 12/5 の記録があるので、足さない
+  // 12/1 から: 前の作付に 12/5 の収穫の実績があるので、足さない
   await setValue(`${DIALOG} [data-pe="add-date"]`, "2026-12-01");
   await page.click(`${DIALOG} [data-pe-act="add-planting"]`);
-  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("12/5 までの記録があります")`, "後の記録があるので止める");
+  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("12/5 までの工程作業の実績があります")`, "後の工程作業の実績があるので止める");
   await page.click('dialog.notice[open] [data-action="close"]');
   await page.waitFor(`!document.querySelector("dialog.notice[open]")`, "窓が閉じる");
   assert.equal(await page.run(`document.querySelectorAll("${DIALOG} .pe-planting").length`), 1);
 
-  // 12/6 から: 前の作付の収穫の計画（〜12/31）を取りやめにしてから足す。保存するまでは DB は変わらない
+  // 12/6 から: 前の作付の収穫の計画（〜12/31）を取りやめにしてから足す。防除の実績と出荷作業の計画は示して残す。保存するまでは DB は変わらない
   await setValue(`${DIALOG} [data-pe="add-date"]`, "2026-12-06");
   await page.click(`${DIALOG} [data-pe-act="add-planting"]`);
-  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("計画の作業 1 件（収穫）は、取りやめにします")`, "取りやめを確かめる");
+  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("工程作業の計画 1 件（収穫）は、取りやめにします")`, "取りやめを確かめる");
+  const text = await page.run(`document.querySelector("dialog.notice[open]").textContent`);
+  assert.ok(text.includes("管理作業（実績 1 件、計画 1 件）は、取りやめずに残します"), text);
   await page.click('dialog.notice[open] [data-action="delete"]');
   await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting").length === 2`, "作付ができる");
   assert.equal((await savedWork(ID.w4)).cancelled_on ?? null, null);
@@ -379,6 +383,7 @@ test("工程の計画: 前の作付が続いている畝に作付を足すと、
   await page.waitFor(`!document.querySelector("${DIALOG}")`, "保存して閉じる");
   await page.waitSaved((data) => data.works.find((work) => work.id === ID.w4).cancelled_on === "2026-12-06", "収穫の計画を取りやめにする");
   const saved = await page.saved();
+  assert.equal(saved.works.find((item) => item.id === ID.w9).cancelled_on ?? null, null, "出荷作業の計画は残す");
   const added = saved.plantings.find((item) => item.bed_id === ID.bed1 && item.seq === 2);
   assert.equal(saved.works.filter((item) => item.planting_id === added.id).map((item) => item.plan_start).sort()[0], "2026-12-06");
   assert.deepEqual(page.errors, []);

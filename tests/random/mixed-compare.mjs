@@ -14,7 +14,7 @@
 // 元に戻すが選ばれがちだった（種 1 の行き詰まり）。開くだけの手は、品目を選ぶだけの手と同じく、判定せず、手数からも上限からも外す。
 // 2 手目は本物の欄を開かず、欄の文（open_section）と日付の候補はこの道具が作り、窓の操作は日付を選んだ手でまとめて行う。測るのは
 // 候補の分け方で Jev の迷いが減るかで、本物の欄が分かりやすいかではない
-// --with-refused は、アプリが断る作付の追加（後に始まる作付より前に足す、前の作付に後の記録がある）も候補に入れる（2026-12-10）。試すと
+// --with-refused は、アプリが断る作付の追加（後に始まる作付より前に足す、前の作付に後の収穫の記録がある）も候補に入れる（2026-12-10）。試すと
 // 断りの文が出て、作付や実績が変わるまで「画面に出た文」として渡し、直前の操作の欄にも断られたと添える。人と同じく、断られて決まりを知る
 // 形を試したもの。候補の文はふつうの追加と同じで、断られることは知らせない。試しでは、Jev は日付や品目を替えて断られる追加をくり返し、
 // 行き詰まる種が増えたので、既定では入れない（docs/jev-runs.md）
@@ -24,7 +24,7 @@
 // 実行: TYPESAFE_API_KEY=... node tests/random/mixed-compare.mjs [--seed 最初の種] [--seeds 種の数] [--steps 上限] [--view summary|screen]
 //       [--drivers 決まり,Jev,でたらめ] [--split-crop] [--split-arrange] [--with-refused] [--history 手数] [--record ファイル] [--replay ファイル]
 import { mixedChecker } from "./mixed-checker.mjs";
-import { BEDS, OFFSETS, describe, editable, expect, newTarget, reached, selectable, toward } from "./mixed-model.mjs";
+import { BEDS, OFFSETS, addable, describe, editable, expect, newTarget, reached, toward } from "./mixed-model.mjs";
 import { CROPS, addDays, typesOf } from "./planting-model.mjs";
 import { host } from "./compare-host.mjs";
 import { ruleSteps, runCompare } from "./compare-core.mjs";
@@ -76,17 +76,18 @@ function candidates(model, target, now) {
   const dates = targetDates(target);
   BEDS.forEach((bed, k) => {
     const haves = model.plantings[bed];
-    // 前の作付に、新しい作付が畝に入る日（定植の 10 日前とみる）より後の記録があれば、アプリは足すのを断る（logs.js の bedRemoval）
-    const lastRecord = haves.length ? model.records.filter((item) => item.on === haves[0].id).map((item) => item.date).sort().at(-1) : null;
-    const addable = (haves.length === 0 ? dates : haves.length === 1 && windowOf(haves[0].plant) === 0 ? dates.filter((d) => windowOf(d) === 1) : []).filter(
+    // 前の作付に、新しい作付が畝に入る日（定植の 10 日前とみる）より後の収穫の記録があれば、アプリは足すのを断る（logs.js の bedRemoval）
+    const lastRecord = haves.length ? model.records.filter((item) => item.on === haves[0].id && item.type === "harvest").map((item) => item.date).sort().at(-1) : null;
+    const addDates = (haves.length === 0 ? dates : haves.length === 1 && windowOf(haves[0].plant) === 0 ? dates.filter((d) => windowOf(d) === 1) : []).filter(
       (date) => !lastRecord || lastRecord < addDays(date, -10)
     );
     for (const crop of CROPS) {
-      for (const date of addable) {
+      for (const date of addDates) {
         list.push({ action: { type: "process-add", bed, crop: crop.id, date }, text: `畝${k + 1}を選び、品目「${crop.name}」、定植・播種 ${date} で作付を追加して保存する` });
       }
     }
-    // アプリが確実に断る追加。後に始まる作付がある日か、前の作付の記録が新しい作付の畝に入る日より後になる日（logs.js の bedRemoval）
+    // アプリが確実に断る追加。後に始まる作付がある日か、前の作付の収穫の記録が新しい作付の畝に入る日より後になる日（logs.js の bedRemoval。
+    // 除草・防除の記録は、前の作付の記録として残るので断らない。版 5）
     const refusedDates = (WITH_REFUSED ? dates : []).filter(
       (date) =>
         haves.some((have) => have.plant > date) ||
@@ -130,7 +131,7 @@ function candidates(model, target, now) {
       for (const [kind, offsets] of Object.entries(OFFSETS)) {
         for (const offset of offsets) {
           const date = addDays(have.plant, offset);
-          if (!selectable(model, have.id, date, kind)) {
+          if (!addable(model, have.id, date, kind)) {
             continue;
           }
           const links = kind === "harvest" ? [[false, false], [true, false], [true, true]] : [[false, false]];

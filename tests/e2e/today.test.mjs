@@ -307,10 +307,10 @@ test("今日: スマホの幅では、計測の枠と、行の丸いボタンで
     await page.waitFor(`!document.querySelector("#todayStart .today-tile.is-running")`, "観察が止まる");
     assert.deepEqual(await running(), []);
 
-    // 計画にない作業は、管理作業と工程の作業に分けて選ぶ
+    // 計画にない作業は、管理作業と工程作業に分けて選ぶ
     await page.click('#todayStart [data-today="other"]');
     await page.waitFor(`Boolean(document.querySelector("dialog.today-types[open]"))`, "種類を選ぶ欄");
-    assert.deepEqual(await page.run(`[...document.querySelectorAll("dialog.today-types .today-type-cap")].map((cap) => cap.textContent)`), ["管理作業", "工程の作業"]);
+    assert.deepEqual(await page.run(`[...document.querySelectorAll("dialog.today-types .today-type-cap")].map((cap) => cap.textContent)`), ["管理作業", "工程作業"]);
     assert.ok((await page.run(`document.querySelector("dialog.today-types .today-type-list").textContent`)).includes("除草"));
     await page.click('dialog.today-types [data-type="weed"]');
     await page.waitFor(`Boolean(document.querySelector('#todayStart .today-tile.is-running[aria-label="計画にない作業を止める"]'))`, "計画にない作業のボタンが止めるになる");

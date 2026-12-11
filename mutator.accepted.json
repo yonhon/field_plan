@@ -3,10 +3,6 @@
     "reason": "等価: usageTable の並び順（ingredientOrder）と上限・条件の入れ物は、pesticideCounts が数えた成分の名前でしか読まない。空の名前や余分な名前、重なった名前が入っても、表には出ない。条件の文の予備 \"\" を変えても \"(\" を含まない",
     "where": "app/logs.js:425:27 [] -> [\"Stryker was here!\"]"
   },
-  "12q1o784rpn": {
-    "reason": "lastOnBedEnd: 対象のない実績に補う配列を変えても、その要素の planting_id は undefined で、作付の ID と一致しないので結果は同じ",
-    "where": "app/logs.js:90:75 [] -> [\"Stryker was here!\"]"
-  },
   "14fzo3e1unh": {
     "reason": "等価: usageTable の並び順（ingredientOrder）と上限・条件の入れ物は、pesticideCounts が数えた成分の名前でしか読まない。空の名前や余分な名前、重なった名前が入っても、表には出ない。条件の文の予備 \"\" を変えても \"(\" を含まない",
     "where": "app/logs.js:444:32 [] -> [\"Stryker was here!\"]"
@@ -43,17 +39,13 @@
     "reason": "左右の軸は畝の向きの cos と sin から作るので、左右の差がちょうど 0.01 m になることは実際にはなく、1 cm の境目を含めても含めなくても並びは同じ",
     "where": "app/geometry.js:453:14 Math.abs(across) > 0.01 -> Math.abs(across) >= 0.01"
   },
-  "1br2oqlnw68": {
-    "reason": "startShifts: from === to の作付は直前の continue で飛ばすので、to < from と to <= from は同じ",
-    "where": "app/logs.js:79:49 to < from -> to <= from"
-  },
   "1d0s72jmbf0": {
     "reason": "等価: 使った量が 0 以下なら、基準の上限（0 以上）を超えることはなく、どちらでも指摘は出ない",
     "where": "app/logs.js:617:54 used.value <= 0 -> false"
   },
-  "1d5qcrbck0i": {
-    "reason": "startShifts の ids: 対象のない実績に補う配列を変えても、作付の ID は undefined になり、plantings.find で当たらず飛ばすので結果は同じ",
-    "where": "app/logs.js:66:48 [] -> [\"Stryker was here!\"]"
+  "1depsehbjjq": {
+    "reason": "等価: DEFAULT_WORK_TYPES は書いた順がもう sort の順なので、並べ替えを外しても並びは変わらない",
+    "where": "app/schedule.js:6:35 [ { code: \"subsoil\", label: \"心土破砕\", sort: 10, default_days:… -> [ { code: \"subsoil\", label: \"心土破砕\", sort: 10, default_days:…"
   },
   "1gvdqqvc7ub": {
     "reason": "等価: 空白を除いたあとの文には改行がないので、\\(.* は $ を付けなくても末尾まで取る",
@@ -78,6 +70,14 @@
   "1o5gavxw9up": {
     "reason": "等価: 一覧がないときの予備の || []。文字列 1 つの配列に変えても、その要素は読む欄（planting_id、kind、crop、crop_name、group）を持たないので、どの確かめでも飛ばされる",
     "where": "app/logs.js:634:34 [] -> [\"Stryker was here!\"]"
+  },
+  "1r5uxgzt0cc": {
+    "reason": "等価: startShifts で対象のない実績の予備の空の並びを、文字 1 つの並びにしても、文字の planting_id は undefined で、どの作付にも当たらず飛ばす（空の並びと同じ）",
+    "where": "app/logs.js:75:46 [] -> [\"Stryker was here!\"]"
+  },
+  "1rflczacqzq": {
+    "reason": "等価: startShifts は from と to が同じならその前に飛ばすので、to < from と to <= from は同じ結果",
+    "where": "app/logs.js:86:30 to < from -> to <= from"
   },
   "1sj0uqure2f": {
     "reason": "等価: 使った量が 0 以下なら、基準の上限（0 以上）を超えることはなく、どちらでも指摘は出ない",
@@ -106,6 +106,10 @@
   "1xydar3wuow": {
     "reason": "区画ごとの面積の写し（キャッシュ）。毎回求め直しても、同じ値になる（速さだけが変わる）",
     "where": "app/logs.js:129:9 !byBlock.has(bed.block_id) -> true"
+  },
+  "1yi4bxjx2l1": {
+    "reason": "等価: plantingStart の logs の予備の空の並びを、文字 1 つの並びにしても、文字には targets がないので、どの作付の実績にも当たらない（空の並びと同じ）",
+    "where": "app/logs.js:42:55 [] -> [\"Stryker was here!\"]"
   },
   "1z2ygeyz3mv": {
     "reason": "等価: 一覧がないときの予備の || []。文字列 1 つの配列に変えても、その要素は読む欄（planting_id、kind、crop、crop_name、group）を持たないので、どの確かめでも飛ばされる",
@@ -198,10 +202,6 @@
   "c3pe37t1ro": {
     "reason": "等価: 引数の既定値。呼ぶ所（fillChoices、previousChoice）は cropName と groupName を両方渡すので、既定値は使われない",
     "where": "app/logs.js:648:74 \"\" -> \"Stryker was here!\""
-  },
-  "cu7cic6t3u": {
-    "reason": "等価: 対象のない記録の予備の空の並びを、文字 1 つの並びにしても、文字には planting_id も block_id もないので、どの作付・区画の対象にも当たらない（空の並びと同じ）",
-    "where": "app/logs.js:55:65 [] -> [\"Stryker was here!\"]"
   },
   "dbt93bb7pe": {
     "reason": "作付の期間と、区画と日付ごとの結果の写し（キャッシュ）。毎回求め直しても、同じ値になる（速さだけが変わる）",

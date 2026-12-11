@@ -4,9 +4,11 @@
 // - 工程の計画で作付を消すと、その作付だけを対象にした記録は消える（確かめの窓が、外す件数と消える件数を出す）
 // - 並べ直しても、品目を選び直しても、記録はそのまま（記録の日は動かない）
 // - 計画につないだ記録のある作付も、作業を作り直せる。実績のある作業は残して動かさないので、記録のつながりも残る（2026-12-10 から）
-// - 作付が畝に入った日（次の作付に切り替わる日）は、記録があれば最初の記録の日、なければ計画の最初の作業の日（logs.js の
-//   plantingStart。docs/decisions.md の「作付」）。窓の対象の一覧には、その日に畝にある作付が出る。ほかの作付は、管理作業なら
-//   「畝にいない作付」に出る（次に畝に入る作付と、出てから 60 日までの前の作付）。収穫など畝を使う作業では出ない
+// - 作付が畝に入った日（次の作付に切り替わる日）は、工程作業（ここでは収穫）の記録があれば最初のその記録の日、なければ計画の
+//   最初の作業の日（logs.js の plantingStart。版 5。docs/decisions.md の「作付」）。除草・防除（管理作業）の記録は数えない。
+//   窓の対象の一覧には、その日に畝にある作付が出る。ほかの作付は「畝にいない作付」に出る。次に畝に入る作付はどの作業でも出て、
+//   出てから 60 日までの前の作付は管理作業のときだけ出る
+// - 前の作付の、新しい切り替わりの日より後の除草・防除の記録は、前の作付の記録として残る（保存の前に確かめの窓が出る）
 // テストのファイルではない（直接は流さない）。使い方は docs/development.md の「操作を乱数で選んで流す」
 import { ID } from "../e2e/browser.mjs";
 import { seed } from "../e2e/strip-tools.mjs";
@@ -94,12 +96,12 @@ const resolved = (model, target) =>
     return { type: want.type, date: addDays(planting.plant, want.offset), on: planting.id, linked: want.link, finishes: want.finishes, pesticide: want.type === "spray" };
   });
 
-// 作付が畝に入った日。記録があれば最初の記録の日、なければ計画の最初の作業の日（定植日から数えた日のうち、いちばん早いもの）
+// 作付が畝に入った日。収穫の記録があれば最初のその記録の日、なければ計画の最初の作業の日（定植日から数えた日のうち、いちばん早いもの）
 const AFTER_BED_DAYS = 60;
 const MANAGEMENT = ["weed", "spray"];
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 function startOf(model, item) {
-  const recorded = model.records.filter((record) => record.on === item.id).map((record) => record.date).sort()[0];
+  const recorded = model.records.filter((record) => record.on === item.id && !MANAGEMENT.includes(record.type)).map((record) => record.date).sort()[0];
   return recorded || addDays(item.plant, Math.min(0, ...(item.offsets || [0])));
 }
 // その作付に、date の type の記録を窓で付けられるか。"now"（一覧に出る）、"outside"（「畝にいない作付」に出る）、false（出ない）
@@ -114,18 +116,16 @@ export function selectable(model, plantingId, date, type) {
   if (current.id === plantingId) {
     return "now";
   }
-  if (!MANAGEMENT.includes(type)) {
-    return false;
-  }
   const next = list.find((item) => item !== current && !started.includes(item));
   const past = started[started.indexOf(current) - 1];
-  const left = past && daysBetween(startOf(model, current), date) <= AFTER_BED_DAYS;
+  const left = MANAGEMENT.includes(type) && past && daysBetween(startOf(model, current), date) <= AFTER_BED_DAYS;
   return next?.id === plantingId || (left && past.id === plantingId) ? "outside" : false;
 }
 
-// 記録の日を直せるか（アプリの log-view.js の editedLog と、logs.js の startShifts）。直しても対象の作付はそのまま残り、直した日も、
-// 作付が畝に入る日に数える。窓でその作付を選べる日（直した記録を含めて数える）で、前へ動かしたときは、同じ畝の前の作付の記録と
-// 重ならない（前の作付の記録が、新しい切り替わりの日より後にない）こと（2026-12-11 から）
+// 記録の日を直せるか（アプリの log-view.js の draftShifts と、logs.js の startShifts）。直しても対象の作付はそのまま残り、直した日も、
+// 収穫なら作付が畝に入る日に数える。窓でその作付を選べる日（直した記録を含めて数える）で、前へ動かしたときは、同じ畝の前の作付の
+// 収穫の記録と重ならない（前の作付の収穫の記録が、新しい切り替わりの日より後にない）こと。前の作付の除草・防除の記録は重なってよい
+// （前の作付の記録として残る。版 5）
 export function editable(model, record, date) {
   const others = model.records.filter((item) => item.id !== record.id);
   const moved = { ...model, records: [...others, { ...record, date }] };
@@ -139,8 +139,13 @@ export function editable(model, record, date) {
     return true;
   }
   const earlier = new Set(list.slice(0, list.indexOf(planting)).map((item) => item.id));
-  return !others.some((item) => earlier.has(item.on) && item.date > to);
+  return !others.some((item) => earlier.has(item.on) && !MANAGEMENT.includes(item.type) && item.date > to);
 }
+
+// 新しい記録を、その作付に付けて保存できるか。窓に出て（selectable）、収穫で次の作付を前へ動かすなら、前の作付の収穫の記録と
+// 重ならないこと（editable と同じ見方。重なると、アプリは「この日には入れられません」と断る）
+export const addable = (model, plantingId, date, type) =>
+  Boolean(selectable(model, plantingId, date, type)) && editable(model, { id: "new", type, on: plantingId, date }, date);
 
 // 作付ごとの使用回数（その作付を対象にした防除の記録の件数）と、収穫の計画につながった記録
 export const sprayCount = (records, plantingId, except = null) => records.filter((item) => item.type === "spray" && item.id !== except && item.on === plantingId).length;
@@ -184,7 +189,7 @@ function recordToward(model, wants) {
     if (movable && editable(model, movable, want.date)) {
       return { type: "log-edit", log: movable.id, date: want.date };
     }
-    if (!selectable(model, want.on, want.date, want.type)) {
+    if (!addable(model, want.on, want.date, want.type)) {
       const later = records.filter((item) => item.on === want.on && item.date > want.date).sort((a, b) => a.date.localeCompare(b.date))[0];
       if (later) {
         return { type: "log-delete", log: later.id };

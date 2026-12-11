@@ -488,7 +488,7 @@ test("実績の保存・削除のあとは、記録を全件読み直さず、�
   assert.deepEqual(page.errors, []);
 });
 
-test("育苗の播種の実績: まだ畝に入っていない次の作付を選んで入れられる。畝を使う作業に替えると、その作付は選びから外れる", options, async () => {
+test("育苗の播種の実績: まだ畝に入っていない次の作付を、畝にいない作付の一覧から選んで入れられる。工程作業に替えても選んだまま、畝に入る日が変わると知らせる", options, async () => {
   const DIALOG = "dialog.log-dialog[open]";
   const data = seed();
   // 畝 1 の試験菜は 1/1 に定植。次の葉ねぎは 2/1 に定植する（1/10 にセルトレイに播種する）
@@ -497,21 +497,26 @@ test("育苗の播種の実績: まだ畝に入っていない次の作付を選
   data.works = [work(ID.w1, ID.pl1, "plant", "2026-01-01"), work(ID.w2, ID.pn, "plant", "2026-02-01")];
   await page.loadApp(data);
   const chips = () => page.run(`[...document.querySelectorAll('${DIALOG} [data-act="bed"]')].map((chip) => chip.dataset.id + (chip.classList.contains("is-on") ? "*" : ""))`);
+  const text = `document.querySelector("${DIALOG}").textContent`;
   await page.click("#logAddBtn");
   await page.click(`${DIALOG} [data-act="kind"][data-kind="actual"]`);
   await page.setValue(`${DIALOG} [data-f="date"]`, "2026-01-10");
   // 種類を選ぶ前は、その日に畝にいる作付だけ
   assert.equal((await chips()).includes(ID.pn), false);
+  // 育苗の播種は管理作業。畝にいない作付の一覧は、ほかの管理作業と同じく閉じておく。開くと葉ねぎが出る
   await page.setValue(`${DIALOG} select[data-f="typeOther"]`, "nursery_sow");
-  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-act="bed"][data-id="${ID.pn}"]'))`, "次に畝に入る葉ねぎが出る");
-  assert.equal(await page.run(`document.querySelector('${DIALOG} [data-act="outside"]').getAttribute("aria-expanded")`), "true");
+  assert.equal(await page.run(`document.querySelector('${DIALOG} [data-act="outside"]').getAttribute("aria-expanded")`), "false");
+  assert.equal((await chips()).includes(ID.pn), false);
+  await page.click(`${DIALOG} [data-act="outside"]`);
   await page.click(`${DIALOG} [data-act="bed"][data-id="${ID.pn}"]`);
   assert.deepEqual((await chips()).filter((id) => id.endsWith("*")), [`${ID.pn}*`]);
-  // 定植に替えると、葉ねぎは一覧からも選びからも外れる。育苗の播種に戻しても、選びは戻らない
+  // 定植（工程作業）に替えても、葉ねぎは、これから畝に入る作付として選んだまま。この実績で畝に入る日が前へ動くと知らせる
   await page.click(`${DIALOG} [data-act="type"][data-code="plant"]`);
-  assert.equal((await chips()).some((id) => id.startsWith(ID.pn)), false);
+  assert.deepEqual((await chips()).filter((id) => id.endsWith("*")), [`${ID.pn}*`]);
+  await page.waitFor(`${text}.includes("この実績で、A 畝1 葉ねぎが畝に入る日が 2/1（日） から 1/10（土） に変わります。")`, "畝に入る日が変わると知らせる");
+  // 育苗の播種に戻すと、畝に入る日は変わらない
   await page.setValue(`${DIALOG} select[data-f="typeOther"]`, "nursery_sow");
-  await page.click(`${DIALOG} [data-act="bed"][data-id="${ID.pn}"]`);
+  await page.waitFor(`!${text}.includes("畝に入る日が")`, "知らせが消える");
   await page.click(`${DIALOG} [data-act="save"]`);
   await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "窓が閉じる");
   const saved = (await page.saved()).workLogs[0];
@@ -527,10 +532,14 @@ test("育苗の播種の実績: まだ畝に入っていない次の作付を選
   assert.equal((await chips()).includes(ID.pn), false);
   await page.click(`${DIALOG} [data-act="outside"]`);
   assert.equal((await chips()).includes(ID.pn), true);
+  // 育苗の播種の計画は、管理作業の計画で入れる（工程の計画の「＋ 作業を追加」には出ない）
+  await page.click(`${DIALOG} [data-act="kind"][data-kind="plan"]`);
+  await page.waitFor(`document.querySelector('${DIALOG} [data-act="kind"].is-on')?.dataset.kind === "plan"`, "管理作業の計画へ");
+  assert.ok(await page.run(`[...document.querySelectorAll('${DIALOG} [data-f="typeOther"] option, ${DIALOG} [data-act="type"]')].some((el) => (el.value || el.dataset.code) === "nursery_sow")`));
   assert.deepEqual(page.errors, []);
 });
 
-// 作付が畝に入った日は最初の記録の日。記録を直すときは、直している記録を除いて数える。前は直す前の日で数えたので、作付のただ 1 つの
+// 作付が畝に入った日は最初の工程作業の記録の日。記録を直すときは、直している記録を除いて数える。前は直す前の日で数えたので、作付のただ 1 つの
 // 記録の日を早めると、作付がまだ畝に入っていない扱いになり、対象から外れて保存できなかった（2026-12-10。tests/random/mixed-compare.mjs で見つけた）
 test("実績を直す: 作付のただ 1 つの記録の日を早めても、その作付は対象に残り、保存できる", options, async () => {
   const DIALOG = "dialog.log-dialog[open]";
@@ -560,18 +569,24 @@ test("実績を直す: 作付のただ 1 つの記録の日を早めても、そ
 
 // 作付が畝に入る日は最初の実績の日（docs/decisions.md の「作付」）。実績の日を直しても対象の作付はそのまま残り、畝に入る日が変わることを
 // 窓で知らせる。前の作付の実績と重なる日には直せない。新しく入れる窓では、一覧に前の作付が出ているわけを添える（2026-12-11）
-test("実績を直す: 後の実績がある作付の実績を早めると、畝に入る日が変わると知らせて保存する。前の作付の実績と重なる日には直せない", options, async () => {
+test("実績を直す・入れる: 作付が畝に入る日が前へ動くと知らせ、前の作付の工程作業の実績と重なる日にはできない。残る計画を書き添え、管理作業は了承を得て残す", options, async () => {
   const DIALOG = "dialog.log-dialog[open]";
   const data = seed();
-  // 畝 1 の試験菜（3/13 定植。10/16 に収穫）のあとに、別の作付（8/22 定植の計画）。後の作付の実績は 10/19 の収穫 2 件だけ
+  // 畝 1 の試験菜（3/13 定植。10/16 に収穫。収穫の計画は 10/31 まで）のあとに、別の作付（8/22 定植の計画）。
+  // 後の作付の実績は 10/19 の収穫 2 件だけ。試験菜には、10/18 の防除の実績もある
   const work = (id, planting_id, work_type, date) => ({ id, plan_id: ID.p1, block_id: null, planting_id, work_type, seq: 1, plan_start: date, plan_end: date, note: "", batch_id: null, cancelled_on: null, detail: {} });
   data.plantings.push({ id: ID.pn, plan_id: ID.p1, bed_id: ID.bed1, seq: 2, crop_id: null, crop_name: "別の菜" });
-  data.works = [work(ID.w1, ID.pl1, "plant", "2026-03-13"), work(ID.w2, ID.pn, "plant", "2026-08-22")];
-  const record = (log, date, planting, crop) => ({
-    id: ID[log], field_id: ID.f1, date, end_date: null, work_type: "harvest", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+  data.works = [work(ID.w1, ID.pl1, "plant", "2026-03-13"), { ...work(ID.w3, ID.pl1, "harvest", "2026-10-01"), plan_end: "2026-10-31" }, work(ID.w2, ID.pn, "plant", "2026-08-22")];
+  const record = (log, date, planting, crop, type = "harvest") => ({
+    id: ID[log], field_id: ID.f1, date, end_date: null, work_type: type, finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
     targets: [{ id: ID[`${log}t`], log_id: ID[log], planting_id: planting, bed_id: ID.bed1, block_id: null, work_id: null, label: `A 畝1 ${crop}`, crop_name: crop, area_m2: 3, spray_l: null }],
   });
-  data.workLogs = [record("e1", "2026-10-19", ID.pn, "別の菜"), record("e2", "2026-10-19", ID.pn, "別の菜"), record("e3", "2026-10-16", ID.pl1, "試験菜")];
+  data.workLogs = [
+    record("e1", "2026-10-19", ID.pn, "別の菜"),
+    record("e2", "2026-10-19", ID.pn, "別の菜"),
+    record("e3", "2026-10-16", ID.pl1, "試験菜"),
+    record("e4", "2026-10-18", ID.pl1, "試験菜", "spray"),
+  ];
   await page.loadApp(data);
   await page.openView("today");
   await page.click('.wt-tab[data-wtab="log"]');
@@ -588,21 +603,30 @@ test("実績を直す: 後の実績がある作付の実績を早めると、畝
   await page.waitFor(`document.getElementById("logError").textContent.includes("この日には直せません")`, "保存を断る");
   assert.equal(await page.run(`Boolean(document.querySelector("${DIALOG}"))`), true, "窓は開いたまま");
 
-  // 10/17 なら重ならない。畝に入る日が 10/19 から 10/17 に変わると知らせて、保存する
+  // 10/17 なら重ならない。畝に入る日が 10/19 から 10/17 に変わると知らせる。前の作付の収穫の計画（〜10/31）は取りやめずに書き添え、
+  // 10/18 の防除の実績は、保存するときに了承を得て、前の作付の作業として残す
   await page.setValue(`${DIALOG} [data-f="date"]`, "2026-10-17");
   await page.waitFor(`${text}.includes("この実績で、A 畝1 別の菜が畝に入る日が 10/19（月） から 10/17（土） に変わります。")`, "畝に入る日が変わると知らせる");
+  assert.match(await page.run(text), /A 畝1 試験菜の収穫（〜10\/31（土））の計画が残ります。工程の計画で取りやめるか、並べ直してください。/);
   assert.equal(await page.run(picked), JSON.stringify([ID.pn]));
   await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("管理作業（実績 1 件）は、前の作付の作業として残ります")`, "管理作業を示して了承を得る");
+  await page.click(`dialog.notice[open] [data-action="delete"]`);
   await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "保存して窓が閉じる");
   const saved = (await page.saved()).workLogs.find((log) => log.id === ID.e1);
   assert.deepEqual([saved.date, saved.targets.map((target) => target.planting_id)], ["2026-10-17", [ID.pn]]);
+  assert.equal((await page.saved()).works.find((item) => item.id === ID.w3).cancelled_on ?? null, null, "前の作付の収穫の計画は取りやめない");
 
   // 新しく入れる窓で 10/14 にすると、一覧には前の作付が出ているわけを添える（別の菜は 10/17 から畝に入る扱い）
   await page.click("#logAddBtn");
   await page.click('dialog.log-dialog [data-act="kind"][data-kind="actual"]');
   await page.setValue(`${DIALOG} [data-f="date"]`, "2026-10-14");
   await page.setValue(`${DIALOG} [data-f="typeOther"]`, "harvest");
-  await page.waitFor(`${text}.includes("A 畝1 の次の作付（別の菜）は、最初の実績の日（10/17（土））から畝に入る扱いのため、この日の一覧には前の作付が出ています。")`, "前の作付が出ているわけ");
+  await page.waitFor(`${text}.includes("A 畝1 の次の作付（別の菜）は、最初の工程作業の実績の日（10/17（土））から畝に入る扱いのため、この日の一覧には前の作付が出ています。")`, "前の作付が出ているわけ");
+  // 工程作業でも、これから畝に入る作付（別の菜）を選べる。10/14 は前の作付の 10/16 の収穫と重なるので、入れられない
+  await page.click(`${DIALOG} [data-act="outside"]`);
+  await page.click(`${DIALOG} [data-act="bed"][data-id="${ID.pn}"]`);
+  await page.waitFor(`${text}.includes("A 畝1 別の菜を 10/14（水） から畝に入る扱いにすると、前の作付の 10/16（金） までの実績と重なるため、この日には入れられません。")`, "重なるので入れられない");
   assert.deepEqual(page.errors, []);
 });
 

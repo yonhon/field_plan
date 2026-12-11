@@ -139,18 +139,20 @@ test("選んだ畝を表示日でなくす: 図からすぐ消える", options, 
   assert.deepEqual(page.errors, []);
 });
 
-test("記録と計画のある畝を表示日でなくす: その日の記録は認め、残る計画は取りやめにする。後の記録があればなくせない", options, async () => {
+test("記録と計画のある畝を表示日でなくす: その日の実績は認め、残る工程作業の計画は取りやめ、管理作業は残す。後の工程作業の実績があればなくせない", options, async () => {
   const DAY = "2026-03-10";
   const data = seed(2);
   data.fields[0].active_plan_id = "p1";
   data.plantings = ["bed1", "bed2"].map((bedId, i) => ({ id: `pl${i + 1}`, plan_id: "p1", bed_id: bedId, seq: 1, crop_id: "c1", crop_name: "試験菜", note: "" }));
-  // 畝 1 は収穫の計画が月末まで残ったまま、DAY に片付けた。畝 2 は DAY より後にも記録がある
-  data.works = [{ id: "w1", plan_id: "p1", block_id: null, planting_id: "pl1", work_type: "harvest", seq: 1, plan_start: "2026-03-20", plan_end: "2026-03-31", note: "", cancelled_on: null, detail: {} }];
-  const log = (id, n, date) => ({
-    id, field_id: "f1", date, end_date: null, work_type: "spray", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+  // 畝 1 は収穫の計画が月末まで残ったまま、DAY に片付けた（残渣処理）。そのあとの出荷作業の計画と、防除の実績がある。
+  // 畝 2 は DAY より後にも収穫の実績がある
+  const work = (id, type, start, end) => ({ id, plan_id: "p1", block_id: null, planting_id: "pl1", work_type: type, seq: 1, plan_start: start, plan_end: end, note: "", cancelled_on: null, detail: {} });
+  data.works = [work("w1", "harvest", "2026-03-20", "2026-03-31"), work("w2", "other", "2026-03-15", "2026-03-15")];
+  const log = (id, n, date, type) => ({
+    id, field_id: "f1", date, end_date: null, work_type: type, finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
     targets: [{ id: `${id}-t`, log_id: id, planting_id: `pl${n}`, bed_id: `bed${n}`, block_id: "b1", work_id: null, label: `A 畝${n} 試験菜`, crop_name: "試験菜", area_m2: 10, spray_l: null }],
   });
-  data.workLogs = [log("l1", 1, DAY), log("l2", 2, "2026-03-12")];
+  data.workLogs = [log("l1", 1, DAY, "residue"), log("l3", 1, "2026-03-12", "spray"), log("l2", 2, "2026-03-12", "harvest")];
   await page.loadApp(data);
   await page.click('.tab-btn[data-view="schedule"]');
   await page.waitFor(`document.querySelectorAll("#strip .strip-bed").length === 2`, "図に畝が 2 本出る");
@@ -159,19 +161,51 @@ test("記録と計画のある畝を表示日でなくす: その日の記録は
   await chooseBed("bed2");
   await page.click("#stripRemoveBtn");
   // お知らせの窓は閉じても残るので、開いている窓で見る
-  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("3/12 までの記録があります")`, "後の記録があるので、なくせない");
+  await page.waitFor(
+    `document.querySelector("dialog.notice[open]")?.textContent.includes("この畝の作付に、2026/3/12 までの工程作業の実績があるので、この畝は 2026/3/12 より前の日にはなくせません。")`,
+    "後の工程作業の実績があるので、なくせない"
+  );
   await page.click('dialog.notice[open] [data-action="close"]');
   await page.waitFor(`!document.querySelector("dialog.notice[open]")`, "窓が閉じる");
 
   await chooseBed("bed1");
   await page.click("#stripRemoveBtn");
-  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("計画の作業 1 件（収穫）は、取りやめにします")`, "取りやめる計画を知らせる");
+  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("工程作業の計画 1 件（収穫）は、取りやめにします")`, "取りやめる計画を知らせる");
+  const text = await page.run(`document.querySelector("dialog.notice[open]").textContent`);
+  assert.ok(text.includes("管理作業（実績 1 件、計画 1 件）は、取りやめずに残します"), text);
   await page.click(CONFIRM);
   await waitBeds("bed2");
-  await page.waitSaved((saved) => saved.works[0].cancelled_on === DAY, "収穫の計画を取りやめにする");
+  await page.waitSaved((saved) => saved.works.find((item) => item.work_type === "harvest").cancelled_on === DAY, "収穫の計画を取りやめにする");
   const saved = await page.saved();
   assert.equal(saved.beds.find((item) => item.id === ID.bed1).removed_on, DAY);
   assert.equal(saved.beds.find((item) => item.id === ID.bed2).removed_on, null);
+  assert.equal(saved.works.find((item) => item.work_type === "other").cancelled_on, null, "管理作業の計画は残す");
+  assert.deepEqual(page.errors, []);
+});
+
+test("工程作業の実績がなく、計画が表示日より後の作付は、管理作業の実績があっても畝に入る前なので、畝をなくせない", options, async () => {
+  const DAY = "2026-03-10";
+  const data = seed(1);
+  data.fields[0].active_plan_id = "p1";
+  data.plantings = [{ id: "pl1", plan_id: "p1", bed_id: "bed1", seq: 1, crop_id: "c1", crop_name: "試験菜", note: "" }];
+  // 計画は収穫だけ（3/20 から）。DAY に防除をした（12-08 に、防除の実績だけで畝に入った扱いになっていた件）
+  data.works = [{ id: "w1", plan_id: "p1", block_id: null, planting_id: "pl1", work_type: "harvest", seq: 1, plan_start: "2026-03-20", plan_end: "2026-03-31", note: "", cancelled_on: null, detail: {} }];
+  data.workLogs = [
+    {
+      id: "l1", field_id: "f1", date: DAY, end_date: null, work_type: "spray", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+      targets: [{ id: "l1-t", log_id: "l1", planting_id: "pl1", bed_id: "bed1", block_id: "b1", work_id: null, label: "A 畝1 試験菜", crop_name: "試験菜", area_m2: 10, spray_l: null }],
+    },
+  ];
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="schedule"]');
+  await page.waitFor(`document.querySelectorAll("#strip .strip-bed").length === 1`, "図に畝が出る");
+  await page.setValue("#blockHead .view-date-input", DAY);
+  await chooseBed("bed1");
+  await page.click("#stripRemoveBtn");
+  await page.waitFor(
+    `document.querySelector("dialog.notice[open]")?.textContent.includes("表示日より後に畝に入る作付（試験菜。2026/3/20 から）があるので、この畝はなくせません。作付が畝に入る日は、工程作業（畝立て、定植、収穫など）の最初の実績の日、実績がなければ最初の計画の日です。")`,
+    "後に畝に入る作付があるので、なくせない"
+  );
   assert.deepEqual(page.errors, []);
 });
 
@@ -185,8 +219,9 @@ test("選んだ畝の入れ替わる日を変える: 前へは古い計画を取
   data.plantings = ["bed1", "bed2"].map((bedId, i) => ({ id: `pl${i + 1}`, plan_id: "p1", bed_id: bedId, seq: 1, crop_id: "c1", crop_name: "試験菜", note: "" }));
   const work = (id, planting, type, start, end) => ({ id, plan_id: "p1", block_id: null, planting_id: planting, work_type: type, seq: 1, plan_start: start, plan_end: end, note: "", cancelled_on: null, detail: {} });
   data.works = [work("w1", "pl1", "harvest", "2026-03-01", "2026-03-09"), work("w2", "pl2", "ridge", "2026-03-11", "2026-03-11")];
+  // 新しい作付の工程作業の実績（3/12 の定植）。管理作業の実績なら、新しい畝ができる前でもぶつからない
   data.workLogs = [{
-    id: "l1", field_id: "f1", date: "2026-03-12", end_date: null, work_type: "spray", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+    id: "l1", field_id: "f1", date: "2026-03-12", end_date: null, work_type: "plant", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
     targets: [{ id: "l1-t", log_id: "l1", planting_id: "pl2", bed_id: "bed2", block_id: "b1", work_id: null, label: "A 畝2 試験菜", crop_name: "試験菜", area_m2: 10, spray_l: null }],
   }];
   await page.loadApp(data);
@@ -208,7 +243,7 @@ test("選んだ畝の入れ替わる日を変える: 前へは古い計画を取
 
   // 前へ: 古い収穫の計画（〜3/9）は取りやめにする。新しい計画はそのまま
   await changeTo("2026-03-08");
-  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("計画の作業 1 件（収穫）は、取りやめにします")`, "取りやめる計画を知らせ、ずらすかを尋ねる");
+  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("工程作業の計画 1 件（収穫）は、取りやめにします")`, "取りやめる計画を知らせ、ずらすかを尋ねる");
   await page.click('dialog.notice[open] [data-action="keep"]');
   await page.waitSaved((data) => data.beds[0].removed_on === "2026-03-08", "保存する");
   assert.deepEqual(await saved(), ["2026-03-08,2026-03-08", "2026-03-01~2026-03-09x,2026-03-11~2026-03-11"]);

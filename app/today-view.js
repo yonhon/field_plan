@@ -376,7 +376,7 @@ async function onTodayClick(event) {
   }
 }
 
-// 計画にない作業の種類を選んで始める。管理作業と工程の作業に分けて並べる。
+// 計画にない作業の種類を選んで始める。管理作業と工程作業に分けて並べる。
 // スマホの幅では画面の下から出る欄にして、大きさのそろったボタンを 3 列に並べる（docs/design-rules.md）
 function chooseType() {
   const types = [...(state().allWorkTypes || state().workTypes)].sort((a, b) => a.sort - b.sort);
@@ -392,7 +392,7 @@ function chooseType() {
     box,
     '<p class="today-type-title">計画にない作業を始める</p>' +
       group("管理作業", types.filter((type) => isManagement(type.code))) +
-      group("工程の作業", types.filter((type) => !isManagement(type.code))) +
+      group("工程作業", types.filter((type) => !isManagement(type.code))) +
       '<div class="row today-type-foot"><button type="button" class="text-btn" data-type="">キャンセル</button></div>'
   );
   box.addEventListener("click", async (event) => {

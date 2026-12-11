@@ -1,9 +1,9 @@
 // 作業の記録の画面。日程の画面の「最近の記録」の欄と「記録する」のボタン、記録を入れる窓。
 // 記録は、実際に使うプランの区画・畝・作付・作業につなぐ。計画はスマホでは直せないが、記録はスマホでも入れられる。
-import { WORK_COLORS, WORK_ITEMS, addDays, diffDays, isManagement, isOffBed, localToday, workName } from "./schedule.js";
+import { WORK_COLORS, WORK_ITEMS, addDays, diffDays, isManagement, localToday, workName } from "./schedule.js";
 import { confirmAction, confirmDelete, notify } from "./dialog.js";
 import { record } from "./journal.js";
-import { AFTER_BED_DAYS, SPEC_FIELDS, blockPlantings, formatAmount, isBlockTarget, lateStarts, logEnd, perHoleScale, perHoleUnit, productAmount, recordTargetText, specText, splitByArea, startShifts, targetChoices, withBlockShares, workActuals } from "./logs.js";
+import { AFTER_BED_DAYS, SPEC_FIELDS, blockPlantings, formatAmount, isBlockTarget, lateStarts, logEnd, perHoleScale, perHoleUnit, productAmount, laterText, recordTargetText, specText, splitByArea, startShifts, targetChoices, withBlockShares, workActuals } from "./logs.js";
 import * as famic from "./pesticide.js";
 import { draw } from "./draw.js";
 import { holesOf } from "./crops.js";
@@ -494,7 +494,7 @@ function makeDraft(log, preset) {
     mode: modeFor(targets),
     plantings: new Set(), // 選んだ作付（畝ごとに 1 つ。畝にいない作付も選べるので、畝ではなく作付で持つ）
     blocks: new Set(),
-    outside: isOffBed(type), // 畝にいない作付（これから畝に入る、畝を出た）の一覧を開いているか。畝の外の作業なら、初めから開く
+    outside: false, // 畝にいない作付（これから畝に入る、畝を出た）の一覧を開いているか。初めは閉じる
     orphans: [], // 対象の一覧にない対象（畝や区画を消した記録など）。そのまま残す
     // 直す実績の対象だった作付。日を直しても、選んだままなら一覧に残す（editedLog）
     keep: new Set((log?.targets || []).filter((target) => target.planting_id && !target.from_block).map((target) => target.planting_id)),
@@ -612,7 +612,7 @@ function blankInput(kind) {
   return { kind, name: "", method: kind === "pesticide" ? METHODS[0] : "", dilution: null, amount: null, unit: kind === "pesticide" ? "mL" : "kg", fertilizer_id: null, per_hole: null };
 }
 
-// 直している記録を除いた記録。作付が畝に入った日は最初の記録の日なので、直す前の記録を数えると、その記録の日を早めたとき、
+// 直している記録を除いた記録。作付が畝に入った日は最初の工程作業の記録の日なので、直す前の記録を数えると、その記録の日を早めたとき、
 // 作付がまだ畝に入っていない扱いになり、対象から外れた（2026-12-10。tests/random/mixed-compare.mjs のでたらめの選び方で見つけた）
 const otherLogs = () => (state().logs || []).filter((log) => log.id !== draft.id);
 
@@ -633,43 +633,85 @@ function choiceLogs() {
   return edited ? [...otherLogs(), edited] : otherLogs();
 }
 
-// 対象の一覧。作業の種類が畝を使わない作業（育苗の播種、管理作業など）なら、畝にいない作付（これから入る、出た）も入る
+// 対象の一覧。作業の種類を選んでいれば、畝にいない作付（これから入る。管理作業なら、畝を出た作付も）も入る
 function currentChoices() {
   return targetChoices({ ...data, logs: choiceLogs() }, draft.date || localToday(), draft.work_type);
 }
 
-// 実績の日を直して、対象の作付が畝に入る日が変わるもの（logs.js の startShifts）。直していないときは空
-function shiftsOfEdit() {
-  const edited = editedLog();
-  const saved = draft.id && (state().logs || []).find((log) => log.id === draft.id);
-  return edited && saved ? startShifts({ plantings: data.plantings, works: data.works, logs: otherLogs() }, saved, edited) : [];
+// 入れる・直す実績で、対象の作付が畝に入る日が変わるもの（logs.js の startShifts）。品目で選んだ作付だけを見る。
+// 工程作業の実績だけが畝に入る日を変える（docs/decisions.md の「作付」）。実績でないとき、日や種類がまだないときは空
+function draftShifts(choices) {
+  if (draft.kind !== "actual" || !draft.date || !draft.work_type || draft.mode === "blocks") {
+    return [];
+  }
+  const ids = pickedItems(choices).map((item) => item.planting_id).filter(Boolean);
+  if (!ids.length) {
+    return [];
+  }
+  const saved = draft.id ? (state().logs || []).find((log) => log.id === draft.id) || null : null;
+  const after = { id: draft.id, date: draft.date, end_date: draft.end_date || null, work_type: draft.work_type, targets: ids.map((id) => ({ planting_id: id })) };
+  return startShifts({ plantings: data.plantings, works: data.works, logs: otherLogs() }, saved, after);
 }
 
 // 作付の名前（一覧の名前。一覧になければ品目）
+// 窓の対象の一覧にない作付（前の作付など）は、一覧と同じ「区画 畝n 品目」で、畝が分かれば畝から作る
 function plantingLabel(planting, choices) {
   const item = choices.crops.flatMap((group) => group.items).find((entry) => entry.planting_id === planting.id);
-  return item ? item.label : planting.crop_name || "（品目なし）";
+  if (item) {
+    return item.label;
+  }
+  const bed = data.beds.find((entry) => entry.id === planting.bed_id);
+  const block = bed && data.blocks.find((entry) => entry.id === bed.block_id);
+  return block ? `${block.name} 畝${bed.seq} ${planting.crop_name || ""}`.trim() : planting.crop_name || "（品目なし）";
 }
 
-// 前の作付の実績と重なって直せないときの文。重ならなければ空
+// 前の作付の工程作業の実績と重なって、入れられない・直せないときの文。重ならなければ空
 function shiftError(shift, choices) {
   return shift.conflict
-    ? `${plantingLabel(shift.planting, choices)}を ${formatDay(shift.to)} から畝に入る扱いにすると、前の作付の ${formatDay(shift.conflict)} までの実績と重なるため、この日には直せません。`
+    ? `${plantingLabel(shift.planting, choices)}を ${formatDay(shift.to)} から畝に入る扱いにすると、前の作付の ${formatDay(shift.conflict)} までの実績と重なるため、` +
+        `この日には${draft.id ? "直せません" : "入れられません"}。`
     : "";
 }
 
-// 作付が畝に入る日についての書き添え。実績の日を直して変わるときと、計画の上では畝にいる作付が、最初の実績の日がまだなので
-// 一覧に出ず、前の作付が出ているとき（作付が畝に入る日は最初の実績の日。docs/decisions.md の「作付」）
+// 前の作付の管理作業のうち、作付が畝に入る日より後に残るものの文（保存するときに了承を得る）。なければ空
+function laterNote(shifts) {
+  const later = { logs: shifts.flatMap((shift) => shift.later.logs), works: shifts.flatMap((shift) => shift.later.works) };
+  const text = laterText(later);
+  return text ? `前の作付の、畝に入る日より後の${text}は、前の作付の作業として残ります。` : "";
+}
+
+// 作付が畝に入る日についての書き添え。入れる・直す実績で変わるとき（前の作付と重なるとき、前の作付の工程作業の計画が残るときも）と、
+// 計画の上では畝にいる作付が、最初の工程作業の実績の日がまだなので一覧に出ず、前の作付が出ているとき（docs/decisions.md の「作付」）
 function startNotes(choices) {
-  const notes = shiftsOfEdit().map(
-    (shift) => shiftError(shift, choices) || `この実績で、${plantingLabel(shift.planting, choices)}が畝に入る日が ${formatDay(shift.from)} から ${formatDay(shift.to)} に変わります。`
-  );
+  const shifts = draftShifts(choices);
+  const notes = shifts.flatMap((shift) => {
+    const error = shiftError(shift, choices);
+    if (error) {
+      return [error];
+    }
+    const label = plantingLabel(shift.planting, choices);
+    const moved = shift.from
+      ? `この実績で、${label}が畝に入る日が ${formatDay(shift.from)} から ${formatDay(shift.to)} に変わります。`
+      : `この実績で、${label}が ${formatDay(shift.to)} から畝に入る扱いになります。`;
+    // 前の作付に残る工程作業の計画は、この窓では取りやめない（実績の保存と、別の作付の計画の取りやめを 1 つの操作で送らない）
+    const owners = [...new Set(shift.plans.map((work) => work.planting_id))];
+    const plans = owners.map((id) => {
+      const planting = data.plantings.find((item) => item.id === id);
+      const works = shift.plans.filter((work) => work.planting_id === id).map((work) => `${typeLabel(work.work_type)}（〜${formatDay(work.plan_end)}）`);
+      return `${planting ? plantingLabel(planting, choices) : "前の作付"}の${works.join("、")}の計画が残ります。工程の計画で取りやめるか、並べ直してください。`;
+    });
+    return [moved, ...plans];
+  });
+  const later = laterNote(shifts.filter((shift) => !shift.conflict));
+  if (later) {
+    notes.push(later);
+  }
   const now = choices.crops.filter((group) => group.when === "now").flatMap((group) => group.items);
   for (const { planting, start } of lateStarts({ plantings: data.plantings, works: data.works, logs: choiceLogs() }, draft.date || localToday())) {
     const item = now.find((entry) => entry.bed_id === planting.bed_id && entry.planting_id !== planting.id);
     if (item) {
       const bed = item.label.replace(` ${item.crop_name}`, "");
-      notes.push(`${bed} の次の作付（${planting.crop_name || "品目なし"}）は、最初の実績の日（${formatDay(start)}）から畝に入る扱いのため、この日の一覧には前の作付が出ています。`);
+      notes.push(`${bed} の次の作付（${planting.crop_name || "品目なし"}）は、最初の工程作業の実績の日（${formatDay(start)}）から畝に入る扱いのため、この日の一覧には前の作付が出ています。`);
     }
   }
   return notes.map((text) => `<p class="muted">${escapeHtml(text)}</p>`).join("");
@@ -884,7 +926,7 @@ function planScopeSection() {
 }
 
 function typeSection() {
-  // 計画で入れられるのは管理作業だけ（工程の作業の計画は「工程の計画」のタブで入れる）
+  // 計画で入れられるのは管理作業だけ（工程作業の計画は「工程の計画」のタブで入れる）
   const usable = draft.kind === "plan" ? allTypes().filter((type) => isManagement(type.code)) : allTypes();
   const quick = QUICK_TYPES.filter((code) => usable.some((type) => type.code === code));
   const others = usable.filter((type) => !quick.includes(type.code));
@@ -956,7 +998,7 @@ function cropGroupsHtml(groups) {
     .join("");
 }
 
-// 畝にいない作付（育苗中の作付、収穫を終えて畝を出た作付）。畝を使わない作業の種類（logs.js の targetChoices）のときだけ出る。
+// 畝にいない作付（これから畝に入る作付、収穫を終えて畝を出た作付）。作業の種類を選んだときだけ出る（logs.js の targetChoices）。
 // 選んでいる作付があれば、閉じない
 function outsideHtml(groups) {
   if (!groups.length) {
@@ -970,7 +1012,7 @@ function outsideHtml(groups) {
   };
   return (
     `<button type="button" class="text-btn log-outside" data-act="outside" aria-expanded="${open}"${picked ? " disabled" : ""}>` +
-    `${open ? "▾" : "▸"} 畝にいない作付（育苗中、畝を出たあと）</button>` +
+    `${open ? "▾" : "▸"} 畝にいない作付（${isManagement(draft.work_type) ? "これから畝に入る、畝を出たあと" : "これから畝に入る"}）</button>` +
     (open ? section("next", "これから畝に入る作付") + section("past", `畝を出た作付（出てから ${AFTER_BED_DAYS} 日まで）`) : "")
   );
 }
@@ -1382,11 +1424,7 @@ function setType(code) {
   if (typeScope(code) === "block") {
     draft.mode = "blocks";
   }
-  // 畝の外の作業（育苗の播種など）は、畝にいない作付が相手のことが多いので、その一覧を開いておく
-  if (isOffBed(code)) {
-    draft.outside = true;
-  }
-  // 畝を使う作業に替えると、畝にいない作付は一覧から消えるので、選びからも外す
+  // 管理作業から工程作業に替えると、畝を出た作付は一覧から消えるので、選びからも外す
   fitChoices();
   renderDialog();
   updateTotals();
@@ -1851,7 +1889,8 @@ async function save() {
     return;
   }
   const choices = currentChoices();
-  const shiftProblem = shiftsOfEdit().map((shift) => shiftError(shift, choices)).find(Boolean);
+  const shifts = draftShifts(choices);
+  const shiftProblem = shifts.map((shift) => shiftError(shift, choices)).find(Boolean);
   if (shiftProblem) {
     showError(shiftProblem);
     return;
@@ -1878,6 +1917,14 @@ async function save() {
       );
       return;
     }
+  }
+  // 前の作付の管理作業のうち、作付が畝に入る日より後に残るものを示して、了承を得る（docs/decisions.md の「作付」）
+  const later = laterNote(shifts);
+  if (later && !(await confirmAction({ message: `${later}このまま保存しますか。`, action: "保存する" }))) {
+    return;
+  }
+  if (!draft || !dialog.open) {
+    return;
   }
   const button = dialog.querySelector('[data-act="save"]');
   button.disabled = true;
@@ -1935,7 +1982,7 @@ async function addPlanWorks(items, fields, batchId) {
 // 入力した計画を保存する。新しく入れるときは、選んだ対象ごとに 1 件ずつ作る。直すときは、一緒に入力した全部か、この畝だけを直す
 async function savePlan() {
   if (!isManagement(draft.work_type)) {
-    showError("計画で入力できるのは、管理作業（防除、追肥、除草、灌水、株の手入れ、その他）です。");
+    showError("計画で入力できるのは、管理作業（育苗の播種、防除、追肥、除草、灌水、株の手入れ、管理作業（他））です。");
     return;
   }
   const items = pickedItems();

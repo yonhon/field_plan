@@ -53,7 +53,7 @@ import { showUndoPad } from "./undo-pad.js";
 import { decorateIcons } from "./icons.js";
 import { holdRecords, initJournal, record, releaseRecords, renderJournal, saveJournalNow } from "./journal.js";
 import { handleLogDialogPop, initLogs, renderLogs } from "./log-view.js";
-import { areaChanges, bedRemoval, handoverChange, logsWithout, plantingOnDate, reareaTargets, withBlockShares } from "./logs.js";
+import { areaChanges, bedRemoval, handoverChange, laterText, logsWithout, plantingOnDate, plantingStart, reareaTargets, withBlockShares } from "./logs.js";
 import { initProcessEditor } from "./process-editor.js";
 import { initForecastEditor } from "./forecast-editor.js";
 import { initPlantingView, openPlantingDetail, plantingTarget, renderBlockRecord, renderPlantingDetail, renderWholeHead } from "./planting-view.js";
@@ -439,7 +439,7 @@ const plantingHarvestEnd = (planting) =>
   harvestEnd(withBlockShares({ ...state, logs: state.logs || [] }).works.filter((work) => work.planting_id === planting.id));
 
 // 表示日に畝にある作付。その日がどの作付の期間でもなければ、次に来る作付、それもなければ最後の作付。
-// 期間は作付が畝にある期間（育苗の播種など、畝の外の作業は入れない。schedule.js の bedRange）
+// 期間は作付が畝にある期間（工程作業の計画で見る。管理作業と、取りやめた計画は入れない。schedule.js の bedRange）
 function plantingOn(bed) {
   const plantings = bedPlantings(bed).map((planting) => ({ planting, range: bedRange(plantingWorks(planting)) }));
   const date = state.viewDate;
@@ -2633,33 +2633,37 @@ function appendBeds(blockId, widthCm, aisleCm, count, side = "long") {
   });
 }
 
-// 表示日に畝をなくせるか。problem はなくせない理由（なくせるなら null）、cancel はなくすときに取りやめにする計画の作業。
-// 表示日は、新しい区画へ引き継ぐ日。その日までの記録は古い畝のものとして認め、それより後の記録があればなくせない。
-// 残っている計画（収穫しないまま片付けた、早く終えたなど）は、取りやめにしてなくす
+// 作付が畝に入る日の決まり。畝をなくせない、入れ替わる日を変えられないときの文に添える（docs/decisions.md の「作付」）
+const START_RULE = "作付が畝に入る日は、工程作業（畝立て、定植、収穫など）の最初の実績の日、実績がなければ最初の計画の日です。";
+
+// 後に畝に入る作付の名前と、畝に入る日（例:「試験菜。3/20 から」）。logs は区画の記録を作付に付けた写し
+const futureText = (plantings, logs) =>
+  plantings.map((planting) => `${planting.crop_name || "品目なし"}。${formatDate(plantingStart(planting, state.works, logs))} から`).join("、");
+
+// 表示日に畝をなくせるか（logs.js の bedRemoval）。problem はなくせない理由（なくせるなら null）、cancel はなくすときに取りやめにする
+// 工程作業の計画、later は表示日より後に残す管理作業の実績と計画（確かめの窓で示す）。
+// 表示日は、新しい区画へ引き継ぐ日。その日までの実績は古い畝のものとして認め、それより後まで続く工程作業の実績があればなくせない。
+// 残っている工程作業の計画（収穫しないまま片付けた、早く終えたなど）は、取りやめにしてなくす。管理作業は止めず、取りやめずに残す
 function bedRemovalOf(bed) {
-  const { last, future, cancel } = bedRemoval({
-    plantings: bedPlantings(bed),
-    works: state.works,
-    logs: withBlockShares({ ...state, logs: state.logs || [] }).logs,
-    date: state.viewDate,
-  });
+  const logs = withBlockShares({ ...state, logs: state.logs || [] }).logs;
+  const { last, future, cancel, later } = bedRemoval({ plantings: bedPlantings(bed), works: state.works, logs, date: state.viewDate });
   if (last) {
-    return { problem: `この畝の作付に、${formatDate(last)} までの記録があります。表示日を ${formatDate(last)} 以降にしてください。`, cancel };
+    return { problem: `この畝の作付に、${formatDate(last)} までの工程作業の実績があるので、この畝は ${formatDate(last)} より前の日にはなくせません。`, cancel, later };
   }
   if (future.length) {
-    const crops = future.map((planting) => planting.crop_name || "品目なし").join("、");
-    return { problem: `表示日より後に始まる作付（${crops}）があります。先にその作付を削除してください。`, cancel };
+    return { problem: `表示日より後に畝に入る作付（${futureText(future, logs)}）があるので、この畝はなくせません。${START_RULE}`, cancel, later };
   }
-  return { problem: null, cancel };
+  return { problem: null, cancel, later };
 }
 
-// 取りやめにする計画の作業の説明。なければ空
-function cancelText(works) {
-  if (!works.length) {
-    return "";
-  }
+// 取りやめにする工程作業の計画と、残す管理作業の説明。なければ空。day は「表示日」など、基準の日の呼び方
+function cancelText(works, later = { logs: [], works: [] }, day = "表示日") {
   const labels = [...new Set(works.map((work) => anyTypeLabel(work.work_type)))].join("、");
-  return `表示日より後の計画の作業 ${works.length} 件（${labels}）は、取りやめにします。`;
+  const keep = laterText(later);
+  return (
+    (works.length ? `${day}より後の工程作業の計画 ${works.length} 件（${labels}）は、取りやめにします。` : "") +
+    (keep ? `${day}より後の${keep}は、取りやめずに残します（畝を出た作付の作業）。` : "")
+  );
 }
 
 function removeBeds(beds) {
@@ -2688,13 +2692,13 @@ function removeBeds(beds) {
 
 async function removeBed(id) {
   const bed = state.beds.find((item) => item.id === id);
-  const { problem, cancel } = bedRemovalOf(bed);
+  const { problem, cancel, later } = bedRemovalOf(bed);
   if (problem) {
     notify(problem);
     return;
   }
   const ok = await confirmAction({
-    message: `${formatDate(state.viewDate)} に、この畝をなくします。それより前の日を表示すると、畝は残っています。${cancelText(cancel)}`,
+    message: `${formatDate(state.viewDate)} に、この畝をなくします。それより前の日を表示すると、畝は残っています。${cancelText(cancel, later)}`,
     name: shapeName(id),
     action: "畝をなくす",
   });
@@ -2706,11 +2710,15 @@ async function removeBed(id) {
 
 async function removeBlockBeds(blockId) {
   const beds = visibleBeds().filter((bed) => bed.block_id === blockId);
-  const cancel = beds.map(bedRemovalOf).filter((item) => !item.problem).flatMap((item) => item.cancel);
+  const removable = beds.map(bedRemovalOf).filter((item) => !item.problem);
+  const cancel = removable.flatMap((item) => item.cancel);
+  const later = { logs: removable.flatMap((item) => item.later.logs), works: removable.flatMap((item) => item.later.works) };
   if (
     !beds.length ||
     !(await confirmAction({
-      message: `${formatDate(state.viewDate)} に、この区画の畝をなくします。表示日より後に記録や作付がある畝は残します。${cancelText(cancel)}`,
+      message:
+        `${formatDate(state.viewDate)} に、この区画の畝をなくします。表示日より後まで工程作業の実績がある畝と、表示日より後に作付が畝に入る畝は残します。` +
+        cancelText(cancel, later),
       name: `${state.blocks.find((block) => block.id === blockId)?.name || "区画"}の畝 ${beds.length} 本`,
       action: "畝をなくす",
     }))
@@ -2720,12 +2728,12 @@ async function removeBlockBeds(blockId) {
   const removed = removeBeds(beds);
   render();
   if (removed < beds.length) {
-    notify(`${beds.length - removed} 本は、表示日より後に記録か作付があるので残しました。`);
+    notify(`${beds.length - removed} 本は、表示日より後まで工程作業の実績があるか、表示日より後に作付が畝に入るので残しました。`);
   }
 }
 
 // 畝が入れ替わる日（古い畝をなくし、新しい畝ができる日）を変える。古い畝・新しい畝・区画の引き直しを、まとめて動かす。
-// 前へ動かすときは、なくすときと同じく、古い作付の残る計画を取りやめにする。新しい側の計画の作業は、ずらすかを尋ねる
+// 前へ動かすときは、なくすときと同じく、古い作付の残る工程作業の計画を取りやめにし、管理作業は示して残す。新しい側の計画の作業は、ずらすかを尋ねる
 // （ずらさなければ、日程の指摘が出るだけ）。それまでに取りやめにした古い作業は、取りやめのまま
 async function changeHandover(id) {
   const bed = state.beds.find((item) => item.id === id);
@@ -2743,7 +2751,7 @@ async function changeHandover(id) {
     return;
   }
   const change = handoverChange({ ...state, bed, date, logs: withBlockShares({ ...state, logs: state.logs || [] }).logs });
-  const { group, days, problem, cancel, shift } = change;
+  const { group, days, problem, cancel, later, shift } = change;
   if (problem) {
     notify(handoverProblemText(problem, date));
     return;
@@ -2751,7 +2759,7 @@ async function changeHandover(id) {
   if (!days) {
     return;
   }
-  const what = `${formatDate(from)} を ${formatDate(date)} に変えます（なくす畝 ${group.oldBeds.length} 本、できる畝 ${group.newBeds.length} 本）。${cancelText(cancel).replace("表示日", "その日")}`;
+  const what = `${formatDate(from)} を ${formatDate(date)} に変えます（なくす畝 ${group.oldBeds.length} 本、できる畝 ${group.newBeds.length} 本）。${cancelText(cancel, later, "その日")}`;
   const way = `${Math.abs(days)} 日${days > 0 ? "後ろ" : "前"}`;
   const answer = shift.length
     ? await chooseAction({
@@ -2780,10 +2788,10 @@ function handoverProblemText(problem, date) {
     return `新しい畝の作付に、${formatDate(problem.date)} の記録があります。${formatDate(problem.date)} より後にはできません。`;
   }
   if (problem.kind === "old-log") {
-    return `なくす畝の作付に、${formatDate(problem.date)} までの記録があります。${formatDate(problem.date)} より前にはできません。`;
+    return `なくす畝の作付に、${formatDate(problem.date)} までの工程作業の実績があります。${formatDate(problem.date)} より前にはできません。`;
   }
-  const crops = problem.plantings.map((planting) => planting.crop_name || "品目なし").join("、");
-  return `なくす畝に、${formatDate(date)} より後に始まる作付（${crops}）があります。先にその作付を削除してください。`;
+  const logs = withBlockShares({ ...state, logs: state.logs || [] }).logs;
+  return `なくす畝に、${formatDate(date)} より後に畝に入る作付（${futureText(problem.plantings, logs)}）があります。${START_RULE}`;
 }
 
 function applyHandover({ group, cancel, shift }, date, shifted) {

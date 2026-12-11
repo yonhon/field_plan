@@ -1,9 +1,13 @@
 // 作業の記録の計算。画面（log-view.js）とテストから使う。
 // 記録はプランではなく圃場に付け、実際に使うプランの区画・畝・作付・作業へは ID でつなぐ。
 import { bedAngle, centroid, crossRange, polygonArea, polygonsOverlap, rectSize } from "./geometry.js";
-import { addDays, bedRange, diffDays, existsOn, isManagement, isOffBed, occupiesBed } from "./schedule.js";
+import { addDays, bedRange, diffDays, existsOn, isManagement } from "./schedule.js";
 
 const bySeq = (a, b) => a.seq - b.seq;
+
+// 工程作業の実績か。作付が畝にいる期間は、工程作業の実績と計画だけで決める（管理作業は期間を変えない。docs/decisions.md の「作付」）。
+// 作業の種類のない記録（試しのデータ）は工程作業として扱う
+const isProcessLog = (log) => !isManagement(log.work_type);
 
 // 畝を出た作付を、出荷調整などの対象に出す日数。畝を出た日（次の作付が畝に入った日、または畝・区画をなくした日）から数える
 export const AFTER_BED_DAYS = 60;
@@ -32,20 +36,19 @@ export function bedAreas(block, beds) {
   return areas;
 }
 
-// 作付が始まった日（畝に入った日）。計画と実績の両方があれば実績を優先し、記録があれば最初の記録の日、なければ計画の最初の作業の日。
-// 計画は、畝を使う作業（schedule.js の occupiesBed）だけで見る。記録は marksBed で見る（育苗の播種など畝の外の作業は数えず、
-// 管理作業は、育苗をする作付では数えない）。区画の作業・記録を作付に付けた写し（from_block）も数えない。どちらもなければ null
+// 作付が畝に入った日。その作付の工程作業の実績があれば、その最初の日。なければ、取りやめていない工程作業の計画の最初の日
+// （schedule.js の bedRange）。管理作業（育苗の播種、防除など）の計画と実績は数えない。区画の作業・記録を作付に付けた写し
+// （from_block）も数えない。どちらもなければ null（docs/decisions.md の「作付」）
 export function plantingStart(planting, works, logs = []) {
-  const nursery = hasOffBed(planting, works, logs);
   const recorded = logs
-    .filter((log) => marksBed(log, nursery) && (log.targets || []).some((target) => target.planting_id === planting.id && !target.from_block))
+    .filter((log) => isProcessLog(log) && (log.targets || []).some((target) => target.planting_id === planting.id && !target.from_block))
     .map((log) => log.date)
     .sort()[0];
   return recorded || bedRange(works.filter((work) => work.planting_id === planting.id && !work.from_block))?.start || null;
 }
 
-// 計画の上ではもう畝にいる日なのに、最初の実績の日がまだ来ていないので、畝にいない扱いの作付（作付が畝に入る日は、実績があれば
-// 最初の実績の日。docs/decisions.md の「作付」）。入力の窓で、一覧に前の作付が出ているわけを添えるのに使う。返り値は [{ planting, start }]
+// 計画の上ではもう畝にいる日なのに、最初の工程作業の実績の日がまだ来ていないので、畝にいない扱いの作付（作付が畝に入る日は、
+// 工程作業の実績があれば最初の実績の日。docs/decisions.md の「作付」）。入力の窓で、一覧に前の作付が出ているわけを添えるのに使う。返り値は [{ planting, start }]
 export function lateStarts({ plantings, works, logs }, date) {
   return plantings
     .map((planting) => ({
@@ -57,61 +60,45 @@ export function lateStarts({ plantings, works, logs }, date) {
     .map(({ planting, start }) => ({ planting, start }));
 }
 
-// 実績の日を直したとき、その実績の対象の作付が畝に入る日の変わり方（docs/decisions.md の「作付」）。logs は直している実績を除いた実績、
-// before と after は直す前と後の実績。両方で対象にしている作付のうち、畝に入る日が変わるものを返す: [{ planting, from, to, conflict }]。
-// conflict は、前へ動かしたとき、同じ畝の前の作付の、畝でした実績のうち to より後まで続くものの、いちばん遅い終えた日（なければ null）。
-// あれば、前の作付がまだ畝にいる日と重なるので、直せない。後ろへ動かしたときは見ない（直す前からの重なりで、直してできたものでない）。
-// 区画から写した対象（from_block）は、plantingStart が数えないので、畝に入る日は変わらない
+// 実績を入れる・直すとき、その実績の対象の作付が畝に入る日の変わり方（docs/decisions.md の「作付」）。logs は直している実績を除いた実績、
+// before は直す前の実績（新しく入れるときは null）、after は入れる・直したあとの実績。after で対象にしている作付のうち、
+// 畝に入る日が変わるものを返す: [{ planting, from, to, conflict, plans, later }]。from は before を入れた形（新しく入れるときと、
+// before の対象になかった作付は、その実績を足す前）の畝に入る日、to は after を入れた形の畝に入る日。
+// 前へ動くとき（from がないときも）は、同じ畝の前の作付を、畝を to でなくすときと同じに見る（bedRemoval）。
+// conflict は、前の作付の、to より後まで続く工程作業の実績のいちばん遅い終えた日（あれば、前の作付がまだ畝にいる日と重なるので、
+// 入れられない・直せない）。plans は、前の作付の to より後に残る工程作業の計画（実績の窓では取りやめずに書き添える）。
+// later は、前の作付の to より後の管理作業の実績と計画（了承を得て、前の作付の作業として残す）。
+// 後ろへ動くときは見ない（直す前からの重なりで、直してできたものでない）。
+// 管理作業の実績と、区画から写した対象（from_block）は、plantingStart が数えないので、畝に入る日は変わらない
 export function startShifts({ plantings, works, logs }, before, after) {
-  const ids = (log) => new Set((log.targets || []).map((target) => target.planting_id));
-  const was = ids(before);
   const result = [];
-  for (const id of ids(after)) {
+  for (const id of new Set((after.targets || []).map((target) => target.planting_id))) {
     const planting = plantings.find((item) => item.id === id);
-    if (!planting || !was.has(id)) {
+    if (!planting) {
       continue;
     }
-    const from = plantingStart(planting, works, [...logs, before]);
+    const from = plantingStart(planting, works, before ? [...logs, before] : logs);
     const to = plantingStart(planting, works, [...logs, after]);
     if (from === to) {
       continue;
     }
-    result.push({ planting, from, to, conflict: to < from ? lastOnBedEnd(plantings, works, logs, planting, to) : null });
+    const earlier = plantings.filter((item) => item.bed_id === planting.bed_id && item.seq < planting.seq);
+    const removal = !from || to < from ? bedRemoval({ plantings: earlier, works, logs, date: to }) : null;
+    result.push({ planting, from, to, conflict: removal?.last || null, plans: removal?.cancel || [], later: removal?.later || { logs: [], works: [] } });
   }
   return result;
 }
 
-// 同じ畝の前の作付の、畝でした実績のうち date より後まで続くものの、いちばん遅い終えた日（なければ null）
-function lastOnBedEnd(plantings, works, logs, planting, date) {
-  const ends = plantings
-    .filter((item) => item.bed_id === planting.bed_id && item.seq < planting.seq)
-    .flatMap((item) => {
-      const start = plantingStart(item, works, logs);
-      return logs.filter((log) => onBedLog(log, start) && (log.targets || []).some((target) => target.planting_id === item.id && !target.from_block)).map(logEnd);
-    });
-  return ends.filter((end) => end > date).sort().at(-1) || null;
+// 管理作業の実績と計画の件数の文（例:「管理作業（実績 1 件、計画 2 件）」）。later は bedRemoval の later。なければ空
+export function laterText(later) {
+  const parts = [later.logs.length ? `実績 ${later.logs.length} 件` : "", later.works.length ? `計画 ${later.works.length} 件` : ""].filter(Boolean);
+  return parts.length ? `管理作業（${parts.join("、")}）` : "";
 }
 
-// 作付に、日付のある作業か記録が 1 つでもあるか（畝の外の作業と管理作業も含めて）
+// 作付に、日付のある作業か記録が 1 つでもあるか（管理作業も含めて）
 const hasDates = (planting, works, logs) =>
   works.some((work) => work.planting_id === planting.id && work.plan_start) ||
   logs.some((log) => (log.targets || []).some((target) => target.planting_id === planting.id));
-
-// 作付が育苗をするか。畝の外の作業（育苗の播種など）の計画か記録があればする
-const hasOffBed = (planting, works, logs) =>
-  works.some((work) => work.planting_id === planting.id && isOffBed(work.work_type)) ||
-  logs.some((log) => isOffBed(log.work_type) && (log.targets || []).some((target) => target.planting_id === planting.id));
-
-// 記録が、作付が畝に入ったことを示すか。畝を使う作業の記録は示す。畝の外の作業の記録は示さない。
-// 管理作業（防除など）の記録は、育苗をしない作付（nursery が偽）なら示す。育苗をする作付では、畝に入る前の管理作業は育苗中のものなので示さない
-const marksBed = (log, nursery) => occupiesBed(log.work_type) || (isManagement(log.work_type) && !nursery);
-
-// 作付が畝に入った日と、育苗をするか。畝をなくすときに、記録が畝とぶつかるか、作付が畝に入ったかを見るのに使う（bedRemoval）
-const bedState = (planting, works, logs) => ({ start: plantingStart(planting, works, logs), nursery: hasOffBed(planting, works, logs) });
-
-// 記録が、畝でした作業か。start は、記録の対象の作付が畝に入った日（plantingStart。区画の対象なら null）。
-// 畝の外の作業は畝でない。管理作業は、畝に入る前なら畝でない（育苗中。育苗をしない作付では、管理作業の記録も畝に入った日を決めるので、前にはならない）
-const onBedLog = (log, start) => !isOffBed(log.work_type) && (!isManagement(log.work_type) || !start || log.date >= start);
 
 // ---- 区画の作業と、区画を対象にした記録 ----
 // 作付の画面には、その区画の作業と、区画を対象にした記録も出す。作付ごとの計算（農薬の使用回数、収穫前日数の指摘、
@@ -241,7 +228,7 @@ export function plantingOnDate(plantings, works, date, logs = []) {
 }
 
 // 作付が、その日までに畝に入ったか。畝に入る日が決まらない作付のうち、日付のある作業も記録もないもの（作りかけの作付）は、
-// 入った扱い。畝の外の作業や管理作業だけがある作付（育苗だけを入れた作付など）は、まだ入っていない扱い
+// 入った扱い。管理作業だけがある作付（育苗だけを入れた作付など）は、まだ入っていない扱い
 function hasStarted(planting, works, logs, date) {
   const start = plantingStart(planting, works, logs);
   return start ? start <= date : !hasDates(planting, works, logs);
@@ -266,12 +253,14 @@ const cropMulch = (planting, crops) => planting.mulch ?? crops.find((crop) => cr
 
 // 記録の対象にできるもの。その日にある畝の作付（when: "now"）を、品目ごとにまとめる（同じ品目でも、マルチの有無で分ける）。
 // 区画の作業のために、その日にある区画も返す。
-// workType が畝を使わない作業（畝の外の作業と管理作業。schedule.js の occupiesBed が偽）なら、その日に畝にいない作付も出す。
-// 畝ごとに、次に畝に入る作付（when: "next"。育苗の播種や、育苗中の防除など）と、その日の前に畝を出た作付（when: "past"。
-// 出てから AFTER_BED_DAYS 日まで。収穫のあとの出荷調整など）。その日にない畝（これからできる畝、なくした畝）の作付も入る。
+// workType を選んでいれば、その日に畝にいない作付も出す。畝ごとに、次に畝に入る作付（when: "next"。育苗の播種や、育苗中の防除、
+// 計画より早い畝立てや定植など。工程作業の実績を入れると、その作付が畝に入る日が前へ動く）と、管理作業なら、その日の前に畝を出た作付
+// （when: "past"。出てから AFTER_BED_DAYS 日まで。収穫のあとの出荷調整など。畝を出たあとの作業は管理作業）。
+// その日にない畝（これからできる畝、なくした畝）の作付も入る。
 // 品目のまとまりは now、next、past の順で、when ごとに分ける。面積は、その作付が畝に入る日の畝＋通路の面積（plantingBedArea）
 export function targetChoices({ blocks, beds, plantings, works, crops = [], logs = [] }, date, workType) {
-  const outside = Boolean(workType) && !occupiesBed(workType);
+  const outside = Boolean(workType);
+  const management = outside && isManagement(workType);
   const liveBlocks = blocks.filter((block) => existsOn(block.start_date, block.end_date, date));
   const groups = new Map();
   const add = (when, block, bed, planting, area) => {
@@ -317,7 +306,7 @@ export function targetChoices({ blocks, beds, plantings, works, crops = [], logs
       // 畝を出た作付: 畝があれば、いまの作付の前の作付（出た日は、いまの作付が畝に入った日）。
       // 畝か区画をもうなくしていれば、最後に畝に入った作付（出た日は、なくした日）
       const [past, left] = gone ? [started.at(-1), removed] : [started[started.indexOf(current) - 1], current && startOf(current)];
-      if (past && left && diffDays(left, date) <= AFTER_BED_DAYS) {
+      if (management && past && left && diffDays(left, date) <= AFTER_BED_DAYS) {
         add("past", block, bed, past, plantingBedArea(block, all, bed, startOf(past) || left));
       }
     }
@@ -504,34 +493,33 @@ export function logsWithout(logs, { blockIds, bedIds, plantingIds }) {
 
 // 畝を date でなくせるか。plantings はその畝の作付、logs は区画の記録を作付に付けた写し（withBlockShares の logs）。
 // date は畝がなくなる最初の日で、新しい区画へ引き継ぐ日。その日の作業（残渣処理など）は、古い畝の作業として認める。
-// 返り値は { last, future, cancel }。
-// last: date より後まで続く記録の、いちばん遅い終えた日（なければ null）。あればなくせない（行った作業とぶつかる）。
-// future: date より後に始まる作付（記録がなく、日付のある作業がすべて date より後）。あればなくせない（その作付ごとなくなる）。
-// cancel: なくすときに取りやめにする、作付自身の計画の作業。終えておらず、date より後まで続くもの（実績のある作業は実績の日で見る）。
-// 区画の作業はほかの畝にも掛かるので、取りやめにしない。
-// 畝の外の作業（育苗の播種など）と、作付が畝に入る前の管理作業（育苗中の防除など）は、畝とぶつからないので見ない
+// 作付が畝にいる期間は工程作業だけで決めるので、止めるかは工程作業の実績と計画で見る（docs/decisions.md の「作付」）。
+// 返り値は { last, future, cancel, later }。
+// last: date より後まで続く工程作業の実績の、いちばん遅い終えた日（なければ null）。あればなくせない（行った作業とぶつかる）。
+// future: date より後に畝に入る作付（plantingStart が date より後）。あればなくせない（その作付ごとなくなる）。
+// cancel: なくすときに取りやめにする、作付自身の工程作業の計画。終えておらず、date より後まで続くもの（実績のある作業は実績の日で見る）。
+// later: date より後の管理作業の実績（logs）と、終えていない計画（works）。止めず、取りやめずに残す（畝を出た作付の作業。出荷作業など）。
+// 区画の作業はほかの畝にも掛かるので、取りやめにしない（作付に付けた写しは見ない）。区画から写した記録は、工程作業なら last に数え、
+// later には入れない（区画の記録として残る）
 export function bedRemoval({ plantings, works, logs, date }) {
   const ids = new Set(plantings.map((planting) => planting.id));
-  const states = new Map(plantings.map((planting) => [planting.id, bedState(planting, works, logs)]));
-  const mine = logs.filter((log) => (log.targets || []).some((target) => ids.has(target.planting_id) && onBedLog(log, states.get(target.planting_id).start)));
-  const last = mine.map(logEnd).filter((end) => end > date).sort().at(-1) || null;
-  // D までに畝に入った作付（その印になる記録のある作付。plantingStart と同じ見方）
-  const recorded = new Set(
-    mine
-      .filter((log) => log.date <= date)
-      .flatMap((log) => log.targets.filter((target) => ids.has(target.planting_id) && marksBed(log, states.get(target.planting_id).nursery)))
-      .map((target) => target.planting_id)
-  );
-  const own = works.filter((work) => ids.has(work.planting_id) && !work.from_block && !work.cancelled_on && !isOffBed(work.work_type));
-  const future = plantings.filter((planting) => {
-    const dated = own.filter((work) => work.planting_id === planting.id && work.plan_start && occupiesBed(work.work_type));
-    return !recorded.has(planting.id) && dated.length > 0 && dated.every((work) => work.plan_start > date);
-  });
+  const mine = logs.filter((log) => (log.targets || []).some((target) => ids.has(target.planting_id)));
+  const last = mine.filter(isProcessLog).map(logEnd).filter((end) => end > date).sort().at(-1) || null;
+  const future = plantings.filter((planting) => (plantingStart(planting, works, logs) || "") > date);
+  const own = works.filter((work) => ids.has(work.planting_id) && !work.from_block && !work.cancelled_on);
   const actuals = workActuals(logs);
-  const cancel = withActualDates(own, actuals)
+  const open = withActualDates(own, actuals)
     .filter((work) => work.plan_end && work.plan_end > date && !actuals.get(work.id)?.end)
     .map((work) => own.find((item) => item.id === work.id));
-  return { last, future, cancel };
+  const later = mine.filter(
+    (log) => !isProcessLog(log) && logEnd(log) > date && log.targets.some((target) => ids.has(target.planting_id) && !target.from_block)
+  );
+  return {
+    last,
+    future,
+    cancel: open.filter((work) => !isManagement(work.work_type)),
+    later: { logs: later, works: open.filter((work) => isManagement(work.work_type)) },
+  };
 }
 
 // 畝が入れ替わる日に、まとめて入れ替わる畝と区画。bed は、入れ替わる日をなくす日（removed_on）か、できる日（start_date）に
@@ -573,13 +561,14 @@ export function handoverGroup({ blocks, beds, bed }) {
 //   { kind: "new-log", date } 後ろへ動かすとき、新しい側に to より前の記録がある（date はいちばん早い日）
 //   { kind: "old-log", date } 前へ動かすとき、古い側に to より後まで続く記録がある（date はいちばん遅い日。bedRemoval の last）
 //   { kind: "future", plantings } 前へ動かすとき、古い畝に to より後に始まる作付がある（bedRemoval の future）
-// cancel は、前へ動かすときに取りやめにする古い作付の計画の作業（bedRemoval の cancel）。
+// cancel は、前へ動かすときに取りやめにする古い作付の工程作業の計画（bedRemoval の cancel）。later は、前へ動かすときに、
+// 新しい日より後に残す古い作付の管理作業の実績と計画（bedRemoval の later。確かめの窓で示す）。
 // shift は、新しい側の計画の作業（新しい畝の作付と新しい区画の作業。取りやめ・終えたもの・日付のないものを除く）を days 日ずらしたもの
 export function handoverChange({ blocks, beds, plantings, works, logs, bed, date }) {
   const group = handoverGroup({ blocks, beds, bed });
   const from = group.date;
   const days = diffDays(from, date);
-  const result = { group, days, problem: null, cancel: [], shift: [] };
+  const result = { group, days, problem: null, cancel: [], later: { logs: [], works: [] }, shift: [] };
   if (!days) {
     return result;
   }
@@ -596,16 +585,14 @@ export function handoverChange({ blocks, beds, plantings, works, logs, bed, date
   const newIds = new Set(plantings.filter((planting) => newBedIds.has(planting.bed_id)).map((planting) => planting.id));
   const newBlockIds = new Set(group.newBlocks.map((block) => block.id));
   if (days > 0) {
-    // 畝の外の作業と、作付が畝に入る前の管理作業の記録は、新しい畝ができる前でもよい
-    const starts = new Map(plantings.map((planting) => [planting.id, plantingStart(planting, works, logs)]));
+    // 新しい畝の作付を対象にした記録は、工程作業の実績だけを見る（管理作業は畝に入る日を変えないので、新しい畝ができる前でもよい）。
+    // 新しい区画を対象にした記録は、作付が畝に入る日がないので、どの作業でも見る
     const first = logs
       .filter(
         (log) =>
           log.date < date &&
           (log.targets || []).some(
-            (target) =>
-              (newIds.has(target.planting_id) && onBedLog(log, starts.get(target.planting_id))) ||
-              (isBlockTarget(target) && newBlockIds.has(target.block_id) && onBedLog(log, null))
+            (target) => (newIds.has(target.planting_id) && isProcessLog(log)) || (isBlockTarget(target) && newBlockIds.has(target.block_id))
           )
       )
       .map((log) => log.date)
@@ -623,6 +610,7 @@ export function handoverChange({ blocks, beds, plantings, works, logs, bed, date
       return { ...result, problem: { kind: "future", plantings: removal.future } };
     }
     result.cancel = removal.cancel;
+    result.later = removal.later;
   }
   const actuals = workActuals(logs);
   result.shift = works

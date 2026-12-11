@@ -24,7 +24,7 @@ import { cropLabel } from "./crops.js";
 import { confirmAction, notify } from "./dialog.js";
 import { record } from "./journal.js";
 import { ARRANGE_MODES, SCOPE_LABELS, currentActuals, isActivePlan, placeAroundPreps, problemWorks, runScheduleSave } from "./schedule-view.js";
-import { bedRemoval, logsWithout, withBlockShares } from "./logs.js";
+import { bedRemoval, laterText, logsWithout, withBlockShares } from "./logs.js";
 import { escapeHtml } from "./html.js";
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -201,7 +201,7 @@ function arrangeDefault(owner, mode) {
     return works.find((work) => work.work_type === "plant")?.plan_start || "";
   }
   if (mode === "before") {
-    // この区画の畝のうち、いちばん早く始まる最初の作付が畝に入る日（育苗の播種など、畝の外の作業は見ない）
+    // この区画の畝のうち、いちばん早く始まる最初の作付が畝に入る日（工程作業で見る。schedule.js の bedRange）
     const starts = blockBeds(owner.block_id)
       .map((bed) => state().plantings.filter((item) => item.bed_id === bed.id).sort(bySeq)[0])
       .filter(Boolean)
@@ -467,11 +467,12 @@ function moveWork(id, step) {
   setWorksOf(owner, works);
 }
 
-function arrange(owner) {
+// 並べ直す（書きかけ）。作付を前へ動かすときは、作付を足すときと同じく前の作付と重ならないかを見る（settlePrevious）
+async function arrange(owner, rerender) {
   const { mode, date } = arrangeFor(owner);
   if (!date) {
     notify("基準にする日を入れてください。");
-    return false;
+    return;
   }
   const works = worksOf(owner);
   let result;
@@ -481,17 +482,30 @@ function arrange(owner) {
     const index = works.findIndex((work) => work.work_type === "plant");
     if (index < 0) {
       notify("この作付には「定植・播種」の作業がありません。");
-      return false;
+      return;
     }
     result = scheduleAnchored(works, typesFor(owner), index, date);
   } else {
     result = scheduleForward(works, typesFor(owner), date);
   }
-  pd.arrange.delete(ownerKey(owner));
   // 実績のある作業は、並べ直す前の日付のまま（schedule.js の keepActualDates）
   const kept = new Set(actualWorks(owner).map((work) => work.id));
-  setWorksOf(owner, keepActualDates(works, result, (work) => kept.has(work.id)));
-  return true;
+  const arranged = keepActualDates(works, result, (work) => kept.has(work.id));
+  const planting = owner.planting_id && pd.plantings.find((item) => item.id === owner.planting_id);
+  const from = bedRange(works)?.start;
+  const to = bedRange(arranged)?.start;
+  if (planting && to && (!from || to < from)) {
+    const earlier = pd.plantings.filter((item) => item.seq < planting.seq);
+    if (!(await settlePrevious(earlier, to, "この作付を並べ直します", "取りやめて並べ直す"))) {
+      return;
+    }
+  }
+  if (!pd) {
+    return;
+  }
+  pd.arrange.delete(ownerKey(owner));
+  setWorksOf(owner, arranged);
+  rerender();
 }
 
 async function applyTemplate(rerender) {
@@ -508,10 +522,45 @@ async function applyTemplate(rerender) {
   rerender();
 }
 
+// 作付を start から畝に入れるとき（足す、前へ並べ直す）、同じ畝の前の作付 earlier と重ならないかを見る。畝を start でなくすときと
+// 同じ見方（logs.js の bedRemoval。docs/decisions.md の「作付」）。start より後まで続く前の作付の工程作業の実績があるか、
+// start より後に畝に入る前の作付があれば止める。start より後に残る前の作付の工程作業の計画は、確かめてから取りやめにする
+// （書きかけ。「保存する」でまとめて保存する）。前の作付の管理作業（実績と、このタブの外の計画）は、確かめの窓で示して残す
+// （畝を出たあとの出荷作業などを、計画どおり行うことがある）。進めてよければ true
+async function settlePrevious(earlier, start, what, action) {
+  const shared = withBlockShares({ ...state(), logs: isActivePlan() ? state().logs || [] : [] });
+  const management = state().works.filter((work) => isManagement(work.work_type));
+  const { last: recorded, future, cancel, later } = bedRemoval({ plantings: earlier, works: [...pd.works, ...management], logs: shared.logs, date: start });
+  if (recorded) {
+    notify(`前の作付に、${shortDay(recorded)} までの工程作業の実績があります。作業を始める日を ${shortDay(recorded)} 以降にしてください。`);
+    return false;
+  }
+  if (future.length) {
+    notify(`${shortDay(start)} より後に畝に入る作付（${future.map((item) => item.crop_name || "品目なし").join("、")}）があります。その作付のあとに入れてください。`);
+    return false;
+  }
+  const keep = laterText(later);
+  if (cancel.length || keep) {
+    const labels = [...new Set(cancel.map((work) => typeLabel(work.work_type)))].join("、");
+    const ok = await confirmAction({
+      message:
+        `${shortDay(start)} から${what}。` +
+        (cancel.length ? `前の作付の、この日より後の工程作業の計画 ${cancel.length} 件（${labels}）は、取りやめにします。` : "") +
+        (keep ? `前の作付の、この日より後の${keep}は、取りやめずに残します。` : "") +
+        "保存するまでは、キャンセルで戻せます。",
+      action: cancel.length ? action : "進める",
+    });
+    if (!ok || !pd) {
+      return false;
+    }
+    const ids = new Set(cancel.map((work) => work.id));
+    pd.works = pd.works.map((work) => (ids.has(work.id) ? { ...work, cancelled_on: start, cancel_note: "次の作付を入れた" } : work));
+  }
+  return true;
+}
+
 // 作付を足す。作業は、入れた日から並べる（区画の準備の作業と重なるなら、どうするかを尋ねる）。
-// 前の作付がまだ続いていれば、畝をなくすときと同じに見る（logs.js の bedRemoval）。作業を始める日より後に、前の作付の
-// 記録や、あとに始まる作付があれば足さない。前の作付の、その日より後の計画の作業は、確かめてから取りやめにする。
-// 取りやめも書きかけで、「保存する」でまとめて保存する。管理作業の計画（このタブの外）は取りやめない
+// 前の作付がまだ続いていれば、settlePrevious で見る
 async function addPlanting(rerender) {
   const last = pd.plantings.at(-1);
   const crop = state().crops.find((item) => item.id === pd.adding.cropId) || null;
@@ -529,30 +578,11 @@ async function addPlanting(rerender) {
   if (!works || !pd) {
     return;
   }
-  // 前の作付と比べるのは、新しい作付が畝に入る日（育苗の播種など、畝の外の作業は前の作付の期間と重なってよい）
+  // 前の作付と比べるのは、新しい作付が畝に入る日（工程作業の最初の日）
   const start = (bedRange(works) || worksRange(works)).start;
   const earlier = pd.plantings.filter((item) => item !== empty);
-  const shared = withBlockShares({ ...state(), logs: isActivePlan() ? state().logs || [] : [] });
-  const { last: recorded, future, cancel } = bedRemoval({ plantings: earlier, works: pd.works, logs: shared.logs, date: start });
-  if (recorded) {
-    notify(`前の作付に、${shortDay(recorded)} までの記録があります。作業を始める日を ${shortDay(recorded)} 以降にしてください。`);
+  if (!(await settlePrevious(earlier, start, "作付を入れます", "取りやめて追加")) || !pd) {
     return;
-  }
-  if (future.length) {
-    notify(`${shortDay(start)} より後に始まる作付（${future.map((item) => item.crop_name || "品目なし").join("、")}）があります。その作付のあとに足すか、先にその作付を削除してください。`);
-    return;
-  }
-  if (cancel.length) {
-    const labels = [...new Set(cancel.map((work) => typeLabel(work.work_type)))].join("、");
-    const ok = await confirmAction({
-      message: `${shortDay(start)} から作付を入れます。前の作付の、この日より後の計画の作業 ${cancel.length} 件（${labels}）は、取りやめにします。保存するまでは、キャンセルで戻せます。`,
-      action: "取りやめて追加",
-    });
-    if (!ok || !pd) {
-      return;
-    }
-    const ids = new Set(cancel.map((work) => work.id));
-    pd.works = pd.works.map((work) => (ids.has(work.id) ? { ...work, cancelled_on: start, cancel_note: "次の作付を入れた" } : work));
   }
   if (empty) {
     Object.assign(empty, { crop_id: planting.crop_id, crop_name: planting.crop_name });
@@ -618,9 +648,8 @@ export function processClick(event, rerender) {
   } else if (act === "add-work") {
     addWork(owner);
   } else if (act === "arrange") {
-    if (!arrange(owner)) {
-      return true;
-    }
+    arrange(owner, rerender);
+    return true;
   } else if (act === "template") {
     applyTemplate(rerender);
     return true;
