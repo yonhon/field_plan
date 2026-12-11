@@ -255,6 +255,54 @@ function printReport(findings, asker) {
   }
 }
 
+// 画面に出た文の種類。日付・数・「」の中・（）の中は替わるので、まとめて数えるために伏せる。長い文は頭だけ
+export function seenKind(text) {
+  let kind = String(text).replace(/\s+/g, " ").trim().replace(/「[^」]*」/g, "「…」");
+  // （）は入れ子になる（「実績の日（3/16（月））」）ので、内側から外す
+  for (let before = ""; before !== kind; ) {
+    before = kind;
+    kind = kind.replace(/（[^（）]*）/g, "");
+  }
+  kind = kind.replace(/\d+/g, "n");
+  return kind.length > 120 ? `${kind.slice(0, 120)}…` : kind;
+}
+
+// 画面に出た文（書き添え、確かめ、断り、知らせ）を、種類ごと・選び方ごとに数える。passed は、そのうち Jev に渡す文（次の問いの
+// notes か、経緯の shown_on_screen）で、その種類に「Jev にも渡す」の印を付ける。変えた文が比べの中で一度も出ないか、出ても
+// Jev に渡していなければ、その変更の効き目はこの比べでは測れない（AGENTS.md の「Checks」。2026-12-11）
+export function seenTally(drivers, kindOf = seenKind) {
+  const counts = new Map();
+  const passedKinds = new Set();
+  return {
+    add(driver, texts, passed = []) {
+      for (const text of texts ?? []) {
+        if (!text) {
+          continue;
+        }
+        const kind = kindOf(text);
+        const row = counts.get(kind) ?? Object.fromEntries(drivers.map((name) => [name, 0]));
+        row[driver] += 1;
+        counts.set(kind, row);
+        if (passed.includes(text)) {
+          passedKinds.add(kind);
+        }
+      }
+    },
+    lines() {
+      if (!counts.size) {
+        return ["画面に出た文: なし（どの手でも、書き添え・確かめ・断り・知らせは出なかった）"];
+      }
+      const total = (row) => drivers.reduce((sum, name) => sum + row[name], 0);
+      return [
+        `画面に出た文（流した種すべて。種類ごとの回数を ${drivers.join(" / ")} の順に。日付・数・「」と（）の中は伏せた）:`,
+        ...[...counts.entries()]
+          .sort((a, b) => total(b[1]) - total(a[1]))
+          .map(([kind, row]) => `  ${drivers.map((name) => row[name]).join(" / ")}  ${kind}${passedKinds.has(kind) ? "  ← Jev にも渡す" : ""}`),
+      ];
+    },
+  };
+}
+
 const strayText = (strays) =>
   [...strays.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -275,7 +323,8 @@ const strayText = (strays) =>
 //     直前の手に残す文（既定は chosen.text）、opened は窓や欄を開いただけ（DB は変わらない）、shown はその手で画面に出た文、
 //     notes は次の問いで渡す画面の文（付けなければ空。前の手の文を残すときは、act が自分で返す。2026-12-11 までは、付けないと
 //     前のままで、窓や欄を開くだけの手のあとも前の手の書き添えが渡り続けた）
-//   任意: options（{ 名前: "value" | "optional" | "flag" }。この比べのファイルだけのオプション）、ruleShape(action)（選んだ手を、
+//   act の結果の seen は、その手で画面に出た文すべて（Jev に渡すかどうかによらない。付けなければ shown だけ）。seenTally で数える。
+//   任意: seenKind(text)（画面に出た文の種類。既定は seenKind）、options（{ 名前: "value" | "optional" | "flag" }。この比べのファイルだけのオプション）、ruleShape(action)（選んだ手を、
 //     決まりの手と比べる形にする。judgeChoice）、isPick(action)（判定しない、開くだけの手）、ruleOutside（決まりの手が候補になければ、そのまま打つ）、stuck（false なら
 //     行き詰まりで打ち切らない）、place(model, target, notes)（見直し候補の「今: …」の文）、stats()（足す数）、tally(stats, action)
 //     （Jev の選んだ手を数える）、strayKind(model, action)（近づかない手の種類）、rowExtra(stats)（結果の行に足す文）
@@ -293,6 +342,8 @@ export async function runCompare(args, spec) {
   const historyN = historyLength(args);
   const asker = jevAsker(args, spec.task, { needed: drivers.includes("Jev") });
   const place = spec.place ?? ((model, target) => `今: ${spec.describe(model)}、目的: ${spec.describe(target)}`);
+
+  const seen = seenTally(drivers, spec.seenKind);
 
   async function solve(page, driver, seedValue, start, target, findings) {
     const random = host.random(seedValue + 1000);
@@ -362,6 +413,7 @@ export async function runCompare(args, spec) {
       }
       const text = result.text ?? chosen.text;
       recent.push(text);
+      seen.add(driver, result.seen ?? (result.shown ? [result.shown] : []), [...(result.notes ?? []), ...(result.shown ? [result.shown] : [])]);
       // 次の問いで渡す画面の文は、この手の結果が返したものだけ（窓や欄を開くだけの手でも同じ）
       notes = result.notes ?? [];
       if (result.opened) {
@@ -417,5 +469,6 @@ export async function runCompare(args, spec) {
     const total = [...strays.values()].reduce((sum, count) => sum + count, 0);
     console.log(`\nJev の近づかない手の内訳（流した種すべて。窓や欄を開くだけの手は数えない）: 計 ${total} 回。${strayText(strays)}`);
   }
+  console.log(`\n${seen.lines().join("\n")}`);
   printReport(findings, asker);
 }

@@ -15,7 +15,7 @@ import { ID } from "../e2e/browser.mjs";
 import { seed } from "../e2e/strip-tools.mjs";
 import { CROPS, WINDOWS, addDays, compare, describe, expect, newTarget, plantingLayout, reached, toward, typesOf } from "./planting-model.mjs";
 import { host } from "./compare-host.mjs";
-import { ruleSteps, runCompare } from "./compare-core.mjs";
+import { ruleSteps, runCompare, seenKind } from "./compare-core.mjs";
 import { checkBeds, fail, openSchedule, parseArgs, perform, randomTools, readProcessDialog, settle, snapshot, undoModel } from "./tools.mjs";
 
 const args = parseArgs(process.argv.slice(2));
@@ -158,7 +158,7 @@ async function act(page, { model, history }, chosen, { log }) {
   const { label, expectStatus, note } = await perform(page, chosen.action);
   // 品目を選び直したとき、保存の前に窓に出た書き添えを、次の 1 手だけ渡す（保存して開き直すと、もう出ない）
   const notes = chosen.action.type === "process-crop" && note ? [note] : [];
-  const { now } = await settle(page, log, expectStatus);
+  const { now, seen } = await settle(page, log, expectStatus);
   const actual = plantingLayout(await page.saved(), BEDS);
   const expected = expect(model, chosen.action);
   if (expected) {
@@ -169,7 +169,7 @@ async function act(page, { model, history }, chosen, { log }) {
   if (page.errors.length) {
     fail(`例外: ${page.errors.join(" / ")}`);
   }
-  return { session: { model: actual, now, history }, shown: notes[0] ?? null, notes };
+  return { session: { model: actual, now, history }, shown: notes[0] ?? null, notes, seen: [...(note ? [note] : []), ...seen] };
 }
 
 await runCompare(args, {
@@ -177,6 +177,7 @@ await runCompare(args, {
   task: "You operate this screen for a farmer. Choose the single next action that brings the plantings on screen closer to the goal: same plantings per bed in time order, same crop, same planting date, and works that match the crop.",
   steps: 25,
   options: { view: "value" },
+  seenKind: (text) => seenKind(CROPS.reduce((all, crop) => all.replaceAll(crop.name, "〈品目〉"), text)),
   settings: [`Jev に渡す今の作付は ${VIEW === "screen" ? "窓の文字" : "要約"}`],
   legend: "作付は 品目の頭 2 文字＋定植日、→ は後作、/ で畝を分ける",
   // 最初の作付と目的は、同じ種から続けて引く。同じなら引き直す

@@ -17,6 +17,8 @@ import {
   optionsText,
   predict,
   runCompare,
+  seenKind,
+  seenTally,
   stuckWatch,
   trailKeeper,
 } from "./random/compare-core.mjs";
@@ -181,6 +183,22 @@ test("オプション: 知らないもの、値の付け方、数、選び方の
   assert.match(optionProblems(parseArgs(["--view", "screen"]))[0], /--view は知らないオプション/, "比べのファイルが受け付けないものは止める");
 });
 
+test("画面に出た文: 日付・数・「」と（）の中を伏せて種類にまとめ、選び方ごとに数える", () => {
+  assert.equal(
+    seenKind("この実績で、A 畝1 試験菜（作付 2）が畝に入る日が 3/16（月） から 4/2（木） に変わります。"),
+    "この実績で、A 畝n 試験菜が畝に入る日が n/n から n/n に変わります。"
+  );
+  assert.equal(seenKind("次の作付（試験菜）は、実績の日（3/16（月））から畝に入る"), "次の作付は、実績の日から畝に入る");
+  assert.equal(seenKind("⚠ 作業は前の品目「試験菜」のままです"), "⚠ 作業は前の品目「…」のままです");
+  assert.equal(seenKind("あ".repeat(130)), `${"あ".repeat(120)}…`);
+  const tally = seenTally(["決まり", "Jev"]);
+  assert.deepEqual(tally.lines(), ["画面に出た文: なし（どの手でも、書き添え・確かめ・断り・知らせは出なかった）"]);
+  tally.add("決まり", ["作付 1 を消します", "", null]);
+  tally.add("Jev", ["作付 2 を消します", "作業は前の品目「別の菜」のままです"], ["作業は前の品目「別の菜」のままです"]);
+  tally.add("Jev", undefined);
+  assert.deepEqual(tally.lines().slice(1), ["  1 / 1  作付 n を消します", "  0 / 1  作業は前の品目「…」のままです  ← Jev にも渡す"]);
+});
+
 test("付けたオプションを、付けた形のまま並べる", () => {
   assert.equal(optionsText(parseArgs(["--seed", "1", "--split-crop", "--history"])), "--seed 1 --split-crop --history");
   assert.equal(optionsText({}), "なし（どれも既定）");
@@ -289,6 +307,8 @@ test("runCompare: 近づかない手のあとの元に戻すは近づく手、�
     assert.match(row, /^種 1: Jev 4 手（ほかに、選ぶ・開くだけの手 1）。/);
     assert.match(row, /Jev が近づく手を選んだのは 3\/4、決まりの手と同じは 2\/4/);
     assert.match(row, /近づかない手 1 回（下げる 1）/);
+    // 画面に出た文は、結果の seen がなければ shown を数える
+    assert.equal(lines.find((line) => line.includes("画面に出た文")), "\n画面に出た文（流した種すべて。種類ごとの回数を Jev の順に。日付・数・「」と（）の中は伏せた）:\n  1  下げました  ← Jev にも渡す");
     // 画面の文は、下げた次の問い（欄を開く手を選ぶとき）だけ。欄を開いたあとは渡さない
     assert.deepEqual(
       states.map((state) => state.notes),

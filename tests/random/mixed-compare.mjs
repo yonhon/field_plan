@@ -27,7 +27,7 @@ import { mixedChecker } from "./mixed-checker.mjs";
 import { BEDS, OFFSETS, addable, describe, editable, expect, newTarget, reached, toward } from "./mixed-model.mjs";
 import { CROPS, addDays, typesOf } from "./planting-model.mjs";
 import { host } from "./compare-host.mjs";
-import { ruleSteps, runCompare } from "./compare-core.mjs";
+import { ruleSteps, runCompare, seenKind } from "./compare-core.mjs";
 import { fail, openRecords, parseArgs, perform, randomTools, readOpenDialog, readProcessDialog, snapshot } from "./tools.mjs";
 
 const args = parseArgs(process.argv.slice(2));
@@ -350,7 +350,7 @@ async function act(page, session, chosen, { log, stats }) {
   // 品目を選ぶだけの手（--split-crop）。DB は変わらない。窓は開いたままにし、その文字を次の問いで渡す
   if (chosen.action.type === "process-select") {
     const before = await snapshot(page);
-    const { label } = await perform(page, chosen.action);
+    const { label, note } = await perform(page, chosen.action);
     log.push(`${session.count + 1}. ${label}`);
     if ((await snapshot(page)) !== before) {
       fail(`品目を選んだだけで DB が変わった（${label}）`);
@@ -358,7 +358,7 @@ async function act(page, session, chosen, { log, stats }) {
     const text = await readOpenDialog(page);
     stats.dialogSteps += 1;
     // 開くだけの手のあとも、アプリの断りの文だけは渡し続ける（作付や実績はまだ変わっていない）。前の手の書き添えは渡さない
-    return { session: { ...session, pending: { ...chosen.action, text, button: text.includes("作り直す〕") } }, opened: true, notes: session.refusals };
+    return { session: { ...session, pending: { ...chosen.action, text, button: text.includes("作り直す〕") } }, opened: true, notes: session.refusals, seen: note ? [note] : [] };
   }
   // 「並べ直す」を開くだけの手（--split-arrange）。窓の操作は、日付を選んだ次の手でまとめて行う（DB はそれまで変わらない）
   if (chosen.action.type === "arrange-pick") {
@@ -391,6 +391,7 @@ async function act(page, session, chosen, { log, stats }) {
     text: chosen.action.refused ? `${chosen.text}（アプリが断った）` : chosen.text,
     shown,
     notes: chosen.action.refused ? refusals : [...new Set([...refusals, ...latest])],
+    seen: next.seen,
   };
 }
 
@@ -421,6 +422,7 @@ await runCompare(args, {
   // 窓の中の手（--split-crop）は continued の印を外して、決まりの手（まとめた 1 手）と比べる。前は印のせいで、窓の中で決まりの手と
   // 同じ手を選んでも数えなかった（2026-12-11 に直した）
   ruleShape: ({ continued, ...action }) => action,
+  seenKind: (text) => seenKind(CROPS.reduce((all, crop) => all.replaceAll(crop.name, "〈品目〉"), text)),
   // 決まりの手は、まとめた 1 手で動く（--split-crop、--split-arrange でも）。候補にない手（作り直す、日付を決めた並べ直しなど）もそのまま使う
   ruleOutside: SPLIT || SPLIT_ARRANGE,
   place: (model) => `今: ${describe(model)}`,

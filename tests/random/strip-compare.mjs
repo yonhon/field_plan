@@ -68,7 +68,7 @@ async function begin(page, start, log) {
 // 手を打ち、見込み・元に戻す・画面と DB の畝を確かめる
 async function act(page, { model: beds, history }, chosen, { log }) {
   const before = await snapshot(page);
-  const { label, expectStatus } = await perform(page, chosen.action);
+  const { label, expectStatus, note } = await perform(page, chosen.action);
   const settled = await settle(page, log, expectStatus);
   const { now } = settled;
   const actual = layout(await page.saved(), now.date);
@@ -81,7 +81,7 @@ async function act(page, { model: beds, history }, chosen, { log }) {
   if (page.errors.length) {
     fail(`例外: ${page.errors.join(" / ")}`);
   }
-  return { session: { model: actual, now, history } };
+  return { session: { model: actual, now, history }, seen: [...(note ? [note] : []), ...settled.seen] };
 }
 
 await runCompare(parseArgs(process.argv.slice(2)), {

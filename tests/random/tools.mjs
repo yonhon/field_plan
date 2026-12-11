@@ -119,14 +119,16 @@ const ROOM = /入ったのは|入りません|はみ出しています/;
 // （空のままでは、保存がまだ始まっていない。確かめる窓の答えを待つあいだは、保存が始まらない）。
 // expectStatus が正規表現なら、保存の状態の文がそれに合うまで待つ（元に戻すは、操作をした画面へ移る前に、まだ送っていない保存を
 // 送って「保存しました」を出す。その文で止まると、戻し終える前に次へ進む）。
-// 返すのは、画面の様子と、閉じた区画の知らせ（notice）
+// 返すのは、画面の様子と、閉じた区画の知らせ（notice）と、閉じた知らせ・確かめの窓の文すべて（seen。Jev の比べが数える）
 export async function settle(page, log, expectStatus = true) {
   let notice = "";
+  const seen = [];
   for (let i = 0; i < 60; i += 1) {
     await page.advance(700);
     const now = await screen(page);
     if (now.dialog && ROOM.test(now.dialog.text)) {
       notice = now.dialog.text.replace(/OK文をコピー$/, "");
+      seen.push(notice);
       log.push(`    （知らせ: ${notice} → 閉じる）`);
       expectStatus &&= !notice.includes("入りません");
       await page.click('dialog.notice[open] [data-action="close"]');
@@ -137,6 +139,7 @@ export async function settle(page, log, expectStatus = true) {
       if (!now.dialog.confirm) {
         fail(`思わない窓が出た: ${now.dialog.text}`);
       }
+      seen.push(now.dialog.text);
       log.push(`    （確かめる窓: ${now.dialog.text.slice(0, 60)} → 消す）`);
       await page.click(CONFIRM);
       await page.waitFor(`!document.querySelector("dialog.notice[open]")`, "窓が閉じる");
@@ -155,7 +158,7 @@ export async function settle(page, log, expectStatus = true) {
         // 戻りの前に次の操作で URL のハッシュを替えると、その切り替えが読み飛ばされるので、戻りが済むまで待つ
         await page.waitFor(`!document.querySelector("dialog.log-dialog[open]") && history.state?.fieldPlanDialog !== true`, "作付の窓が閉じ、積んだ履歴が戻る");
       }
-      return { now: await screen(page), notice };
+      return { now: await screen(page), notice, seen };
     }
     await sleep(50);
   }
@@ -691,8 +694,13 @@ async function saveRecord(page) {
   return later;
 }
 
+// 実績の窓の対象の欄に、いま出ている書き添え（log-view.js の startNotes。印は log-start-note）
+const startNotesOf = (page) => page.run(`[...document.querySelectorAll('${LOG} .log-start-note')].map((el) => el.textContent.trim())`);
+
 // action: log-add { kind（作業の種類）, date, on（作付の ID の並びか "block"）, link（計画の実績にする）, finishes（この日で終わり） }、
-// log-edit { log, date?, on? }、log-delete { log }。防除の記録を保存するときは、窓に出た「本剤 n 回目」を nth で返す
+// log-edit { log, date?, on? }、log-delete { log }。防除の記録を保存するときは、窓に出た「本剤 n 回目」を nth で返す。
+// 保存の前に対象の欄に出た書き添え（作付が畝に入る日が変わる、など。log-view.js の startNotes）と、保存するときの確かめの文は、
+// seen で返す（Jev の比べが数える）
 async function recordAction(page, action) {
   await openRecords(page);
   let nth = null;
@@ -735,11 +743,12 @@ async function recordAction(page, action) {
       }
       nth = await sprayNth(page);
     }
+    const notes = await startNotesOf(page);
     const later = await saveRecord(page);
     const names = { spray: "防除", weed: "除草", harvest: "収穫" };
     const on = action.on === "block" ? "区画" : action.on.map(short).join("・");
     const link = action.link ? `、計画の実績にする${action.finishes ? "、この日で終わり" : ""}` : "";
-    return { label: `${action.date} の${names[action.kind] ?? action.kind}の実績を入れる（${on}${link}）`, expectStatus: true, nth, note: later };
+    return { label: `${action.date} の${names[action.kind] ?? action.kind}の実績を入れる（${on}${link}）`, expectStatus: true, nth, note: later, seen: [...notes, later].filter(Boolean) };
   }
   await page.click(`#logList li[data-log="${action.log}"]`);
   await page.waitFor(`Boolean(document.querySelector('${LOG} [data-act="delete"]'))`, "実績の窓");
@@ -758,9 +767,10 @@ async function recordAction(page, action) {
   if (await page.run(`document.querySelector('${LOG} [data-act="type"].is-on')?.dataset.code === "spray"`)) {
     nth = await sprayNth(page);
   }
+  const notes = await startNotesOf(page);
   const later = await saveRecord(page);
   const what = [action.date && `日を ${action.date}`, action.on && `対象を ${action.on.map(short).join("・")}`].filter(Boolean).join("、");
-  return { label: `実績 ${short(action.log)} の${what}にする`, expectStatus: true, nth, note: later };
+  return { label: `実績 ${short(action.log)} の${what}にする`, expectStatus: true, nth, note: later, seen: [...notes, later].filter(Boolean) };
 }
 
 // 作付の詳細を「計画と実績」の表示で開き、「農薬の使用回数」の表の本剤 name の回数（表がなければ 0）と、

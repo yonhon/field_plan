@@ -724,7 +724,8 @@ function startNotes(choices) {
       notes.push(`${bed} の次の作付（${planting.crop_name || "品目なし"}）は、最初の工程作業の実績の日（${formatDay(start)}）から畝に入る扱いのため、この日の一覧には前の作付が出ています。`);
     }
   }
-  return notes.map((text) => `<p class="muted">${escapeHtml(text)}</p>`).join("");
+  // log-start-note は、tests/random/ の比べの道具が、保存の前に出た書き添えを数えるための印（見た目は muted のまま）
+  return notes.map((text) => `<p class="muted log-start-note">${escapeHtml(text)}</p>`).join("");
 }
 
 // 選んでいる対象。品目で選ぶときは畝ごと（まとまりの key 付き）、区画で選ぶときは区画ごと

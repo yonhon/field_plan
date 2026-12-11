@@ -32,7 +32,7 @@ export function mixedChecker({ verbose = false } = {}) {
   async step(page, state, action, log, prefix = "") {
     const { model } = state;
     const before = await snapshot(page);
-    const { label, expectStatus, note, nth } = await perform(page, action);
+    const { label, expectStatus, note, nth, seen: drawn } = await perform(page, action);
     log.push(`${state.count + 1}. ${prefix}${label}`);
     if (note) {
       log.push(`    （窓の文: ${note}）`);
@@ -58,7 +58,7 @@ export function mixedChecker({ verbose = false } = {}) {
         fail(`防除の窓の「本剤 ${nth} 回目」が、見本の ${want} 回目と違う（${label}）`);
       }
     }
-    const { now } = await settle(page, log, expectStatus);
+    const { now, seen: closed } = await settle(page, log, expectStatus);
     const after = await snapshot(page);
     const data = await page.saved();
     const actual = layout(data);
@@ -94,8 +94,9 @@ export function mixedChecker({ verbose = false } = {}) {
       fail(`例外: ${page.errors.join(" / ")}`);
     }
     // note は、この手で窓に出た文（品目を選び直したときの書き添え、作付を消すときの確かめ、アプリの断り）。出なければ null。
-    // mixed-compare.mjs が、次の問いで Jev に渡す（ログの行を探して拾わない）
-    return { ...state, now, model: actual, count: state.count + 1, note: note || null };
+    // mixed-compare.mjs が、次の問いで Jev に渡す（ログの行を探して拾わない）。seen は、この手で画面に出た文すべて（実績の窓の
+    // 書き添え、閉じた知らせを含む。mixed-compare.mjs が数える。Jev には渡さない）
+    return { ...state, now, model: actual, count: state.count + 1, note: note || null, seen: [...(drawn ?? (note ? [note] : [])), ...closed] };
   },
   record(state, action) {
     const { model } = state;
