@@ -14,6 +14,47 @@ export const UNSURE = 0.4;
 export const STUCK = 5;
 
 export const sameAction = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export const DRIVERS = ["決まり", "Jev", "でたらめ"];
+// どの比べでも受け付けるオプション。value は値が要る、optional は値を省ける、flag は付けるだけ（値を付けない）
+const COMMON_OPTIONS = { seed: "value", seeds: "value", steps: "value", drivers: "value", history: "optional", record: "value", replay: "value" };
+
+// オプションを確かめ、誤りがあればその文の配列を返す（なければ空）。extra は比べのファイルごとのオプション（spec.options）。
+// 知らないオプション（打ち間違い）を黙って捨てると、違う条件で流した結果を docs/jev-runs.md に残してしまうので止める（2026-12-11）
+export function optionProblems(args, extra = {}) {
+  const known = { ...COMMON_OPTIONS, ...extra };
+  const problems = [];
+  for (const [name, value] of Object.entries(args)) {
+    const kind = known[name];
+    if (!kind) {
+      problems.push(`--${name} は知らないオプションです（使えるのは ${Object.keys(known).map((key) => `--${key}`).join(" ")}）`);
+    } else if (kind === "value" && value === undefined) {
+      problems.push(`--${name} には値を付けます`);
+    } else if (kind === "flag" && value !== undefined) {
+      problems.push(`--${name} は付けるだけで、値は付けません（「${value}」）`);
+    }
+  }
+  const integer = (name, min) => {
+    if (args[name] !== undefined && !(Number.isInteger(Number(args[name])) && Number(args[name]) >= min)) {
+      problems.push(`--${name} は ${min} 以上の整数です（「${args[name]}」）`);
+    }
+  };
+  integer("seed", 0);
+  integer("seeds", 1);
+  integer("steps", 1);
+  if (args.drivers !== undefined) {
+    const unknown = String(args.drivers).split(",").filter((driver) => !DRIVERS.includes(driver));
+    if (unknown.length) {
+      problems.push(`--drivers は ${DRIVERS.join("、")} をコンマでつなぎます（知らない選び方: ${unknown.join("、")}）`);
+    }
+  }
+  return problems;
+}
+
+// 付けたオプションを、付けた形のまま並べる（結果の 1 行目の次に出す。docs/jev-runs.md の表の、比べと渡し方の欄を、ここから写せるようにする）
+export const optionsText = (args) =>
+  Object.entries(args)
+    .map(([name, value]) => (value === undefined ? `--${name}` : `--${name} ${value}`))
+    .join(" ") || "なし（どれも既定）";
 const hashOf = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
 
 // Jev に尋ねる部品。--replay では記録した答えを返し（Jev は呼ばない）、--record では答えを残す。記録には候補の文と、Jev に渡した状態の
@@ -59,7 +100,7 @@ function jevAsker(args, task, { needed = true } = {}) {
 
 // 見本の上で、手を打ったあとの状態を見込む。元に戻す・やり直すは、見本の履歴（tools.mjs の undoModel）に残した、その操作の前・後の状態
 // （history.check の extra に { models: { before, after } } を渡しておく）。読み直しは今と同じ。見込めない手は null
-function predict(model, action, history, expect) {
+export function predict(model, action, history, expect) {
   if (action.type === "undo") {
     return history.peek().undo?.models?.before ?? null;
   }
@@ -95,7 +136,7 @@ export const newStats = () => ({ steps: 0, selects: 0, judged: 0, reached: false
 
 // Jev の選んだ手を判定して stats に数える。近づく手は、見込みの状態の score（目的までの遠さ）が今より小さい手。
 // 返すのは、近づく手を選んだか（progress）と、見直し候補に出すときの文（出さないときは null）
-function judgeChoice({ list, chosen, answer, rule, options, model, score, after, stats }) {
+export function judgeChoice({ list, chosen, answer, rule, options, model, score, after, stats }) {
   const base = score(model);
   const good = new Set(
     list
@@ -123,7 +164,7 @@ function judgeChoice({ list, chosen, answer, rule, options, model, score, after,
 }
 
 // 行き詰まりの見張り。手を打つたびに note(前, 後) を呼ぶ
-function stuckWatch(describe) {
+export function stuckWatch(describe) {
   let same = 0;
   const seen = new Map();
   return {
@@ -139,7 +180,7 @@ function stuckWatch(describe) {
 // これまでの手と、その結果（古い順）。Jev は前の問いを覚えていない（docs/development.md の「Jev に次の手を選ばせて比べる」）ので、
 // 人なら覚えている経緯を state に入れて渡すために使う（--history）。結果は、状態が変わったか、変わらなかったか、
 // 前と同じ状態に戻ったか（「3 手目のあとと同じ状態に戻った」）。状態は describe の文字で見分ける。読み方の手がかりは足さない
-function trailKeeper(describe, start) {
+export function trailKeeper(describe, start) {
   const entries = [];
   const firstSeen = new Map([[describe(start), 0]]);
   return {
@@ -167,7 +208,7 @@ function trailKeeper(describe, start) {
 
 // 経緯として渡す手数（--history）。付けないか --history だけなら全部（Infinity）、--history N なら直近の N 手、--history 0 で渡さない
 // （2026-12-10 から既定は全部。前は渡さなかった）
-function historyLength(args) {
+export function historyLength(args) {
   const n = args.history === undefined ? Infinity : Number(args.history);
   if (!(n === Infinity || (Number.isInteger(n) && n >= 0))) {
     throw new Error("--history には、渡す手数（0 以上の整数。0 で渡さない）を付けます。付けなければ全部を渡します");
@@ -176,7 +217,7 @@ function historyLength(args) {
 }
 const historyText = (n) => (n === Infinity ? "全部" : n === 0 ? "渡さない" : `直近の ${n} 手`);
 // Jev に渡す state の、経緯の欄（渡さないときは空）。trail は trailKeeper
-function historyFields(trail, n) {
+export function historyFields(trail, n) {
   if (!n) {
     return {};
   }
@@ -188,7 +229,7 @@ function historyFields(trail, n) {
 
 // 種ごとの行の、1 つの選び方の手数。窓や欄を開くだけの手（mixed-compare.mjs の --split-crop、--split-arrange の、品目を選ぶだけの手と
 // 「並べ直す」を開くだけの手）は、決まりの手とそろえるために手数から外して添える
-function cellOf(stats, limit) {
+export function cellOf(stats, limit) {
   const selects = stats.selects ?? 0;
   const steps = `${stats.steps - selects} 手${selects ? `（ほかに、選ぶ・開くだけの手 ${selects}）` : ""}`;
   return stats.reached ? steps : stats.stuck ? `${steps}で行き詰まり` : `${limit} 手で届かず`;
@@ -226,16 +267,22 @@ const strayText = (strays) =>
 //     history は経緯の欄（渡さないときは空のオブジェクト）
 //   act(page, session, chosen, { log, stats }) → { session, text?, opened?, shown?, notes? }。手を打って確かめる。text は経緯と
 //     直前の手に残す文（既定は chosen.text）、opened は窓や欄を開いただけ（DB は変わらない）、shown はその手で画面に出た文、
-//     notes は次の問いで渡す画面の文（付けなければ前のまま）
-//   任意: isPick(action)（判定しない、開くだけの手）、ruleOutside（決まりの手が候補になければ、そのまま打つ）、stuck（false なら
+//     notes は次の問いで渡す画面の文（付けなければ空。前の手の文を残すときは、act が自分で返す。2026-12-11 までは、付けないと
+//     前のままで、窓や欄を開くだけの手のあとも前の手の書き添えが渡り続けた）
+//   任意: options（{ 名前: "value" | "optional" | "flag" }。この比べのファイルだけのオプション）、isPick(action)（判定しない、開くだけの手）、ruleOutside（決まりの手が候補になければ、そのまま打つ）、stuck（false なら
 //     行き詰まりで打ち切らない）、place(model, target, notes)（見直し候補の「今: …」の文）、stats()（足す数）、tally(stats, action)
 //     （Jev の選んだ手を数える）、strayKind(model, action)（近づかない手の種類）、rowExtra(stats)（結果の行に足す文）
 export async function runCompare(args, spec) {
   const { host } = spec;
+  const problems = optionProblems(args, spec.options);
+  if (problems.length) {
+    console.error(problems.join("\n"));
+    process.exit(2);
+  }
   const first = Number(args.seed ?? 1);
   const seeds = Number(args.seeds ?? 3);
   const limit = Number(args.steps ?? spec.steps ?? 25);
-  const drivers = args.drivers ? String(args.drivers).split(",") : ["決まり", "Jev", "でたらめ"];
+  const drivers = args.drivers ? String(args.drivers).split(",") : DRIVERS;
   const historyN = historyLength(args);
   const asker = jevAsker(args, spec.task, { needed: drivers.includes("Jev") });
   const place = spec.place ?? ((model, target) => `今: ${spec.describe(model)}、目的: ${spec.describe(target)}`);
@@ -307,6 +354,8 @@ export async function runCompare(args, spec) {
       }
       const text = result.text ?? chosen.text;
       recent.push(text);
+      // 次の問いで渡す画面の文は、この手の結果が返したものだけ（窓や欄を開くだけの手でも同じ）
+      notes = result.notes ?? [];
       if (result.opened) {
         trail.opened(stats.steps, text);
         stats.selects += 1;
@@ -314,9 +363,6 @@ export async function runCompare(args, spec) {
         continue;
       }
       trail.done(stats.steps, text, model, result.session.model, result.shown ?? null);
-      if (result.notes) {
-        notes = result.notes;
-      }
       watch.note(model, result.session.model);
       session = result.session;
     }
@@ -333,6 +379,7 @@ export async function runCompare(args, spec) {
     `種 ${first}〜${first + seeds - 1}、上限 ${limit} 手、${[host.store, ...(spec.settings ?? [])].join("、")}、経緯は ${historyText(historyN)}` +
       `${asker.replaying ? "、記録した Jev の答えで" : ""}${spec.legend ? `。${spec.legend}` : ""}`
   );
+  console.log(`付けたオプション: ${optionsText(args)}`);
   const page = await host.open();
   const findings = [];
   const strays = new Map(); // 全部の種の、Jev の近づかない手の種類ごとの回数

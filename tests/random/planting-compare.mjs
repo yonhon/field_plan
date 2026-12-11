@@ -176,6 +176,7 @@ await runCompare(args, {
   host,
   task: "You operate this screen for a farmer. Choose the single next action that brings the plantings on screen closer to the goal: same plantings per bed in time order, same crop, same planting date, and works that match the crop.",
   steps: 25,
+  options: { view: "value" },
   settings: [`Jev に渡す今の作付は ${VIEW === "screen" ? "窓の文字" : "要約"}`],
   legend: "作付は 品目の頭 2 文字＋定植日、→ は後作、/ で畝を分ける",
   // 最初の作付と目的は、同じ種から続けて引く。同じなら引き直す

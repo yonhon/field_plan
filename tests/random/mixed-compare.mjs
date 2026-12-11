@@ -357,18 +357,19 @@ async function act(page, session, chosen, { log, stats }) {
     }
     const text = await readOpenDialog(page);
     stats.dialogSteps += 1;
-    return { session: { ...session, pending: { ...chosen.action, text, button: text.includes("作り直す〕") } }, opened: true };
+    // 開くだけの手のあとも、アプリの断りの文だけは渡し続ける（作付や実績はまだ変わっていない）。前の手の書き添えは渡さない
+    return { session: { ...session, pending: { ...chosen.action, text, button: text.includes("作り直す〕") } }, opened: true, notes: session.refusals };
   }
   // 「並べ直す」を開くだけの手（--split-arrange）。窓の操作は、日付を選んだ次の手でまとめて行う（DB はそれまで変わらない）
   if (chosen.action.type === "arrange-pick") {
     const arranging = { ...chosen.action, which: plantingNames(model).get(chosen.action.planting) };
     log.push(`${session.count + 1}. ${arranging.which}の「並べ直す」を開く`);
-    return { session: { ...session, arranging }, opened: true };
+    return { session: { ...session, arranging }, opened: true, notes: session.refusals };
   }
-  // 並べ直さずに閉じる手は、何も変えない（判定では、近づかない手に数える）
+  // 並べ直さずに閉じる手は、何も変えない（判定では、近づかない手に数える）。渡し続けるのは、アプリの断りの文だけ
   if (chosen.action.type === "arrange-cancel") {
     log.push(`${session.count + 1}. 並べ直さずに閉じる`);
-    return { session: { ...session, arranging: null } };
+    return { session: { ...session, arranging: null }, notes: session.refusals };
   }
   if (pending) {
     stats.dialogSteps += 1;
@@ -397,6 +398,7 @@ await runCompare(args, {
   host,
   task: "You operate this farm planning app for a farmer. Choose the single next action that brings the plantings and the work records closer to the goal: the same plantings per bed (crop, planting date, works that match the crop) and the same records for each planting.",
   steps: 40,
+  options: { view: "value", "split-crop": "flag", "split-arrange": "flag", "with-refused": "flag" },
   settings: [`Jev に渡す今の状態は ${{ summary: "要約", list: "作付は要約、実績は一覧の文字", screen: "画面の文字" }[VIEW]}`],
   seed: (seedValue) => {
     const draw = randomTools(seedValue);
