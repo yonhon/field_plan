@@ -12,12 +12,13 @@ export function jevClient(apiKey = process.env.TYPESAFE_API_KEY) {
   if (!apiKey) {
     throw new Error("環境変数 TYPESAFE_API_KEY がありません（docs/development.md の「操作を乱数で選んで流す」）");
   }
+  // ms は、送り直しと、その前の待ちも含めた、1 つの問いに答えが返るまでの時間の合計
   const spent = { calls: 0, inputTokens: 0, ms: 0 };
   // state は画面の要約、task は問い、options は { キー: 候補の文 }。返すのは { choice, confidence, probabilities }
   async function choose(state, task, options) {
     const body = JSON.stringify({ model: MODEL, state, questions: { next: { type: "choice", instructions: { task }, criteria: options } } });
+    const started = Date.now();
     for (let attempt = 0; ; attempt += 1) {
-      const started = Date.now();
       let response;
       try {
         response = await fetch(URL, {

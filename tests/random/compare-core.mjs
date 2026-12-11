@@ -70,7 +70,10 @@ function jevAsker(args, task, { needed = true } = {}) {
       const stateHash = hashOf(state);
       if (replay) {
         const saved = replay.shift();
-        if (!saved || JSON.stringify(saved.options) !== JSON.stringify(options)) {
+        if (!saved) {
+          throw new Error("記録した答えを使い切りました（記録より多く尋ねた。記録のあとに、手の進み方か、流す種・選び方が変わった）");
+        }
+        if (JSON.stringify(saved.options) !== JSON.stringify(options)) {
           throw new Error("記録の候補が、今の画面の候補と違います（記録のあとに、画面か候補の作りが変わった）");
         }
         if (saved.state && saved.state !== stateHash) {
@@ -135,8 +138,11 @@ export function ruleSteps(model, target, { toward, expect, name, cap }) {
 export const newStats = () => ({ steps: 0, selects: 0, judged: 0, reached: false, stuck: false, progress: 0, onRule: 0, massOnProgress: 0 });
 
 // Jev の選んだ手を判定して stats に数える。近づく手は、見込みの状態の score（目的までの遠さ）が今より小さい手。
+// 目的までの遠さは、決まりの手で届くまでの手数か、目的との違いの数（比べのファイルが決める）。決まりの手より遠回りの手は、筋が
+// 通っていても近づく手にならない（docs/ui-brushup.md の「2. 迷った所を数える」）。ruleShape は、選んだ手を決まりの手と同じ形に
+// そろえる（窓の中の手の印を外すなど。決まりの手と同じかを数えるときだけ使う）。
 // 返すのは、近づく手を選んだか（progress）と、見直し候補に出すときの文（出さないときは null）
-export function judgeChoice({ list, chosen, answer, rule, options, model, score, after, stats }) {
+export function judgeChoice({ list, chosen, answer, rule, options, model, score, after, stats, ruleShape = (action) => action }) {
   const base = score(model);
   const good = new Set(
     list
@@ -151,7 +157,7 @@ export function judgeChoice({ list, chosen, answer, rule, options, model, score,
   const progress = good.has(chosen.key);
   stats.judged += 1;
   stats.progress += progress ? 1 : 0;
-  stats.onRule += sameAction(chosen.action, rule) ? 1 : 0;
+  stats.onRule += sameAction(ruleShape(chosen.action), rule) ? 1 : 0;
   stats.massOnProgress += [...good].reduce((sum, key) => sum + (answer.probabilities[key] ?? 0), 0);
   if (progress && top >= UNSURE) {
     return { progress, finding: null };
@@ -269,7 +275,8 @@ const strayText = (strays) =>
 //     直前の手に残す文（既定は chosen.text）、opened は窓や欄を開いただけ（DB は変わらない）、shown はその手で画面に出た文、
 //     notes は次の問いで渡す画面の文（付けなければ空。前の手の文を残すときは、act が自分で返す。2026-12-11 までは、付けないと
 //     前のままで、窓や欄を開くだけの手のあとも前の手の書き添えが渡り続けた）
-//   任意: options（{ 名前: "value" | "optional" | "flag" }。この比べのファイルだけのオプション）、isPick(action)（判定しない、開くだけの手）、ruleOutside（決まりの手が候補になければ、そのまま打つ）、stuck（false なら
+//   任意: options（{ 名前: "value" | "optional" | "flag" }。この比べのファイルだけのオプション）、ruleShape(action)（選んだ手を、
+//     決まりの手と比べる形にする。judgeChoice）、isPick(action)（判定しない、開くだけの手）、ruleOutside（決まりの手が候補になければ、そのまま打つ）、stuck（false なら
 //     行き詰まりで打ち切らない）、place(model, target, notes)（見直し候補の「今: …」の文）、stats()（足す数）、tally(stats, action)
 //     （Jev の選んだ手を数える）、strayKind(model, action)（近づかない手の種類）、rowExtra(stats)（結果の行に足す文）
 export async function runCompare(args, spec) {
@@ -332,6 +339,7 @@ export async function runCompare(args, spec) {
             score: (value) => spec.score(value, target),
             after: (action) => predict(model, action, session.history, spec.expect),
             stats,
+            ruleShape: spec.ruleShape,
           });
           if (!progress && spec.strayKind) {
             const kind = spec.strayKind(model, chosen.action);

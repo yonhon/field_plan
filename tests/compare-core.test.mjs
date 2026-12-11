@@ -83,6 +83,18 @@ test("判定: 近づかない手と、どの手の確率も 0.4 未満の近づ�
   assert.equal(stats.onRule, 1);
 });
 
+test("判定: 選んだ手を ruleShape でそろえてから、決まりの手と同じかを数える（窓の中の手の印を外す）", () => {
+  const list = [{ key: "w1", action: { type: "inc", continued: true } }];
+  const model = { x: 0 };
+  const judge = (ruleShape) => {
+    const stats = newStats();
+    judgeChoice({ list, chosen: list[0], answer: { probabilities: { w1: 1 } }, rule: { type: "inc" }, options: { w1: "上げる" }, model, score: (value) => score(value, { x: 2 }), after: () => ({ x: 1 }), stats, ruleShape });
+    return stats.onRule;
+  };
+  assert.equal(judge(undefined), 0, "そろえなければ、印の分だけ違う手に見える");
+  assert.equal(judge(({ continued, ...action }) => action), 1);
+});
+
 test("見込み: 元に戻すは見本の履歴の前の状態、読み直すは今のまま、見込めない手は null", () => {
   const history = fakeHistory([{ before: { x: 1 }, after: { x: 0 } }]);
   assert.deepEqual(predict({ x: 0 }, { type: "undo" }, history, expect), { x: 1 });
@@ -313,6 +325,17 @@ test("runCompare: 記録の候補が今の候補と違えば、道具の失敗�
     const { lines, exitCode } = await runQuietly({ seeds: "1", drivers: "Jev", replay: file }, fakeSpec([]));
     assert.equal(exitCode, 1);
     assert.match(lines.join("\n"), /テストの道具で失敗: .*記録の候補が、今の画面の候補と違います/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("runCompare: 記録した答えを使い切ったら、使い切ったと言って止める", async () => {
+  const { file, cleanup } = replayFile([{ choice: "a1" }]);
+  try {
+    const { lines, exitCode } = await runQuietly({ seeds: "1", drivers: "Jev", replay: file }, fakeSpec([]));
+    assert.equal(exitCode, 1);
+    assert.match(lines.join("\n"), /テストの道具で失敗: .*記録した答えを使い切りました/);
   } finally {
     cleanup();
   }

@@ -418,6 +418,9 @@ await runCompare(args, {
   // 品目を選ぶだけの手（--split-crop）と「並べ直す」を開くだけの手（--split-arrange）。決まりの手とそろえるため、判定せず、手数からも
   // 上限（--steps）からも外し、手数には添える
   isPick: (action) => action.type === "process-select" || action.type === "arrange-pick",
+  // 窓の中の手（--split-crop）は continued の印を外して、決まりの手（まとめた 1 手）と比べる。前は印のせいで、窓の中で決まりの手と
+  // 同じ手を選んでも数えなかった（2026-12-11 に直した）
+  ruleShape: ({ continued, ...action }) => action,
   // 決まりの手は、まとめた 1 手で動く（--split-crop、--split-arrange でも）。候補にない手（作り直す、日付を決めた並べ直しなど）もそのまま使う
   ruleOutside: SPLIT || SPLIT_ARRANGE,
   place: (model) => `今: ${describe(model)}`,
