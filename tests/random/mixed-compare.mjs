@@ -375,7 +375,7 @@ async function act(page, session, chosen, { log, stats }) {
     stats.dialogSteps += 1;
   }
   const next = await checker.step(page, session, chosen.action, log);
-  // この手で窓に出た文だけ（mixed-checker.mjs の step が返す）。前はログの「    （」の行の最後を拾っていて、文の出ない手のあとも
+  // この手で窓に出た文だけ（mixed-checker.mjs の step が返す。実績の操作では、保存の前に対象の欄に出た書き添えも。2026-12-11 から）。前はログの「    （」の行の最後を拾っていて、文の出ない手のあとも
   // 前の手（最初の作付を作るときを含む）の文や、窓を閉じた知らせ（tools.mjs の settle）を渡していた（2026-12-10 に直した）。
   // 作業を作り直した手とキャンセルした手の書き添え（「作業は前の品目のままです」）は、その手で答えたあとの文で、保存した結果とは
   // 違う（作り直した、または何も保存していない）ので渡さない（planting-compare.mjs と同じく、品目だけ選び直して保存した手でだけ渡す）。

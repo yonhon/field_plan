@@ -283,7 +283,8 @@ export function seenTally(drivers, kindOf = seenKind) {
         const row = counts.get(kind) ?? Object.fromEntries(drivers.map((name) => [name, 0]));
         row[driver] += 1;
         counts.set(kind, row);
-        if (passed.includes(text)) {
+        // Jev に渡す文は、1 手の文をつないだものもある（実績の窓の書き添えなど）ので、含まれていれば渡したとみる
+        if (passed.some((one) => one.includes(text))) {
           passedKinds.add(kind);
         }
       }

@@ -93,10 +93,12 @@ export function mixedChecker({ verbose = false } = {}) {
     if (page.errors.length) {
       fail(`例外: ${page.errors.join(" / ")}`);
     }
-    // note は、この手で窓に出た文（品目を選び直したときの書き添え、作付を消すときの確かめ、アプリの断り）。出なければ null。
+    // note は、この手で窓に出た文（品目を選び直したときの書き添え、作付を消すときの確かめ、アプリの断り。実績の操作では、保存の前に
+    // 対象の欄に出た書き添えと、保存するときの確かめ。2026-12-11 から）。出なければ null。
     // mixed-compare.mjs が、次の問いで Jev に渡す（ログの行を探して拾わない）。seen は、この手で画面に出た文すべて（実績の窓の
     // 書き添え、閉じた知らせを含む。mixed-compare.mjs が数える。Jev には渡さない）
-    return { ...state, now, model: actual, count: state.count + 1, note: note || null, seen: [...(drawn ?? (note ? [note] : [])), ...closed] };
+    const shown = drawn ? drawn.join(" ") : note;
+    return { ...state, now, model: actual, count: state.count + 1, note: shown || null, seen: [...(drawn ?? (note ? [note] : [])), ...closed] };
   },
   record(state, action) {
     const { model } = state;
