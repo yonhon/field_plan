@@ -387,7 +387,15 @@ async function launch({ uuidIds = false } = {}) {
     const data = uuidIds ? withUuids(given) : given;
     const origin = `http://127.0.0.1:${server.address().port}`;
     // 前のテストの画面に残った保存が、入れるデータを上書きしないよう、先にアプリではない画面へ移る
-    await page.send("Page.navigate", { url: `${origin}/config.js` });
+    // 前のテストが窓を閉じた直後だと、アプリが履歴を 1 つ戻している途中で、移るのが取り消される（net::ERR_ABORTED）。
+    // そのときは、戻り終わる（窓の履歴の印が消える）のを待ってから、もう一度移る（2026-12-11。log-dialog.test.mjs を単独で流すと落ちていた）
+    for (let attempt = 1; ; attempt += 1) {
+      const result = await page.send("Page.navigate", { url: `${origin}/config.js` });
+      if (!result.errorText || attempt === 3) {
+        break;
+      }
+      await waitFor(`history.state?.fieldPlanDialog !== true || Boolean(document.querySelector("dialog[open]"))`, "窓を閉じた履歴の戻り");
+    }
     await waitFor(`location.pathname === "/config.js" && document.readyState === "complete"`, "アプリから離れる");
     if (DB_MODE) {
       // 本物の DB: DB の中身を入れ替えてから開き、試しのユーザーでログインする
