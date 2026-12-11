@@ -569,7 +569,7 @@ test("実績を直す: 作付のただ 1 つの記録の日を早めても、そ
 
 // 作付が畝に入る日は最初の実績の日（docs/decisions.md の「作付」）。実績の日を直しても対象の作付はそのまま残り、畝に入る日が変わることを
 // 窓で知らせる。前の作付の実績と重なる日には直せない。新しく入れる窓では、一覧に前の作付が出ているわけを添える（2026-12-11）
-test("実績を直す・入れる: 作付が畝に入る日が前へ動くと知らせ、前の作付の工程作業の実績と重なる日にはできない。残る計画を書き添え、管理作業は了承を得て残す", options, async () => {
+test("実績を直す・入れる: 作付が畝に入る日が前へ動くと知らせ、前の作付より先に畝に入る日にはできない。残る計画を書き添え、管理作業は了承を得て残す", options, async () => {
   const DIALOG = "dialog.log-dialog[open]";
   const data = seed();
   // 畝 1 の試験菜（3/13 定植。10/16 に収穫。収穫の計画は 10/31 まで）のあとに、別の作付（8/22 定植の計画）。
@@ -595,10 +595,10 @@ test("実績を直す・入れる: 作付が畝に入る日が前へ動くと知
   const picked = `JSON.stringify([...document.querySelectorAll('${DIALOG} [data-act="bed"].is-on')].map((chip) => chip.dataset.id))`;
   const text = `document.querySelector("${DIALOG}").textContent`;
 
-  // 10/13 は、前の作付の 10/16 の収穫と重なる。作付は選ばれたままで、保存すると断る
+  // 10/13 は、前の作付（実績は 10/16 の収穫だけなので、10/16 から畝に入る扱い）より先。作付は選ばれたままで、保存すると断る
   await page.setValue(`${DIALOG} [data-f="date"]`, "2026-10-13");
   await page.waitFor(`${picked} === ${JSON.stringify(JSON.stringify([ID.pn]))}`, "別の菜の作付が選ばれたまま");
-  assert.match(await page.run(text), /A 畝1 別の菜を 10\/13（火） から畝に入る扱いにすると、前の作付の 10\/16（金） までの実績と重なるため、この日には直せません。/);
+  assert.match(await page.run(text), /A 畝1 別の菜を 10\/13（火） から畝に入る扱いにすると、同じ畝の前の作付（A 畝1 試験菜。10\/16（金） から）より先に畝に入るため、この日には直せません。/);
   await page.click(`${DIALOG} [data-act="save"]`);
   await page.waitFor(`document.getElementById("logError").textContent.includes("この日には直せません")`, "保存を断る");
   assert.equal(await page.run(`Boolean(document.querySelector("${DIALOG}"))`), true, "窓は開いたまま");
@@ -623,10 +623,53 @@ test("実績を直す・入れる: 作付が畝に入る日が前へ動くと知
   await page.setValue(`${DIALOG} [data-f="date"]`, "2026-10-14");
   await page.setValue(`${DIALOG} [data-f="typeOther"]`, "harvest");
   await page.waitFor(`${text}.includes("A 畝1 の次の作付（別の菜）は、最初の工程作業の実績の日（10/17（土））から畝に入る扱いのため、この日の一覧には前の作付が出ています。")`, "前の作付が出ているわけ");
-  // 工程作業でも、これから畝に入る作付（別の菜）を選べる。10/14 は前の作付の 10/16 の収穫と重なるので、入れられない
+  // 工程作業でも、これから畝に入る作付（別の菜）を選べる。10/14 は前の作付（10/16 から）より先なので、入れられない
   await page.click(`${DIALOG} [data-act="outside"]`);
   await page.click(`${DIALOG} [data-act="bed"][data-id="${ID.pn}"]`);
-  await page.waitFor(`${text}.includes("A 畝1 別の菜を 10/14（水） から畝に入る扱いにすると、前の作付の 10/16（金） までの実績と重なるため、この日には入れられません。")`, "重なるので入れられない");
+  await page.waitFor(`${text}.includes("A 畝1 別の菜を 10/14（水） から畝に入る扱いにすると、同じ畝の前の作付（A 畝1 試験菜。10/16（金） から）より先に畝に入るため、この日には入れられません。")`, "前の作付より先なので入れられない");
+  assert.deepEqual(page.errors, []);
+});
+
+// 前の作付より先の日に、次の作付の工程作業の実績は入れられない（工程の計画で作付を足すときと同じ）。前の作付の実績は、区画を対象に
+// 入れたものも、その日の作付の実績として重なりを見る（工程の計画と、畝をなくすときと同じ。2026-12-11 の見直しで見つけた）
+test("実績を入れる: 前の作付が畝に入る前の日と、前の作付の区画で入れた実績と重なる日には、次の作付の工程作業の実績を入れられない", options, async () => {
+  const DIALOG = "dialog.log-dialog[open]";
+  const data = seed();
+  // 畝 1 の試験菜（3/13 定植の計画）のあとに、別の菜（11/20 定植の計画）。試験菜の 10/16 の収穫は、区画を対象に入れた
+  const work = (id, planting_id, work_type, date) => ({ id, plan_id: ID.p1, block_id: null, planting_id, work_type, seq: 1, plan_start: date, plan_end: date, note: "", batch_id: null, cancelled_on: null, detail: {} });
+  data.plantings.push({ id: ID.pn, plan_id: ID.p1, bed_id: ID.bed1, seq: 2, crop_id: null, crop_name: "別の菜" });
+  data.works = [work(ID.w1, ID.pl1, "plant", "2026-03-13"), work(ID.w2, ID.pn, "plant", "2026-11-20")];
+  data.workLogs = [
+    {
+      id: ID.e1, field_id: ID.f1, date: "2026-10-16", end_date: null, work_type: "harvest", finishes: false, spec: {}, note: "", created_at: AT, inputs: [],
+      targets: [{ id: ID.e1t, log_id: ID.e1, planting_id: null, bed_id: null, block_id: ID.b1, work_id: null, label: "A", crop_name: "", area_m2: 30, spray_l: null }],
+    },
+  ];
+  await page.loadApp(data);
+  await page.openView("today");
+  await page.click('.wt-tab[data-wtab="log"]');
+  await page.click("#logAddBtn");
+  await page.click('dialog.log-dialog [data-act="kind"][data-kind="actual"]');
+  const text = `document.querySelector("${DIALOG}").textContent`;
+
+  // 2/1 は、前の作付（3/13 から）が畝に入る前。別の菜の収穫を、これから畝に入る作付から選んで入れようとしても、入れられない
+  await page.setValue(`${DIALOG} [data-f="date"]`, "2026-02-01");
+  await page.setValue(`${DIALOG} [data-f="typeOther"]`, "harvest");
+  await page.click(`${DIALOG} [data-act="outside"]`);
+  await page.click(`${DIALOG} [data-act="bed"][data-id="${ID.pn}"]`);
+  await page.waitFor(
+    `${text}.includes("A 畝1 別の菜を 2/1（日） から畝に入る扱いにすると、同じ畝の前の作付（A 畝1 試験菜。3/13（金） から）より先に畝に入るため、この日には入れられません。")`,
+    "前の作付より先なので入れられない"
+  );
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`document.getElementById("logError").textContent.includes("この日には入れられません")`, "保存を断る");
+
+  // 10/14 は、試験菜の区画で入れた 10/16 の収穫と重なる
+  await page.setValue(`${DIALOG} [data-f="date"]`, "2026-10-14");
+  await page.waitFor(
+    `${text}.includes("A 畝1 別の菜を 10/14（水） から畝に入る扱いにすると、前の作付の 10/16（金） までの実績と重なるため、この日には入れられません。")`,
+    "区画で入れた前の作付の実績と重なるので入れられない"
+  );
   assert.deepEqual(page.errors, []);
 });
 

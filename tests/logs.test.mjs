@@ -1669,6 +1669,12 @@ test("新しく入れる実績（直す前がない）でも、対象の作付�
   // いまの作付に、最初の実績より前の日の工程作業の実績を入れても、前へ動く（前の作付がなければ重ならない）
   const [first] = run([harvest("p1h", "2026-04-20", "p1")], harvest("p1r", "2026-02-25", "p1", "ridge"));
   assert.deepEqual([first.planting.id, first.from, first.to, first.conflict], ["p1", "2026-04-20", "2026-02-25", null]);
+  // 前の作付 p1（畝立ての計画 3/1）より先の日に入れると、前の作付より先に畝に入るので ahead に返す（入れられない）。3/1 ちょうどは返さない
+  const [ahead] = run([], harvest("n4", "2026-02-01", "p2", "plant"));
+  assert.deepEqual([ahead.to, ahead.conflict, ahead.ahead.map((planting) => planting.id)], ["2026-02-01", null, ["p1"]]);
+  assert.deepEqual(run([], harvest("n4", "2026-03-01", "p2", "plant"))[0].ahead, []);
+  assert.deepEqual(shift.ahead, []);
+  assert.deepEqual(later.ahead, []);
   // 管理作業の実績では動かない
   assert.deepEqual(run([], harvest("n2", "2026-04-25", "p2", "spray")), []);
   // 入れ替わる日ちょうどの管理作業の実績と、区画から写した対象の管理作業の実績は、残るものに数えない

@@ -125,7 +125,7 @@ export function selectable(model, plantingId, date, type) {
 // 記録の日を直せるか（アプリの log-view.js の draftShifts と、logs.js の startShifts）。直しても対象の作付はそのまま残り、直した日も、
 // 収穫なら作付が畝に入る日に数える。窓でその作付を選べる日（直した記録を含めて数える）で、前へ動かしたときは、同じ畝の前の作付の
 // 収穫の記録と重ならない（前の作付の収穫の記録が、新しい切り替わりの日より後にない）こと。前の作付の除草・防除の記録は重なってよい
-// （前の作付の記録として残る。版 5）
+// （前の作付の記録として残る。版 5）。前の作付が畝に入る日より前にもできない
 export function editable(model, record, date) {
   const others = model.records.filter((item) => item.id !== record.id);
   const moved = { ...model, records: [...others, { ...record, date }] };
@@ -138,7 +138,12 @@ export function editable(model, record, date) {
   if (to >= startOf(model, planting)) {
     return true;
   }
-  const earlier = new Set(list.slice(0, list.indexOf(planting)).map((item) => item.id));
+  const before = list.slice(0, list.indexOf(planting));
+  // 前の作付より先に畝に入ることになる日にもできない（logs.js の startShifts の ahead）
+  if (before.some((item) => startOf(model, item) > to)) {
+    return false;
+  }
+  const earlier = new Set(before.map((item) => item.id));
   return !others.some((item) => earlier.has(item.on) && !MANAGEMENT.includes(item.type) && item.date > to);
 }
 

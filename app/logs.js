@@ -62,11 +62,12 @@ export function lateStarts({ plantings, works, logs }, date) {
 
 // 実績を入れる・直すとき、その実績の対象の作付が畝に入る日の変わり方（docs/decisions.md の「作付」）。logs は直している実績を除いた実績、
 // before は直す前の実績（新しく入れるときは null）、after は入れる・直したあとの実績。after で対象にしている作付のうち、
-// 畝に入る日が変わるものを返す: [{ planting, from, to, conflict, plans, later }]。from は before を入れた形（新しく入れるときと、
+// 畝に入る日が変わるものを返す: [{ planting, from, to, conflict, ahead, plans, later }]。from は before を入れた形（新しく入れるときと、
 // before の対象になかった作付は、その実績を足す前）の畝に入る日、to は after を入れた形の畝に入る日。
 // 前へ動くとき（from がないときも）は、同じ畝の前の作付を、畝を to でなくすときと同じに見る（bedRemoval）。
 // conflict は、前の作付の、to より後まで続く工程作業の実績のいちばん遅い終えた日（あれば、前の作付がまだ畝にいる日と重なるので、
-// 入れられない・直せない）。plans は、前の作付の to より後に残る工程作業の計画（実績の窓では取りやめずに書き添える）。
+// 入れられない・直せない）。ahead は、to より後に畝に入る前の作付（あれば、前の作付より先に畝に入ることになるので、入れられない・
+// 直せない。工程の計画で作付を足すときの settlePrevious と同じ）。plans は、前の作付の to より後に残る工程作業の計画（実績の窓では取りやめずに書き添える）。
 // later は、前の作付の to より後の管理作業の実績と計画（了承を得て、前の作付の作業として残す）。
 // 後ろへ動くときは見ない（直す前からの重なりで、直してできたものでない）。
 // 管理作業の実績と、区画から写した対象（from_block）は、plantingStart が数えないので、畝に入る日は変わらない
@@ -84,7 +85,15 @@ export function startShifts({ plantings, works, logs }, before, after) {
     }
     const earlier = plantings.filter((item) => item.bed_id === planting.bed_id && item.seq < planting.seq);
     const removal = !from || to < from ? bedRemoval({ plantings: earlier, works, logs, date: to }) : null;
-    result.push({ planting, from, to, conflict: removal?.last || null, plans: removal?.cancel || [], later: removal?.later || { logs: [], works: [] } });
+    result.push({
+      planting,
+      from,
+      to,
+      conflict: removal?.last || null,
+      ahead: removal?.future || [],
+      plans: removal?.cancel || [],
+      later: removal?.later || { logs: [], works: [] },
+    });
   }
   return result;
 }

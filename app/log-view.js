@@ -3,7 +3,7 @@
 import { WORK_COLORS, WORK_ITEMS, addDays, diffDays, isManagement, localToday, workName } from "./schedule.js";
 import { confirmAction, confirmDelete, notify } from "./dialog.js";
 import { record } from "./journal.js";
-import { AFTER_BED_DAYS, SPEC_FIELDS, blockPlantings, formatAmount, isBlockTarget, lateStarts, logEnd, perHoleScale, perHoleUnit, productAmount, laterText, recordTargetText, specText, splitByArea, startShifts, targetChoices, withBlockShares, workActuals } from "./logs.js";
+import { AFTER_BED_DAYS, SPEC_FIELDS, blockPlantings, formatAmount, isBlockTarget, lateStarts, logEnd, perHoleScale, perHoleUnit, plantingStart, productAmount, laterText, recordTargetText, specText, splitByArea, startShifts, targetChoices, withBlockShares, workActuals } from "./logs.js";
 import * as famic from "./pesticide.js";
 import { draw } from "./draw.js";
 import { holesOf } from "./crops.js";
@@ -650,7 +650,9 @@ function draftShifts(choices) {
   }
   const saved = draft.id ? (state().logs || []).find((log) => log.id === draft.id) || null : null;
   const after = { id: draft.id, date: draft.date, end_date: draft.end_date || null, work_type: draft.work_type, targets: ids.map((id) => ({ planting_id: id })) };
-  return startShifts({ plantings: data.plantings, works: data.works, logs: otherLogs() }, saved, after);
+  // 区画を対象にした記録も、その日の作付に付けた写しで見る（工程の計画と、畝をなくすときと同じ。withBlockShares）
+  const logs = withBlockShares({ ...data, logs: otherLogs() }).logs;
+  return startShifts({ plantings: data.plantings, works: data.works, logs }, saved, after);
 }
 
 // 作付の名前（一覧の名前。一覧になければ品目）
@@ -666,11 +668,19 @@ function plantingLabel(planting, choices) {
 }
 
 // 前の作付の工程作業の実績と重なって、入れられない・直せないときの文。重ならなければ空
+// 前の作付より先に畝に入ることになるときも同じ（logs.js の startShifts の ahead）。両方に当たれば、前の作付より先に入ることを言う
 function shiftError(shift, choices) {
-  return shift.conflict
-    ? `${plantingLabel(shift.planting, choices)}を ${formatDay(shift.to)} から畝に入る扱いにすると、前の作付の ${formatDay(shift.conflict)} までの実績と重なるため、` +
-        `この日には${draft.id ? "直せません" : "入れられません"}。`
-    : "";
+  const label = plantingLabel(shift.planting, choices);
+  const cannot = `この日には${draft.id ? "直せません" : "入れられません"}。`;
+  if (shift.ahead.length) {
+    const logs = otherLogs();
+    const names = shift.ahead.map((planting) => `${plantingLabel(planting, choices)}。${formatDay(plantingStart(planting, data.works, logs))} から`).join("、");
+    return `${label}を ${formatDay(shift.to)} から畝に入る扱いにすると、同じ畝の前の作付（${names}）より先に畝に入るため、${cannot}`;
+  }
+  if (shift.conflict) {
+    return `${label}を ${formatDay(shift.to)} から畝に入る扱いにすると、前の作付の ${formatDay(shift.conflict)} までの実績と重なるため、${cannot}`;
+  }
+  return "";
 }
 
 // 前の作付の管理作業のうち、作付が畝に入る日より後に残るものの文（保存するときに了承を得る）。なければ空
@@ -702,7 +712,7 @@ function startNotes(choices) {
     });
     return [moved, ...plans];
   });
-  const later = laterNote(shifts.filter((shift) => !shift.conflict));
+  const later = laterNote(shifts.filter((shift) => !shift.conflict && !shift.ahead.length));
   if (later) {
     notes.push(later);
   }
