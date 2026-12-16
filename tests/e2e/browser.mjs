@@ -222,7 +222,7 @@ async function launch({ uuidIds = false } = {}) {
   const server = await serveApp();
   const profile = mkdtempSync(join(tmpdir(), "field-plan-e2e-"));
   // --disable-ipc-flooding-protection: Chrome は、履歴の操作（pushState など）を 10 秒に 200 回ほど呼ぶと、それより先を黙って止める。
-  // 乱数のテスト（tests/random/）は 1 手ごとに作付の詳細やタブを何度も開くので、この上限に達し、入力の窓の履歴がずれて、画面の切り替えが
+  // 操作を乱数で選ぶテスト（2026-12 に detour-test に置き換えた）は 1 手ごとに作付の詳細やタブを何度も開くので、この上限に達し、入力の窓の履歴がずれて、画面の切り替えが
   // 1 回読み飛ばされた（2026-12-10）。人の操作では達しないので、テストでは外す
   const chrome = spawn(
     findChrome(),

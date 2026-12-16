@@ -25,14 +25,15 @@ DB の指摘の確かめです（docs/development.md の「Supabase の Advisors
 
 - [ ] `bun x supabase start`（SQL が前回から変わっていれば `bun x supabase db reset` も）のあと、`FIELD_PLAN_E2E_DB=local-supabase` で流せるファイルを流し、結果を `docs/e2e-runs.md` に足す。終えたら `bun x supabase stop`
 
-画面の迷いの確かめです（Jev。`docs/ui-brushup.md`）。
+画面の迷いの確かめです（Jev。`docs/ui-brushup.md`）。キーは流すときだけ渡します。
 
-- [ ] `TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" node tests/random/mixed-compare.mjs --seed 1 --seeds 6 --drivers 決まり,Jev` で流す（要約。費用は 0.02 ドルほど）。キーは流すときだけ渡す
-- [ ] 届いた本数と「Jev の近づかない手の内訳」を `docs/jev-runs.md` に足し、前回の要約の行と比べる。届かない種や近づかない手が目に見えて増えていれば、`docs/ui-brushup.md` の「2. 迷った所を数える」から進める
+- [ ] `TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" npx --prefix tests/detour detour scenario --app tests/detour/app.mjs --runs 3` を、見回しあり（既定）と `--no-look-around` で 1 回ずつ流す（費用は合わせて 0.3 ドルほど）
+- [ ] 目的ごとの届いた回数を `docs/jev-runs.md` に足し、「基準」の同じコマンドの行と比べる。0/3 と 3/3 が入れ替わった目的や、全体で 5 回以上の差があれば、`docs/ui-brushup.md` の「2. 迷った所を数える」から進める
 
-操作を乱数で選んで流すテストの、種を多めに流す確かめです（docs/development.md の「操作を乱数で選んで流す」の「種を多めに流す」）。
+壊れの確かめです（docs/development.md の「detour-test で流す」の「変更に合わせて流すもの」）。
 
-- [ ] `mixed-goal.mjs` を種 1〜20 で流し、`mixed-compare.mjs --seed 1 --seeds 20 --drivers 決まり,でたらめ` を流す（Jev は呼ばない）。落ちた種と「見つかった」は、アプリの不具合か道具の誤りかを確かめ、不具合なら縮めて Issue にする
+- [ ] `npx --prefix tests/detour detour fuzz --app tests/detour/app.mjs --minutes 10` を種 3 本で流す（Jev は呼ばない）
+- [ ] `chaos --runs 3` を流す（キーが要る）。壊れの指摘は、アプリの不具合か道具の誤りかを確かめ、不具合なら Issue を探すか、縮めて Issue にする
 
 日記の写真の確かめです（docs/development.md の「使われていない写真を探す」）。
 

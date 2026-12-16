@@ -613,7 +613,7 @@ function blankInput(kind) {
 }
 
 // 直している記録を除いた記録。作付が畝に入った日は最初の工程作業の記録の日なので、直す前の記録を数えると、その記録の日を早めたとき、
-// 作付がまだ畝に入っていない扱いになり、対象から外れた（2026-12-10。tests/random/mixed-compare.mjs のでたらめの選び方で見つけた）
+// 作付がまだ畝に入っていない扱いになり、対象から外れた（2026-12-10。操作を乱数で選ぶテストの比べで、でたらめの選び方で見つけた。2026-12 に detour-test に置き換えた）
 const otherLogs = () => (state().logs || []).filter((log) => log.id !== draft.id);
 
 // 直している実績を、いまの日と種類で、対象にしていた作付（選んだままのもの）に付けた形。新しく入れる実績と予定では null。
@@ -724,8 +724,7 @@ function startNotes(choices) {
       notes.push(`${bed} の次の作付（${planting.crop_name || "品目なし"}）は、最初の工程作業の実績の日（${formatDay(start)}）から畝に入る扱いのため、この日の一覧には前の作付が出ています。`);
     }
   }
-  // log-start-note は、tests/random/ の比べの道具が、保存の前に出た書き添えを数えるための印（見た目は muted のまま）
-  return notes.map((text) => `<p class="muted log-start-note">${escapeHtml(text)}</p>`).join("");
+  return notes.map((text) => `<p class="muted">${escapeHtml(text)}</p>`).join("");
 }
 
 // 選んでいる対象。品目で選ぶときは畝ごと（まとまりの key 付き）、区画で選ぶときは区画ごと

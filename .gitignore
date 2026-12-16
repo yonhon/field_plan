@@ -31,5 +31,9 @@ mutation/node_modules/
 mutation/report/
 .mutator/
 
+# detour-test の道具と、記録・スクリーンショット（docs/development.md の「detour-test で流す」）
+tests/detour/node_modules/
+tests/detour/runs/
+
 # jev-lint の判定の結果（docs/development.md の「jev-lint」）
 .jev-lint/

@@ -1202,7 +1202,7 @@ export const isBlockTarget = (target) => Boolean(target.block_id) && !target.bed
 // 実績の一覧に出す、記録の対象の文。対象が作付 1 つなら、記録した時点の名前（区画 畝 品目）。その畝に作付が 2 つ以上あれば、
 // 何作目か（工程の計画の窓の見出しと同じ「作付 n」）を添える。plantings は実際に使うプランの作付（分からなければ空の並びを渡し、添えない）。
 // 対象が 2 つ以上か、作付の対象でなければ targetSummary（品目ごとの本数）。同じ品目の作付が並ぶと、品目名だけでは見分けられないため
-// （2026-12-10。tests/random/mixed-compare.mjs で Jev が同じ実績を入れ直した）
+// （2026-12-10。操作を乱数で選ぶテストの比べで、Jev が同じ実績を入れ直した。2026-12 に detour-test に置き換えた）
 export function recordTargetText(targets, plantings) {
   const target = targets.length === 1 && targets[0].planting_id && targets[0].label ? targets[0] : null;
   if (!target) {
