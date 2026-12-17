@@ -493,12 +493,23 @@ test("入力の窓の開き方: どこから開いても、開いた対象が選
   assert.deepEqual(await opened(), { kind: "plan", switchable: false, mode: "crops", blocks: [], beds: 1 });
   await close();
 
-  // 区画の頭の「＋ 作業を入力」（工程の計画で開く）から、実績へ切り替える
+  // 区画の頭の「＋ 作業を入力」（「計画」の表示では工程の計画で開く）から、実績へ切り替える。
+  // 区画の作業が空なら、何の作業か、畝の作業と行った作業の入れ場所も書く（2026-12-18）
   await page.click('#blockHead [data-act="record"]');
+  await page.waitFor(`document.querySelector("${DIALOG} .pe")?.textContent.includes("Aの、畝立ての前までの作業（心土破砕、緑肥など）の計画はまだありません")`, "工程の計画で開く");
+  assert.match(await page.run(`document.querySelector("${DIALOG} .pe").textContent`), /上の「直す相手」で畝を選ぶと出ます。行った作業の記録は、「実績」のタブで入れます。/);
   await page.click(`${DIALOG} [data-act="kind"][data-kind="actual"]`);
   await page.waitFor(`document.querySelector('${DIALOG} [data-act="kind"].is-on')?.dataset.kind === "actual"`, "実績へ切り替える");
   assert.deepEqual(await opened(), { kind: "actual", switchable: true, mode: "blocks", blocks: [ID.b1], beds: 0 });
   await close();
+
+  // 「実績」の表示で区画の頭から開くと、実績のタブで、区画を選んで開く
+  await page.click('#ganttModes [data-gantt-mode="act"]');
+  await page.click('#blockHead [data-act="record"]');
+  await page.waitFor(`document.querySelector('${DIALOG} [data-act="kind"].is-on')?.dataset.kind === "actual"`, "実績のタブで開く");
+  assert.deepEqual(await opened(), { kind: "actual", switchable: true, mode: "blocks", blocks: [ID.b1], beds: 0 });
+  await close();
+  await page.click('#ganttModes [data-gantt-mode="plan"]');
   assert.deepEqual(page.errors, []);
 });
 

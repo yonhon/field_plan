@@ -1150,8 +1150,10 @@ function onClick(event) {
   } else if (act === "forecast") {
     openLogEditor(null, { plantingId: t.id, tab: "forecast" });
   } else if (act === "record") {
-    // 区画からは工程の計画のタブで、作付からは実績のタブで開く
-    openLogEditor(null, t.kind === "block" ? { blockId: t.id, tab: "process" } : { plantingId: t.id });
+    // 作付からは実績のタブで開く。区画からは、日程の表示に合わせる: 「計画」を見ているときは工程の計画のタブ、
+    // 「実績」「計画と実績」を見ているときは実績のタブ（区画を対象に入れる）。実績の表示で押しても工程の計画で開き、
+    // 区画の作業（畝立ての前）を直す所に迷い込んでいた（detour-test の g3。2026-12-18）
+    openLogEditor(null, t.kind !== "block" ? { plantingId: t.id } : ganttMode() === "plan" ? { blockId: t.id, tab: "process" } : { blockId: t.id });
   } else if (act === "reschedule") {
     reschedule(t);
   }

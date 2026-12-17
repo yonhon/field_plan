@@ -291,8 +291,18 @@ function rebuildPlanting(owner) {
 
 function cardsHtml(owner, problems) {
   const works = worksOf(owner);
+  // 空のときは、何の作業の計画かと、ほかの作業の入れ場所も書く。区画の作業が空なだけなのに「作業がない」とだけ出し、
+  // 畝の作付の作業（収穫など）を記録したい人を、計画の作業を足す方へ誘っていた（detour-test の g3。2026-12-18）
   if (!works.length) {
-    return `<p class="muted">作業がまだありません。${kindOf(owner) === "block" ? "ひな形から作るか、" : ""}「＋ 作業を追加」で足してください。</p>`;
+    const elsewhere = "行った作業の記録は、「実績」のタブで入れます。";
+    if (kindOf(owner) === "block") {
+      const name = state().blocks.find((block) => block.id === owner.block_id)?.name || "この区画";
+      return (
+        `<p class="muted">${escapeHtml(name)}の、畝立ての前までの作業（心土破砕、緑肥など）の計画はまだありません。ひな形から作るか、「＋ 作業を追加」で足してください。` +
+        `畝の作付の作業（定植、収穫など）は、上の「直す相手」で畝を選ぶと出ます。${elsewhere}</p>`
+      );
+    }
+    return `<p class="muted">この作付の作業の計画はまだありません。「＋ 作業を追加」で足してください。${elsewhere}</p>`;
   }
   const actuals = isActivePlan() ? currentActuals() : new Map();
   const groups = [kindOf(owner), kindOf(owner) === "block" ? "bed" : "block"];
