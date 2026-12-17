@@ -63,6 +63,11 @@ const ignored = new Set(); // 履歴を空にした操作の ID。そのあと�
 const settingsOps = new Set(); // 圃場の設定の窓の保存の操作の ID。圃場の操作で、開いているプランによらず戻せる
 let busy = false;
 
+// 元に戻す・やり直すの途中か。そのあいだの書き込みは履歴に積まない（written）ので、人の操作は app.js が止める。
+// 止めないと、戻す前にその操作の画面へ移るあいだに押した操作が、履歴に入らずに行を変え、
+// 戻すときに「ほかの画面や端末で、あとから変わっている」と断られた（#20）
+export const undoing = () => busy;
+
 // 文字を打っている途中か。そのあいだは、ブラウザーの入力欄の「元に戻す」に任せる
 function typing() {
   const element = document.activeElement;

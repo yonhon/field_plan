@@ -246,3 +246,44 @@ test("台帳: 肥料の窒素・リン酸・カリの欄は空にできない。
   assert.equal((await page.saved()).fertilizers.find((row) => row.id === ID.fe1).n_pct, 10);
   assert.deepEqual(page.errors, []);
 });
+
+// 大きすぎる日数で日付を足すと、日程などの画面が例外になった（#18）。日数の欄は 3650 日まで。超えたら知らせて、元の値に戻す
+test("台帳: 品目の日数と、工程作業の日数・あける日数は 3650 日まで。超えると知らせて、保存せずに元の値に戻す", options, async () => {
+  await page.loadApp(seed());
+  await page.openView("master");
+  const change = (selector, value) =>
+    page.run(`(() => { const el = document.querySelector('${selector}'); el.value = "${value}"; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  const noticed = async (text) => {
+    await page.waitFor(`document.querySelector("dialog.notice[open] .notice-text")?.textContent === "${text}"`, text);
+    await page.click('dialog.notice[open] [data-action="close"]');
+  };
+
+  await page.click('[data-mastertab="crops"]');
+  await openOn("crops");
+  const GROW = `#cropTable tr[data-id="${ID.c1}"] [data-field="grow_days"]`;
+  await clearStatus();
+  await change(GROW, "99999999");
+  await noticed("0 から 3650 までの日数を入れてください。");
+  assert.equal(await page.run(`document.querySelector('${GROW}').value`), "", "元の値に戻る");
+  assert.equal(await page.run(`document.getElementById("saveStatus").textContent`), "", "保存は送らない");
+  await change(GROW, "3650");
+  await saved();
+  assert.equal((await page.saved()).crops.find((row) => row.id === ID.c1).grow_days, 3650, "上限ちょうどは入る");
+
+  await page.click('[data-mastertab="work-days"]');
+  await openOn("work-days");
+  const DAYS = '#typeRows tr[data-code="ridge"] [data-field="default_days"]';
+  const GAP = '#typeRows tr[data-code="ridge"] [data-field="min_gap_days"]';
+  const before = await page.run(`document.querySelector('${DAYS}').value`);
+  await change(DAYS, "999999999");
+  await noticed("1 から 3650 までの日数を入れてください。");
+  assert.equal(await page.run(`document.querySelector('${DAYS}').value`), before, "元の値に戻る");
+  await change(DAYS, "0");
+  await noticed("1 から 3650 までの日数を入れてください。");
+  await change(GAP, "3651");
+  await noticed("0 から 3650 までの日数を入れてください。");
+  // ローカルの保存は、作業の種類を直すまで行を持たない。本物の DB は、初めの行を持つ
+  const ridge = (await page.saved()).workTypes?.find((type) => type.code === "ridge");
+  assert.ok(!ridge || (String(ridge.default_days) === before && ridge.min_gap_days < 3651), "作業の種類は保存していない");
+  assert.deepEqual(page.errors, []);
+});

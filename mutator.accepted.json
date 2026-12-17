@@ -47,6 +47,10 @@
     "reason": "等価: DEFAULT_WORK_TYPES は書いた順がもう sort の順なので、並べ替えを外しても並びは変わらない",
     "where": "app/schedule.js:6:35 [ { code: \"subsoil\", label: \"心土破砕\", sort: 10, default_days:… -> [ { code: \"subsoil\", label: \"心土破砕\", sort: 10, default_days:…"
   },
+  "1ghoo2ti61g": {
+    "reason": "等価: dateError の start && end は、なくても結果が同じ。開始日がなく終了日がある日付は、その前の if で返す。終了日がないときは end < start が null < \"YYYY-MM-DD\" で false になる",
+    "where": "app/schedule.js:179:7 start && end -> (start || end)"
+  },
   "1gvdqqvc7ub": {
     "reason": "等価: 空白を除いたあとの文には改行がないので、\\(.* は $ を付けなくても末尾まで取る",
     "where": "app/logs.js:571:14 /\\(.*$/ -> /\\(.*/"
@@ -270,6 +274,10 @@
   "ulkpcodwfs": {
     "reason": "あとでできる畝を探すのは、その日にある畝がないときだけ。始まる日がその日と同じ畝は、その日にある畝に入るので、> と >= で結果は変わらない",
     "where": "app/logs.js:79:54 bed.start_date > date -> bed.start_date >= date"
+  },
+  "v4zmflwmxn": {
+    "reason": "等価: dateError の start && end は、なくても結果が同じ。開始日がなく終了日がある日付は、その前の if で返す。終了日がないときは end < start が null < \"YYYY-MM-DD\" で false になる",
+    "where": "app/schedule.js:179:7 start && end -> true"
   },
   "v703v58t9m": {
     "reason": "等価: log.targets がないときの予備 [] を文字の並びに変えても、文字には planting_id がないので、すぐ後の filter で除かれる",

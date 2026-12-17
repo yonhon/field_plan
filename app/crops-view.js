@@ -8,6 +8,7 @@ import { CLOSE_ICON, PLUS_ICON } from "./icons.js";
 import { rankMarketItems } from "./revenue.js";
 import { loadMarket, marketItems } from "./revenue-view.js";
 import { nextSort, orderRows } from "./table-sort.js";
+import { MAX_DAYS } from "./schedule.js";
 
 const $ = (id) => document.getElementById(id);
 // [列の名前, 見出し, 入力の種類]。int は整数、number は小数、check はチェック、fertilizer は肥料の選択
@@ -23,8 +24,9 @@ const CROP_FIELDS = [
   ["mulch", "マルチ", "check"],
   ["n_kg_per_10a", "窒素（kg/10a）", "number"],
   ["fertilizer_id", "肥料", "fertilizer"],
-  ["grow_days", "定植・播種から収穫開始まで（日）", "int"],
-  ["harvest_days", "収穫の日数", "int"],
+  // "days" は日数の欄。整数で、上限は MAX_DAYS（大きすぎる日数で日付を足すと例外になる。#18）
+  ["grow_days", "定植・播種から収穫開始まで（日）", "days"],
+  ["harvest_days", "収穫の日数", "days"],
   // 収量と売上の見込み（revenue.js）。作付の値（「工程の計画」で入れる）があれば、そちらを使う
   ["yield_kg_per_10a", "収量（kg/10a）", "number"],
   ["yield_g_per_plant", "収量（g/株）", "number"],
@@ -127,8 +129,8 @@ function cell(row, [key, , kind]) {
       `<span class="cell-value">${escapeHtml(value || "")}</span>`
     );
   }
-  const max = kind === "pct" ? ' max="100"' : "";
-  return `<input type="number" min="0"${max} step="${kind === "int" ? 1 : "any"}" data-field="${key}" value="${value ?? ""}" />`;
+  const max = kind === "pct" ? ' max="100"' : kind === "days" ? ` max="${MAX_DAYS}"` : "";
+  return `<input type="number" min="0"${max} step="${kind === "int" || kind === "days" ? 1 : "any"}" data-field="${key}" value="${value ?? ""}" />`;
 }
 
 // 並べ替えに使う値。肥料の列は、選んだ肥料の銘柄で並べる
@@ -185,10 +187,10 @@ function parse(input, kind) {
     return null;
   }
   const value = Number(input.value);
-  if (kind === "pct" && value > 100) {
+  if ((kind === "pct" && value > 100) || (kind === "days" && value > MAX_DAYS)) {
     return undefined;
   }
-  return Number.isFinite(value) && value >= 0 ? (kind === "int" ? Math.round(value) : value) : undefined;
+  return Number.isFinite(value) && value >= 0 ? (kind === "int" || kind === "days" ? Math.round(value) : value) : undefined;
 }
 
 function unusedName(rows, base) {
@@ -243,7 +245,7 @@ function bind(tableId, storeTable, fields, rowsOf, afterDelete) {
     }
     const value = parse(event.target, field[2]);
     if (value === undefined || (field[0] === "name" && !value) || (field[3] && value === null)) {
-      notify(field[0] === "name" ? "名前を入れてください。" : value === null ? "数を入れてください。" : field[2] === "pct" ? "0 から 100 までの数を入れてください。" : "0 以上の数を入れてください。");
+      notify(field[0] === "name" ? "名前を入れてください。" : value === null ? "数を入れてください。" : field[2] === "pct" ? "0 から 100 までの数を入れてください。" : field[2] === "days" ? `0 から ${MAX_DAYS} までの日数を入れてください。` : "0 以上の数を入れてください。");
       renderCrops();
       return;
     }

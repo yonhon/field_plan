@@ -184,6 +184,24 @@ test("strict では、not null の列に null を入れる行を 23502 で断る
   assert.equal((await store.list("works", "p1")).length, 0);
 });
 
+test("strict では、DB の check 制約に触れる行を 23514 で断る: 片方だけの日付、前後が逆の日付、範囲を外れた日数（#17、#18）", async () => {
+  const store = createLocalStore({ strict: true });
+  await assert.rejects(store.upsert("works", [{ ...work, plan_start: null, plan_end: "2026-11-20" }]), { code: "23514", message: /works_plan_dates_paired/ });
+  await assert.rejects(store.upsert("works", [{ ...work, plan_start: "2026-11-20", plan_end: null }]), { code: "23514", message: /works_plan_dates_paired/ });
+  await assert.rejects(store.upsert("works", [{ ...work, plan_start: "2026-11-21", plan_end: "2026-11-20" }]), { code: "23514", message: /works_plan_dates_ordered/ });
+  await assert.rejects(store.saveWorkType({ code: "ridge", label: "畝立て", sort: 1, default_days: 3651, min_gap_days: 0 }), { code: "23514", message: /work_types_default_days_range/ });
+  await assert.rejects(store.saveWorkType({ code: "ridge", label: "畝立て", sort: 1, default_days: 0, min_gap_days: 0 }), { code: "23514", message: /work_types_default_days_range/ });
+  await assert.rejects(store.saveWorkType({ code: "ridge", label: "畝立て", sort: 1, default_days: 1, min_gap_days: 99999999 }), { code: "23514", message: /work_types_min_gap_days_range/ });
+  await assert.rejects(store.upsert("crops", [{ id: "c1", name: "試験菜", grow_days: 99999999 }]), { code: "23514", message: /crops_grow_days_range/ });
+  await assert.rejects(store.upsert("crops", [{ id: "c1", name: "試験菜", harvest_days: -1 }]), { code: "23514", message: /crops_harvest_days_range/ });
+  assert.equal((await store.list("works", "p1")).length, 0);
+  // 両方の日付、両方空、同じ日、上限ちょうどの日数、空の日数は入る
+  await store.upsert("works", [{ ...work, plan_start: "2026-11-20", plan_end: "2026-11-20" }, { ...work, id: "w2", plan_start: null, plan_end: null }]);
+  await store.saveWorkType({ code: "ridge", label: "畝立て", sort: 1, default_days: 3650, min_gap_days: 0 });
+  await store.upsert("crops", [{ id: "c1", name: "試験菜", grow_days: 3650, harvest_days: null }]);
+  assert.equal((await store.list("works", "p1")).length, 2);
+});
+
 test("strict では、新しい行に既定値のない not null の列がなければ断る。前からある行や既定値のある列は、なくてよい", async () => {
   const store = createLocalStore({ strict: true });
   const noType = { ...work, work_type: undefined }; // 列を送らない

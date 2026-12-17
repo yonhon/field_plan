@@ -6,6 +6,37 @@ import { escapeHtml } from "./html.js";
 
 let box = null;
 
+// 開いているお知らせと確かめの窓（開いた順）。入力の窓を開いているときにブラウザーの「戻る」を押すと、
+// 入力の窓を閉じる前に、いちばん上のこの窓だけを閉じる（log-view.js の handleLogDialogPop。
+// 閉じるときの確かめを重ねると、入力の窓が閉じたあとに下の確かめが残り、押すと例外になった。#16、#19）
+const stack = [];
+
+// 窓を開いて、stack に入れる。閉じたら外す
+export function showOnTop(dialog) {
+  stack.push(dialog);
+  dialog.addEventListener(
+    "close",
+    () => {
+      const index = stack.indexOf(dialog);
+      if (index >= 0) {
+        stack.splice(index, 1);
+      }
+    },
+    { once: true }
+  );
+  dialog.showModal();
+}
+
+// いちばん上のお知らせか確かめの窓を、キャンセルとして閉じる（確かめの答えは、Esc で閉じたときと同じ）。閉じたら true
+export function closeTopDialog() {
+  const top = stack.at(-1);
+  if (!top) {
+    return false;
+  }
+  top.close();
+  return true;
+}
+
 function build() {
   box = document.createElement("dialog");
   box.className = "notice";
@@ -46,7 +77,7 @@ export function notify(message) {
   text.textContent = box.open ? `${text.textContent}\n\n${message}` : message;
   box.querySelector('[data-action="copy"]').textContent = "文をコピー";
   if (!box.open) {
-    box.showModal();
+    showOnTop(box);
   }
 }
 
@@ -90,7 +121,7 @@ export function chooseAction({ message, choices }) {
       dialog.remove();
       resolve(chosen);
     });
-    dialog.showModal();
+    showOnTop(dialog);
     dialog.querySelector("[data-action]").focus();
   });
 }
@@ -124,7 +155,7 @@ export function confirmAction({ message, name = "", action, cancel = "キャン�
       dialog.remove();
       resolve(dialog.returnValue === "delete");
     });
-    dialog.showModal();
+    showOnTop(dialog);
     dialog.querySelector('[data-action="cancel"]').focus();
   });
 }
@@ -163,7 +194,7 @@ export function askDate({ message, name = "", value, action, cancel = "キャン
       dialog.remove();
       resolve(chosen);
     });
-    dialog.showModal();
+    showOnTop(dialog);
     input.focus();
   });
 }

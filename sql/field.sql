@@ -543,6 +543,23 @@ update field.app_compat set min_version = 4 where min_version < 4;
 -- 版 4 の画面は、管理作業の記録でも作付を切り替え、育苗の播種を工程の計画に出すので、記録の付け先が版 5 と食い違う。
 -- 上の作業の種類を直してから版 5 の画面を公開し、開いている古い画面を閉じたあとで流す
 update field.app_compat set min_version = 5 where min_version < 5;
+-- 版 6: 作業の計画の日付は、両方あるか両方空で、終了日が開始日より前にならない（開始日だけは、画面が 1 日の作業にして保存する）。
+-- 台帳の日数は 0（作業の種類の日数は 1）から 3650 日まで（app/schedule.js の MAX_DAYS。大きすぎる日数で日付を足すと、画面が例外になる）。
+-- 版 5 の画面は、片方だけの日付や大きすぎる日数を保存できてしまい、日程などの画面が落ちる。
+-- 版 6 の画面を公開し、開いている古い画面を閉じたあとで流す（2026-12-17 の本番に、制約に触れる行はなかった）
+alter table field.works drop constraint if exists works_plan_dates_paired;
+alter table field.works add constraint works_plan_dates_paired check ((plan_start is null) = (plan_end is null));
+alter table field.works drop constraint if exists works_plan_dates_ordered;
+alter table field.works add constraint works_plan_dates_ordered check (plan_start <= plan_end);
+alter table field.work_types drop constraint if exists work_types_default_days_range;
+alter table field.work_types add constraint work_types_default_days_range check (default_days between 1 and 3650);
+alter table field.work_types drop constraint if exists work_types_min_gap_days_range;
+alter table field.work_types add constraint work_types_min_gap_days_range check (min_gap_days between 0 and 3650);
+alter table field.crops drop constraint if exists crops_grow_days_range;
+alter table field.crops add constraint crops_grow_days_range check (grow_days between 0 and 3650);
+alter table field.crops drop constraint if exists crops_harvest_days_range;
+alter table field.crops add constraint crops_harvest_days_range check (harvest_days between 0 and 3650);
+update field.app_compat set min_version = 6 where min_version < 6;
 
 -- 圃場ごとだったころのメモの表。中身を dev_notes に写したあと、2026-10-24 に消した
 drop table if exists field.day_notes;

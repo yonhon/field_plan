@@ -7,7 +7,7 @@ import { record } from "./journal.js";
 import { openLogEditor, openPlanEditor, revertWorks, uncancelWork } from "./log-view.js";
 import { compressedAxis, cropDiffText, dayGap, firstHarvestDay, logEnd, shiftAfterActual, specText, usageTable, withBlockShares } from "./logs.js";
 import { NOTICE_URL, famicEnabled, ingredientIconsHtml, inputHtml, nameHtml } from "./pesticide.js";
-import { WORK_COLORS, addDays, diffDays, existsOn, harvestEnd, isManagement, localToday, workName } from "./schedule.js";
+import { WORK_COLORS, addDays, dateError, diffDays, existsOn, harvestEnd, isManagement, localToday, settleDates, workName } from "./schedule.js";
 import { polygonArea } from "./geometry.js";
 import { ICON_LABELS, accumulate, addTwoWeek, fetchAreas, fetchStations, parseForecast, weatherIcon } from "./weather.js";
 import { officeForecast, weatherSettings } from "./weather-view.js";
@@ -982,11 +982,12 @@ function openWorkPlanEditor(work, t = target) {
     if (action === "cancel") {
       box.close();
     } else if (action === "save") {
-      const start = field("start").value || null;
-      const end = field("end").value || start;
+      // 開始日だけなら 1 日の作業にする。終了日だけと、終了日が開始日より前は保存しない（schedule.js の settleDates、dateError）
+      const { plan_start: start, plan_end: end } = settleDates(field("start").value, field("end").value);
       const note = field("note").value.trim();
-      if (start && end < start) {
-        field("error").textContent = "終了日は、開始日より後の日にしてください。";
+      const invalid = dateError(start, end);
+      if (invalid) {
+        field("error").textContent = invalid;
         return;
       }
       const before = { plan_start: work.plan_start, plan_end: work.plan_end, note: work.note };
@@ -996,7 +997,7 @@ function openWorkPlanEditor(work, t = target) {
         box.close();
         return;
       }
-      Object.assign(work, { plan_start: start, plan_end: start ? end : null, note });
+      Object.assign(work, { plan_start: start, plan_end: end, note });
       try {
         await state().store.upsert("works", [work]);
         if (dated) {

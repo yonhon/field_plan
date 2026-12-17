@@ -13,6 +13,11 @@ let ctx = null; // { state, persist, sendPendingSaves, refresh }
 let fd = null;
 
 const state = () => ctx.state;
+
+// 入力の窓を閉じたとき（log-view.js）。書きかけを捨てる。確かめを待つあいだに閉じたかを、fd が替わったかで見る
+export function endForecast() {
+  fd = null;
+}
 const bySeq = (a, b) => a.seq - b.seq;
 
 // [列の名前, 見出し, 単位]
@@ -302,7 +307,13 @@ export function forecastClick(event, rerender) {
 }
 
 async function deleteEntry(entry, rerender) {
+  const before = fd;
   if (!(await confirmDelete("この見込みの記録を削除します。", `${shortDay(entry.set_on)} の記録（${changedText(entry) || "値なし"}）`))) {
+    return;
+  }
+  // 確かめを待つあいだに入力の窓が閉じていたら、消さない（#19）
+  if (fd !== before) {
+    notify("入力の窓が閉じたので、削除しませんでした。");
     return;
   }
   const s = state();
@@ -313,6 +324,9 @@ async function deleteEntry(entry, rerender) {
     fd.editing = null;
     fd.edit = null;
   }
-  rerender();
+  // 保存を待つあいだに入力の窓が閉じていたら、窓は描かない（ほかの画面は描き直す）
+  if (fd === before) {
+    rerender();
+  }
   ctx.refresh();
 }

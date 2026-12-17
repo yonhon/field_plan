@@ -256,6 +256,36 @@ test("作付の詳細で計画の日付を直し、別の画面で元に戻す�
   assert.deepEqual(page.errors, []);
 });
 
+// 片方だけの日付の作業は、日程などの画面を落とした（#15、#17）。開始日だけは 1 日の作業にし、終了日だけと前後が逆は保存しない
+test("作付の詳細の「計画を直す」: 終了日だけと、終了日が開始日より前は保存しない。開始日だけは 1 日の作業にする", options, async () => {
+  await page.loadApp(seed());
+  await openFromMap(ID.pl1);
+  await page.waitFor(`location.hash === "#detail/planting/${ID.pl1}" && !document.getElementById("plantingView").hidden`, "作付の詳細が開く");
+  const fill = (key, value) => page.run(`(() => { const input = document.querySelector('dialog.plan-edit [data-k="${key}"]'); input.value = "${value}"; })()`);
+  const before = (await page.saved()).works.find((work) => work.id === ID["w-pl1"]);
+  await page.click(`[data-plan-edit="${ID["w-pl1"]}"]`);
+  await page.waitFor(`Boolean(document.querySelector("dialog.plan-edit[open]"))`, "計画を直す窓");
+
+  await fill("start", "");
+  await fill("end", "2026-10-20");
+  await page.click('dialog.plan-edit [data-action="save"]');
+  await page.waitFor(`document.querySelector('dialog.plan-edit [data-k="error"]').textContent === "開始日を入れてください。"`, "終了日だけは止める");
+  await fill("start", "2026-10-21");
+  await page.click('dialog.plan-edit [data-action="save"]');
+  await page.waitFor(`document.querySelector('dialog.plan-edit [data-k="error"]').textContent === "終了日は、開始日より後の日にしてください。"`, "前後が逆は止める");
+  assert.ok(await page.run(`Boolean(document.querySelector("dialog.plan-edit[open]"))`), "窓は開いたまま");
+  const kept = (await page.saved()).works.find((work) => work.id === ID["w-pl1"]);
+  assert.deepEqual([kept.plan_start, kept.plan_end], [before.plan_start, before.plan_end], "保存していない");
+
+  await fill("end", "");
+  await page.click('dialog.plan-edit [data-action="save"]');
+  await page.waitSaved((data) => {
+    const work = data.works.find((item) => item.id === ID["w-pl1"]);
+    return work.plan_start === "2026-10-21" && work.plan_end === "2026-10-21";
+  }, "開始日だけは 1 日の作業として保存");
+  assert.deepEqual(page.errors, []);
+});
+
 const savedLogs = async () => (await page.saved()).workLogs;
 
 test("作付の詳細の「計画に戻す」: つながった実績を消して未完了に戻し、元に戻すで実績が戻る", options, async () => {

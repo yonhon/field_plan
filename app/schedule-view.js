@@ -8,6 +8,7 @@ import {
   dueWorks,
   existsOn,
   GANTT_RANGES,
+  MAX_DAYS,
   dayWidth,
   ganttWindow,
   isManagement,
@@ -101,7 +102,11 @@ function fullDay(iso) {
   return `${Number(iso.slice(0, 4))}/${formatDay(iso)}`;
 }
 
+// 片方だけの日付は保存できない（schedule.js の dateError）が、端末に残った古いデータで来ても落ちないように、日付なしとして出す
 function formatRange(work) {
+  if (!work.plan_start || !work.plan_end) {
+    return "日付なし";
+  }
   return work.plan_start === work.plan_end ? formatDay(work.plan_start) : `${formatDay(work.plan_start)}〜${formatDay(work.plan_end)}`;
 }
 
@@ -121,7 +126,9 @@ function placeOf(work) {
 // 保存の返事を待つあいだは、工程表などの書き換えの操作を止める（state().scheduleSaving。止めるのは app.js の SAVE_GUARDED）。
 // 前の変更が保存できなかったのに、その上で次の変更をしてしまわないように。
 // 成功したら描き直さない（画面はもう変えたあとの内容）。失敗したら、DB から読み直して、画面を保存されている内容に戻す。
-// redraw は、action のすぐあとに描く関数。入力の窓の「工程の計画」の保存は、作付の詳細なども描き直す（process-editor.js の saveProcess）
+// redraw は、action のすぐあとに描く関数。入力の窓の「工程の計画」の保存は、作付の詳細なども描き直す（process-editor.js の saveProcess）。
+// 描き直しが例外を投げても、保存の失敗とはしない（保存は送ってあり、DB から読み直すと保存した内容がそのまま戻る。#15）。
+// 保存を待ってから、描き直せなかったことを知らせ、その例外を投げ直す
 let saving = 0;
 
 function setSaving(change) {
@@ -133,11 +140,16 @@ function setSaving(change) {
 export async function runScheduleSave(action, redraw = renderSchedule) {
   ctx.setStatus("保存中…");
   setSaving(1);
+  let drawError = null;
   try {
     const pending = action();
-    redraw();
+    try {
+      redraw();
+    } catch (error) {
+      drawError = error;
+    }
     await pending;
-    ctx.setStatus("保存しました");
+    ctx.setStatus(drawError ? `保存しましたが、画面を描き直せませんでした: ${drawError.message}` : "保存しました");
   } catch (error) {
     ctx.setStatus(`保存に失敗しました: ${error.message}`);
     notify(`保存できませんでした。画面を、保存されている内容に戻します。
@@ -145,6 +157,9 @@ ${error.message}`);
     await ctx.restoreFromDb();
   } finally {
     setSaving(-1);
+  }
+  if (drawError) {
+    throw drawError;
   }
 }
 
@@ -967,8 +982,8 @@ export function renderTypes() {
       .workTypes.map(
         (type) =>
           `<tr data-code="${type.code}"><td><span class="swatch" style="background:${TYPE_COLORS[type.code] || "#888"}"></span>${escapeHtml(type.label)}</td>` +
-          `<td><input type="number" min="1" data-field="default_days" value="${type.default_days}" /></td>` +
-          `<td><input type="number" min="0" data-field="min_gap_days" value="${type.min_gap_days}" /></td></tr>`
+          `<td><input type="number" min="1" max="${MAX_DAYS}" data-field="default_days" value="${type.default_days}" /></td>` +
+          `<td><input type="number" min="0" max="${MAX_DAYS}" data-field="min_gap_days" value="${type.min_gap_days}" /></td></tr>`
       )
       .join("")
   );
@@ -1597,20 +1612,27 @@ export function initSchedule(context) {
   });
   $("typeRows").addEventListener("change", (event) => {
     const row = event.target.closest("tr[data-code]");
-    const value = Number(event.target.value);
-    if (!row || !Number.isFinite(value) || value < 0) {
+    if (!row) {
+      return;
+    }
+    // 日数は 1（あける日数は 0）から MAX_DAYS まで。外れたら保存せず、元の値に戻す（大きすぎる日数で日付を足すと例外になる。#18）
+    const min = event.target.dataset.field === "default_days" ? 1 : 0;
+    const value = event.target.value.trim() === "" ? NaN : Math.round(Number(event.target.value));
+    if (!Number.isFinite(value) || value < min || value > MAX_DAYS) {
+      notify(`${min} から ${MAX_DAYS} までの日数を入れてください。`);
+      renderTypes();
       return;
     }
     const type = typeOf(row.dataset.code);
     const was = type[event.target.dataset.field];
-    type[event.target.dataset.field] = Math.round(value);
+    type[event.target.dataset.field] = value;
     record({
       kind: `type.${event.target.dataset.field}`,
       target: ["type", null],
       plan: false,
       text: `作業の種類「${type.label}」の${event.target.dataset.field === "default_days" ? "かかる日数" : "あとにあける日数"}の目安を変更`,
       before: `${was} 日`,
-      after: `${Math.round(value)} 日`,
+      after: `${value} 日`,
     });
     runScheduleSave(() => store().saveWorkType(type));
   });

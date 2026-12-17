@@ -1,7 +1,7 @@
 // データの読み書き。通常は Supabase の field スキーマ。
 // URL に ?local=1 を付けると、DB を使わずにこのブラウザーの中だけに保存する（動作確認用）。
 // さらに &strict=1 を付けると、保存の遅れと外部キーを DB に近づける。
-import { DEFAULT_WORK_TYPES } from "./schedule.js";
+import { DEFAULT_WORK_TYPES, MAX_DAYS } from "./schedule.js";
 import { isBlockTarget } from "./logs.js";
 import { uploadWithProgress } from "./upload.js";
 import { pathKey, photoNames, pickLabels, renameTagKeys, renamedHeadings } from "./diary.js";
@@ -20,7 +20,7 @@ const LOCAL_TAG_NAMES = {
 };
 // この画面の版。DB の field.app_compat の min_version より古ければ、起動のときに新しい版を読み込み直す。
 // 古い画面では正しく書けない形に DB を変えるときに 1 つ上げ、DB の min_version も同じ値にする（sql/field.sql）
-export const APP_VERSION = 5;
+export const APP_VERSION = 6;
 const LOCAL_KEY = "field_plan_local";
 
 // 下絵の署名付き URL。発行のたびに URL が変わると、ブラウザーのキャッシュが効かず、起動のたびに画像全体を読み直す。
@@ -98,7 +98,8 @@ const auditView = (data) =>
 // strict のローカルの保存。ふつうのローカルの保存はすぐ終わり、行のつながりも確かめないので、保存の順序の誤りが出ない。
 // 親の表ほど保存を遅くし（delay × STRICT_DELAY_MS）、親の保存を待たない書き方が必ず失敗するようにする。
 // parents は [親の表, 親を指す列]。親のない行は、DB と同じ 23503 で断る。
-// not null の列（NOT_NULL）に null を入れる行も、DB と同じ 23502 で断る（strictNotNull。どの表の書き込みでも確かめる）
+// not null の列（NOT_NULL）に null を入れる行も、DB と同じ 23502 で断る（strictNotNull。どの表の書き込みでも確かめる）。
+// DB の check 制約のうち、画面の確かめをすり抜けると困るもの（CHECKS）に触れる行も、DB と同じ 23514 で断る
 const STRICT_DELAY_MS = 100;
 const STRICT_TABLES = {
   zones: { delay: 4, parents: [] },
@@ -129,6 +130,35 @@ export const NOT_NULL = {
   changes: { id: true, no: true, at: true, last_at: true, day: false, plan_name: true, kind: false, text: false },
   dev_notes: { day: false, body: true, updated_at: true },
 };
+
+// strict のローカルの保存で確かめる、DB の check 制約（sql/field.sql の同じ名前の制約）。[制約の名前, 通る行なら true を返す関数]。
+// 作業の日付は両方あるか両方空で、終了日が開始日より前でない（#17）。台帳の日数は 0（作業の日数は 1）から MAX_DAYS まで（#18）
+const inDays = (value, min) => value === null || value === undefined || (Number.isInteger(value) && value >= min && value <= MAX_DAYS);
+export const CHECKS = {
+  works: [
+    ["works_plan_dates_paired", (row) => !row.plan_start === !row.plan_end],
+    ["works_plan_dates_ordered", (row) => !row.plan_start || !row.plan_end || row.plan_start <= row.plan_end],
+  ],
+  work_types: [
+    ["work_types_default_days_range", (row) => inDays(row.default_days, 1)],
+    ["work_types_min_gap_days_range", (row) => inDays(row.min_gap_days, 0)],
+  ],
+  crops: [
+    ["crops_grow_days_range", (row) => inDays(row.grow_days, 0)],
+    ["crops_harvest_days_range", (row) => inDays(row.harvest_days, 0)],
+  ],
+};
+
+// rows を table に書いたら、DB の check 制約（CHECKS）で断られるか。断られるなら、DB と同じ文と番号（23514）の Error を返す
+export function checkViolation(table, rows) {
+  for (const row of rows) {
+    const failed = (CHECKS[table] || []).find(([, passes]) => !passes(row));
+    if (failed) {
+      return Object.assign(new Error(`new row for relation "${table}" violates check constraint "${failed[0]}"`), { code: "23514" });
+    }
+  }
+  return null;
+}
 
 // rows を table に書いたら、DB の not null で断られるか。断られるなら、DB と同じ文と番号（23502）の Error を返す。
 // null を明示した列は、既定値があっても断られる（既定値が使われるのは、列を送らなかったときだけ）。
@@ -780,7 +810,7 @@ function createLocalTables({ strict = false } = {}) {
   };
   // not null の列に null を入れる行を断る（strict のときだけ）。known は notNullViolation と同じ
   const strictNotNull = (table, rows, known = null) => {
-    const error = strict ? notNullViolation(table, rows, known) : null;
+    const error = strict ? notNullViolation(table, rows, known) || checkViolation(table, rows) : null;
     if (error) {
       throw error;
     }

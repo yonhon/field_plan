@@ -48,7 +48,7 @@ import { syncTimerNotice } from "./timer-notice.js";
 import { initFieldPlans, openFieldPlans, refreshFieldPlans } from "./field-plans.js";
 import { initToasts } from "./toast.js";
 import { askDate, chooseAction, confirmAction, confirmDelete, notify, notifySaveFailed } from "./dialog.js";
-import { UNDO_APPLY, historyState, initHistory, markSettingsOperation, redo as redoStep, renderHistoryButtons, resetHistory, undo as undoStep } from "./history.js";
+import { UNDO_APPLY, historyState, initHistory, markSettingsOperation, redo as redoStep, renderHistoryButtons, resetHistory, undo as undoStep, undoing } from "./history.js";
 import { showUndoPad } from "./undo-pad.js";
 import { decorateIcons } from "./icons.js";
 import { holdRecords, initJournal, record, releaseRecords, renderJournal, saveJournalNow } from "./journal.js";
@@ -2690,8 +2690,15 @@ function removeBeds(beds) {
   return removable.length;
 }
 
+// 畝を選ばずに呼ばれたとき（日程の描き直しが途中で落ち、ボタンが押せるまま残ったときなど。#17）の知らせ
+const NO_BED_TEXT = "畝が選ばれていません。畝を選んでから押してください。";
+
 async function removeBed(id) {
   const bed = state.beds.find((item) => item.id === id);
+  if (!bed) {
+    notify(NO_BED_TEXT);
+    return;
+  }
   const { problem, cancel, later } = bedRemovalOf(bed);
   if (problem) {
     notify(problem);
@@ -3546,9 +3553,20 @@ const SAVE_GUARDED = [
 ].join(", ");
 const SAVE_GUARD_TEXT = "日程の変更を保存しています。保存が終わってから操作してください。";
 
-// 止める操作なら、知らせる文を返す。止めないなら null
-function guardText(target) {
-  if (!(target instanceof Element) || target.closest(EDIT_GUARD_FREE)) {
+// 元に戻す・やり直すの途中に止める、人の操作（どこでも。画面の切り替えも）。戻すまでの短いあいだだけ（history.js の undoing。#20）。
+// お知らせと確かめの窓（戻す処理が「次のものが消えます」と尋ねる窓）の中は止めない
+const UNDO_GUARD_FREE = "dialog.notice";
+const UNDO_GUARD_TEXT = "元に戻す・やり直すの途中です。終わってから操作してください。";
+
+// 止める操作なら、知らせる文を返す。止めないなら null。trusted は人の操作か（戻す処理が画面を移るためのクリックは止めない）
+function guardText(target, trusted = true) {
+  if (!(target instanceof Element)) {
+    return null;
+  }
+  if (trusted && undoing() && !target.closest(UNDO_GUARD_FREE)) {
+    return UNDO_GUARD_TEXT;
+  }
+  if (target.closest(EDIT_GUARD_FREE)) {
     return null;
   }
   if (state.mapEditing && target.closest(EDIT_GUARDED)) {
@@ -3562,7 +3580,7 @@ function guardText(target) {
 
 // 知らせ方。図の編集中は窓で知らせる（自分で閉じるまで続く）。保存の待ちはすぐに終わるので、下の行の文で知らせる
 function tellGuard(text) {
-  if (text === SAVE_GUARD_TEXT) {
+  if (text === SAVE_GUARD_TEXT || text === UNDO_GUARD_TEXT) {
     setStatus(text);
   } else {
     notify(text);
@@ -3575,11 +3593,11 @@ for (const type of ["pointerdown", "mousedown"]) {
   document.addEventListener(
     type,
     (event) => {
-      const text = guardText(event.target);
+      const text = guardText(event.target, event.isTrusted);
       if (text) {
         event.preventDefault();
         event.stopPropagation();
-        if (type === "pointerdown" && text === SAVE_GUARD_TEXT) {
+        if (type === "pointerdown" && (text === SAVE_GUARD_TEXT || text === UNDO_GUARD_TEXT)) {
           tellGuard(text);
         }
       }
@@ -3590,22 +3608,28 @@ for (const type of ["pointerdown", "mousedown"]) {
 document.addEventListener(
   "click",
   (event) => {
-    const text = guardText(event.target);
+    const text = guardText(event.target, event.isTrusted);
     if (text) {
       event.preventDefault();
       event.stopPropagation();
       document.activeElement?.blur?.();
-      if (text !== SAVE_GUARD_TEXT) {
+      if (text !== SAVE_GUARD_TEXT && text !== UNDO_GUARD_TEXT) {
         tellGuard(text);
       }
     }
   },
   true
 );
-// 工程表のキーの操作（削除、切り取り、貼り付け）も止める
+// 工程表のキーの操作（削除、切り取り、貼り付け）も止める。元に戻す・やり直すの途中は、キーの操作をすべて止める
 document.addEventListener(
   "keydown",
   (event) => {
+    if (event.isTrusted && undoing() && !(event.target instanceof Element && event.target.closest(UNDO_GUARD_FREE))) {
+      event.preventDefault();
+      event.stopPropagation();
+      tellGuard(UNDO_GUARD_TEXT);
+      return;
+    }
     const ctrl = event.ctrlKey || event.metaKey;
     const text = state.mapEditing ? EDIT_GUARD_TEXT : state.scheduleSaving ? SAVE_GUARD_TEXT : null;
     // 保存の待ちのあいだは、切り取りは止めない（保存しない）。削除と貼り付けを止める
@@ -4735,6 +4759,10 @@ async function startApp(user = "local") {
     removeBlockBeds,
     changeHandover,
     deleteBed: (id) => {
+      if (!state.beds.some((bed) => bed.id === id)) {
+        notify(NO_BED_TEXT);
+        return;
+      }
       state.selected = id;
       return deleteSelectedShape();
     },

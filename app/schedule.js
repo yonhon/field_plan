@@ -161,6 +161,27 @@ export function localToday(now = new Date()) {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+// 台帳の日数の欄（作業の種類の日数と間隔、品目の栽培日数と収穫の日数）の上限。
+// これを超える日数で日付を足すと、JavaScript の日付の範囲を超えて例外になる（#18）。DB の check 制約（sql/field.sql）と同じ値
+export const MAX_DAYS = 3650;
+
+// 作業の計画の日付の決まり（工程の計画と、作付の詳細の「計画を直す」の窓で同じ。#17）。
+// 開始日だけのときは、終了日を開始日と同じ日にする（1 日の作業）。両方空は、日付のない作業
+export function settleDates(start, end) {
+  return { plan_start: start || null, plan_end: end || start || null };
+}
+
+// 保存できない日付なら、その理由。終了日だけの作業と、終了日が開始日より前の作業は保存しない（DB の check 制約も同じ）
+export function dateError(start, end) {
+  if (!start && end) {
+    return "開始日を入れてください。";
+  }
+  if (start && end && end < start) {
+    return "終了日は、開始日より後の日にしてください。";
+  }
+  return null;
+}
+
 // 作業の日数。開始日と終了日の両方を数える
 export function workDays(work) {
   return work.plan_start && work.plan_end ? diffDays(work.plan_start, work.plan_end) + 1 : null;
@@ -342,21 +363,27 @@ export function keepActualDates(before, after, actualOf) {
 
 export const plantingStartDefault = (viewDate, bed) => (bed?.start_date && bed.start_date > viewDate ? bed.start_date : viewDate);
 
+// 開始日だけの作業は、保存すると 1 日の作業になる（settleDates）ので、日程の無理もそのつもりで見る
+const settled = (work) => (work.plan_start && !work.plan_end ? { ...work, plan_end: work.plan_start } : work);
+
 export function sequenceProblems(works, workTypes) {
   const types = typeMap(workTypes);
   const label = (work) => types.get(work.work_type)?.label || work.work_type;
   const problems = [];
   let previous = null;
-  works.forEach((work, index) => {
-    if (!work.plan_start || !work.plan_end) {
+  works.map(settled).forEach((work, index) => {
+    const invalid = dateError(work.plan_start, work.plan_end);
+    if (invalid) {
+      problems.push({ index, message: invalid });
+      return;
+    }
+    if (!work.plan_start) {
       problems.push({ index, message: "日付が入っていません。" });
       return;
     }
     const days = workDays(work);
     const type = types.get(work.work_type);
-    if (days < 1) {
-      problems.push({ index, message: "終了日が開始日より前です。" });
-    } else if (type && type.code !== HARVEST && type.default_days >= LONG_WORK_DAYS && days < type.default_days) {
+    if (type && type.code !== HARVEST && type.default_days >= LONG_WORK_DAYS && days < type.default_days) {
       problems.push({ index, message: `${type.label}は ${type.default_days} 日が目安です（いま ${days} 日）。` });
     }
     if (previous) {
@@ -380,16 +407,16 @@ export function sequenceProblems(works, workTypes) {
 // 戻り値は { block_id または planting_id, work_id（特定の作業でなければ null）, message }
 export function planProblems({ blocks, beds, plantings, works: allWorks, workTypes, crops = [] }) {
   // 管理作業は、順番の確認の対象にしない（繰り返し、ほかの作業と重なってよい）
-  const works = allWorks.filter((work) => !isManagement(work.work_type));
+  const works = allWorks.filter((work) => !isManagement(work.work_type)).map(settled);
   const types = typeMap(workTypes);
   const label = (work) => types.get(work.work_type)?.label || work.work_type;
   const bySeq = (a, b) => a.seq - b.seq;
   const problems = [];
   const add = (owner, work, message) => problems.push({ block_id: null, planting_id: null, ...owner, work_id: work?.id || null, message });
-  // 並びの中の指摘を入れる。日付のない作業は、1 つずつ挙げずに件数だけにする
+  // 並びの中の指摘を入れる。日付のない作業（開始日も終了日もない）は、1 つずつ挙げずに件数だけにする
   const addSequence = (owner, list, localTypes = workTypes) => {
     const found = sequenceProblems(list, localTypes);
-    const dated = found.filter((problem) => list[problem.index].plan_start && list[problem.index].plan_end);
+    const dated = found.filter((problem) => list[problem.index].plan_start || list[problem.index].plan_end);
     dated.forEach((problem) => add(owner, list[problem.index], problem.message));
     if (found.length > dated.length) {
       add(owner, null, `日付の入っていない作業が ${found.length - dated.length} 件あります。`);

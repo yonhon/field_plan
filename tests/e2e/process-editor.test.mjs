@@ -54,6 +54,58 @@ const openFromBlock = async () => {
   await page.waitFor(`Boolean(document.querySelector("${DIALOG} .pe-card"))`, "工程の計画のタブ");
 };
 
+// 片方だけの日付の作業は、日程などの画面を落とした（#15、#17）。開始日だけは 1 日の作業にし、終了日だけと前後が逆は保存しない
+test("工程の計画: 終了日だけと、終了日が開始日より前の作業があれば保存しない。開始日だけは 1 日の作業にする", options, async () => {
+  await page.loadApp(seed());
+  await page.click('.tab-btn[data-view="schedule"]');
+  await openFromBlock();
+  const card = `${DIALOG} .pe-card[data-id="${ID.w2}"]`;
+  const flags = () => page.run(`[...document.querySelectorAll('${card} .pe-flag')].map((el) => el.textContent)`);
+
+  // 開始日を空にすると、終了日は残り、作業に理由が出る。保存するを押しても、窓は閉じず、保存しない
+  await setValue(`${card} [data-pe="plan_start"]`, "");
+  await page.waitFor(`document.querySelector('${card} [data-pe="plan_end"]').value === "2026-10-05"`, "終了日は残す");
+  assert.ok((await flags()).includes("⚠ 開始日を入れてください。"));
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`document.querySelector("${DIALOG} #logError")?.textContent.includes("保存できない日付の作業が 1 件")`, "保存しない理由");
+  assert.equal((await savedWork(ID.w2)).plan_start, "2026-10-05");
+
+  // 終了日が開始日より前も同じ
+  await setValue(`${card} [data-pe="plan_start"]`, "2026-10-08");
+  await setValue(`${card} [data-pe="plan_end"]`, "2026-10-07");
+  await page.waitFor(`[...document.querySelectorAll('${card} .pe-flag')].some((el) => el.textContent === "⚠ 終了日は、開始日より後の日にしてください。")`, "前後が逆");
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`document.querySelector("${DIALOG} #logError")?.textContent.includes("保存できない日付の作業が 1 件")`, "保存しない");
+  assert.equal((await savedWork(ID.w2)).plan_end, "2026-10-05");
+
+  // 終了日を空にすると、開始日だけ。1 日の作業として保存する
+  await setValue(`${card} [data-pe="plan_end"]`, "");
+  await page.click(`${DIALOG} [data-act="save"]`);
+  await page.waitFor(`!document.querySelector("${DIALOG}")`, "保存して閉じる");
+  await page.waitSaved((data) => {
+    const work = data.works.find((item) => item.id === ID.w2);
+    return work.plan_start === "2026-10-08" && work.plan_end === "2026-10-08";
+  }, "1 日の作業として保存");
+  await page.waitFor(`history.state?.fieldPlanDialog !== true`, "積んだ履歴が取り消される");
+  assert.deepEqual(page.errors, []);
+});
+
+// 版 6 より前に保存された、終了日だけの作業（DB の制約を足す前のデータ）。遅れている作業の一覧で例外になり、
+// 日程の描き直しが途中で止まって、区画を選んでいるのに畝のボタンが押せるまま残った（#15、#17）
+test("古いデータ: 終了日だけの作業があっても、日程と今日が開く。区画を選んでいるときは、畝のボタンを押せない", { ...options, skip: options.skip || LOCAL_ONLY }, async () => {
+  const data = seed();
+  data.works[0] = { ...data.works[0], plan_start: null, plan_end: "2026-10-01" };
+  await page.loadApp(data);
+  await page.click('.tab-btn[data-view="schedule"]');
+  await page.waitFor(`Boolean(document.querySelector("#blockHead"))`, "日程が開く");
+  for (const id of ["stripRemoveBtn", "stripHandoverBtn", "stripDeleteBtn"]) {
+    assert.equal(await page.run(`document.getElementById("${id}").disabled`), true, `${id} は押せない`);
+  }
+  await page.openView("today");
+  await page.run("new Promise((resolve) => setTimeout(resolve, 200))");
+  assert.deepEqual(page.errors, []);
+});
+
 test("工程の計画: 区画の頭から開き、日付を直して、保存するで保存する。タブを替えるときは確かめる", options, async () => {
   await page.loadApp(seed());
   await page.click('.tab-btn[data-view="schedule"]');

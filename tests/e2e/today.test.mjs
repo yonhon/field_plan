@@ -133,6 +133,28 @@ test("今日: 「休憩」で止め、「再開」で同じ作業を始め直す
 const slowSaves = (control) => page.run(`localStorage.setItem("field_plan_local_test", ${JSON.stringify(JSON.stringify(control))})`);
 const status = () => page.run('document.getElementById("saveStatus").textContent');
 
+// 元に戻すの途中に押した操作は、履歴に入らずに行を変え、戻すときに「ほかの画面や端末で、あとから変わっている」と断られた（#20）。
+// 戻すあいだは、人の操作をすべて止める
+test("今日: 元に戻すの途中は、ほかの操作を止めて知らせる。戻し終えたら押せる", options, async () => {
+  await page.loadApp(seed());
+  await page.openView("today");
+  await page.click('#todayStart [data-today="prep"]');
+  await page.waitFor(`document.getElementById("saveStatus").textContent === "準備・片付けを始めました"`, "始める");
+
+  await slowSaves({ delay: 1500 });
+  await page.click("#undoBtn");
+  await page.waitFor(`document.getElementById("saveStatus").textContent === "元に戻しています…"`, "戻している途中");
+  await page.click('#todayStart [data-today="move"]');
+  assert.match(await status(), /元に戻す・やり直すの途中です/);
+  await page.waitFor(`/元に戻しました/.test(document.getElementById("saveStatus").textContent)`, "戻し終える");
+  assert.deepEqual(await sessions(), [], "始めた計測は戻り、移動は始まっていない");
+  await slowSaves({});
+
+  await page.click('#todayStart [data-today="move"]');
+  await page.waitFor(`document.querySelector("#timerBar .timer-name")?.textContent === "移動"`, "戻し終えたら押せる");
+  assert.deepEqual(page.errors, []);
+});
+
 test("今日: 計測のボタンは、保存の返事を待たずに描き、返事までは次の計測の操作を止める", options, async () => {
   await page.loadApp(seed());
   await page.openView("today");

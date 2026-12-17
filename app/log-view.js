@@ -1,15 +1,15 @@
 // 作業の記録の画面。日程の画面の「最近の記録」の欄と「記録する」のボタン、記録を入れる窓。
 // 記録は、実際に使うプランの区画・畝・作付・作業につなぐ。計画はスマホでは直せないが、記録はスマホでも入れられる。
 import { WORK_COLORS, WORK_ITEMS, addDays, diffDays, isManagement, localToday, workName } from "./schedule.js";
-import { confirmAction, confirmDelete, notify } from "./dialog.js";
+import { closeTopDialog, confirmAction, confirmDelete, notify, showOnTop } from "./dialog.js";
 import { record } from "./journal.js";
 import { AFTER_BED_DAYS, SPEC_FIELDS, blockPlantings, formatAmount, isBlockTarget, lateStarts, logEnd, perHoleScale, perHoleUnit, plantingStart, productAmount, laterText, recordTargetText, specText, splitByArea, startShifts, targetChoices, withBlockShares, workActuals } from "./logs.js";
 import * as famic from "./pesticide.js";
 import { draw } from "./draw.js";
 import { holesOf } from "./crops.js";
 import { splitHarvest } from "./revenue.js";
-import { confirmDiscard, processChange, processClick, processDirty, processHtml, processPreset, saveProcess, startProcess } from "./process-editor.js";
-import { forecastChange, forecastClick, forecastDirty, forecastHtml, forecastInput, forecastPreset, startForecast } from "./forecast-editor.js";
+import { confirmDiscard, processChange, processClick, processDateErrors, processDirty, processHtml, processPreset, saveProcess, startProcess } from "./process-editor.js";
+import { endForecast, forecastChange, forecastClick, forecastDirty, forecastHtml, forecastInput, forecastPreset, startForecast } from "./forecast-editor.js";
 import { escapeHtml } from "./html.js";
 
 const $ = (id) => document.getElementById(id);
@@ -249,7 +249,7 @@ function chooseScope(rowName, others, { question = "どこまで日付を動か�
       box.remove();
       resolve(box.returnValue || null);
     });
-    box.showModal();
+    showOnTop(box);
   });
 }
 
@@ -578,7 +578,13 @@ async function switchKind(kind) {
     refreshUses();
     return;
   }
+  const before = draft;
   if (isDirty() && !(await confirmDiscard("捨てて切り替える"))) {
+    return;
+  }
+  // 確かめを待つあいだに入力の窓が閉じたか、別の書きかけに替わっていたら、切り替えない
+  if (draft !== before) {
+    notify("入力の窓が閉じたので、切り替えませんでした。");
     return;
   }
   // 相手は引き継ぐ（工程の計画で選んでいた区画や畝、または開いたときの相手）
@@ -783,6 +789,7 @@ function build() {
   // 窓の外を押しても閉じない
   dialog.addEventListener("close", () => {
     draft = null;
+    endForecast();
     // 次に開いたとき、前に開いていたときの位置へ戻さないよう、中身を空にする
     dialog.replaceChildren();
     // ボタンや Esc で閉じたときは、開いたときに積んだ履歴を取り消す（戻るで閉じたときは、もう取り消されている）
@@ -802,6 +809,12 @@ export function handleLogDialogPop() {
     return true;
   }
   if (inHistory) {
+    // 確かめやお知らせの窓が上に出ていれば、それだけをキャンセルとして閉じ、入力の窓は開いたままにする（取り消された履歴を積み直す）。
+    // 閉じるときの確かめを重ねると、入力の窓が閉じたあとに下の確かめが残る（#16、#19）
+    if (closeTopDialog()) {
+      history.pushState({ ...history.state, fieldPlanDialog: true }, "", location.href);
+      return true;
+    }
     inHistory = false;
     // 書きかけがあれば、捨ててよいかを確かめる。続けるなら、取り消された履歴を積み直す
     if (isDirty()) {
@@ -1336,7 +1349,8 @@ function linkSection(items) {
   }
   const rows = [...groups.values()]
     .map((group) => {
-      const days = !group.start ? "日付のない" : group.start === group.end ? `${formatDay(group.start)}の` : `${formatDay(group.start)}〜${formatDay(group.end)}の`;
+      // 片方だけの日付は保存できない（schedule.js の dateError）が、古いデータで来ても落ちないように、日付のないものとして出す
+      const days = !group.start || !group.end ? "日付のない" : group.start === group.end ? `${formatDay(group.start)}の` : `${formatDay(group.start)}〜${formatDay(group.end)}の`;
       return (
         `<label class="check"><input type="checkbox" data-act="link" data-ids="${group.works.map((work) => work.id).join(",")}"${group.on ? " checked" : ""} />` +
         `${days}${escapeHtml(typeLabel(draft.work_type))}の計画（${group.works.length} か所）の実績にする</label>`
@@ -1767,13 +1781,25 @@ function onInput(event) {
 // 「工程の計画」のタブの書きかけを保存して、窓を閉じる。保存の返事は待たずに閉じる。
 // 待つあいだは日程の書き換えとこの窓の保存を止め、失敗したら知らせて DB の内容に戻す（書きかけは残らない。docs/decisions.md）
 function saveProcessDraft() {
+  // 保存できない日付の作業があれば、保存しない（窓は閉じず、作業のカードに理由が出ている）
+  const invalid = processDateErrors();
+  if (invalid) {
+    showError(`保存できない日付の作業が ${invalid} 件あります。作業の ⚠ を見て、日付を直してください。`);
+    return Promise.resolve();
+  }
   const saving = saveProcess();
   dialog.close();
   return saving;
 }
 
+// 入力の窓の中に誤りを出す。窓が閉じていれば（中身は空になっている）、お知らせの窓で出す（#19）
 function showError(text) {
-  dialog.querySelector("#logError").textContent = text;
+  const box = dialog?.open ? dialog.querySelector("#logError") : null;
+  if (box) {
+    box.textContent = text;
+  } else {
+    notify(text);
+  }
 }
 
 // 窓の内容から、保存する記録・対象・資材を作る
@@ -2128,19 +2154,27 @@ async function remove() {
     return;
   }
   const message = log.targets.some((target) => target.work_id) ? "この実績を削除します。つながった計画の作業は、未完了に戻ります。" : "この実績を削除します。";
+  const before = draft;
   const ok = await confirmDelete(message, `${logDays(log)} ${typeLabel(log.work_type)}（${recordTargetText(log.targets, activePlantings())}）`);
   if (!ok) {
     return;
   }
+  // 確かめを待つあいだに入力の窓が閉じていたら、消さない
+  if (draft !== before) {
+    notify("入力の窓が閉じたので、削除しませんでした。");
+    return;
+  }
   try {
     await state().store.deleteLog(log.id);
-    state().logs = (state().logs || []).filter((item) => item.id !== log.id);
-    logsChanged();
-    dialog.close();
-    ctx.setStatus("実績を削除しました");
   } catch (error) {
     showError(`削除できませんでした: ${error.message}`);
+    return;
   }
+  // ここからは削除できたあと。描き直しで誤りが出ても、「削除できませんでした」とは出さない（#19）
+  state().logs = (state().logs || []).filter((item) => item.id !== log.id);
+  dialog.close();
+  ctx.setStatus("実績を削除しました");
+  logsChanged();
 }
 
 async function reload() {

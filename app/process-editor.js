@@ -7,12 +7,14 @@ import {
   WORK_COLORS,
   addDays,
   bedRange,
+  dateError,
   diffDays,
   isManagement,
   keepActualDates,
   planProblems,
   plantingStartDefault,
   rebuildWorks,
+  settleDates,
   scheduleAnchored,
   scheduleBefore,
   scheduleForward,
@@ -777,6 +779,12 @@ export function saveProcess() {
   return runScheduleSave(sendProcess, ctx.refresh);
 }
 
+// 保存できない日付の作業の数（終了日だけの作業、終了日が開始日より前の作業。schedule.js の dateError）。
+// 1 件でもあれば保存しない。どの作業かは、作業のカードに日程の無理として出る
+export function processDateErrors() {
+  return pd.works.filter((work) => dateError(work.plan_start, work.plan_end)).length;
+}
+
 // 画面のデータを入れ替えてから、書き込みを待たずに続けて送る。作付を先に入れ、作業を入れてから、消した作業と作付を消す
 // （inOrder が呼んだ順に 1 つずつ送るので、親の作付が子の作業より先に届く）。
 // 書き込みは押した操作の中で呼ぶ（待ったあとに呼ぶと、元に戻すの操作の ID が次の操作のものになる）。
@@ -784,7 +792,8 @@ export function saveProcess() {
 function sendProcess() {
   const s = state();
   const store = s.store;
-  pd.works = ordered();
+  // 開始日だけの作業は、終了日を開始日と同じ日にして 1 日の作業にする
+  pd.works = ordered().map((work) => ({ ...work, ...settleDates(work.plan_start, work.plan_end) }));
   const changedPlantings = pd.plantings.filter((item) => pd.origPlantings.get(item.id) !== JSON.stringify(item));
   const removedPlantings = [...pd.origPlantings.keys()].filter((id) => !pd.plantings.some((item) => item.id === id));
   const changedWorks = pd.works.filter((work) => pd.origWorks.get(work.id) !== JSON.stringify(work));

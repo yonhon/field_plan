@@ -226,6 +226,61 @@ test("入力の窓: 戻るで窓だけが閉じ、ボタンで閉じると履歴
   assert.deepEqual(page.errors, []);
 });
 
+// 確かめの窓が出ているときに戻ると、閉じるときの確かめが上に重なり、入力の窓が閉じたあとに下の確かめが残った。
+// それを押すと例外になった（タブの切り替えは #16、実績と見込みの削除は #19）。戻るでは、いちばん上の確かめだけを閉じる
+test("入力の窓: 確かめの窓が出ているときの戻るは、確かめだけをキャンセルとして閉じる（タブの切り替え、実績と見込みの削除）", options, async () => {
+  await page.loadApp(seed());
+  const confirmOpen = 'Boolean(document.querySelector("dialog.notice[open]"))';
+  const backClosesConfirm = async (what) => {
+    await page.run("history.back()");
+    await page.waitFor(`!${confirmOpen}`, `${what}: 戻るで確かめが閉じる`);
+    await page.run("new Promise((resolve) => setTimeout(resolve, 200))");
+    assert.equal(await page.run(confirmOpen), false, `${what}: 閉じるときの確かめは重ならない`);
+    assert.ok(await page.run('Boolean(document.querySelector("dialog.log-dialog[open]"))'), `${what}: 入力の窓は開いたまま`);
+    assert.equal(await page.run("history.state?.fieldPlanDialog"), true, `${what}: 窓のぶんの履歴を積み直す`);
+  };
+
+  // タブの切り替えの確かめ: 書きかけのまま残る
+  await page.click("#logAddBtn");
+  await page.click('dialog.log-dialog [data-act="kind"][data-kind="actual"]');
+  await page.click('dialog.log-dialog [data-act="type"][data-code="weed"]');
+  await page.click('dialog.log-dialog [data-act="group"]');
+  await page.click('dialog.log-dialog [data-act="kind"][data-kind="process"]');
+  await page.waitFor(`document.querySelector('dialog.notice[open] [data-action="delete"]')?.textContent === "捨てて切り替える"`, "切り替えの確かめ");
+  await backClosesConfirm("切り替え");
+  assert.equal(await page.run(`document.querySelector('dialog.log-dialog [data-act="kind"].is-on').dataset.kind`), "actual");
+  assert.ok(await page.run(`document.querySelector('dialog.log-dialog [data-act="type"][data-code="weed"]').classList.contains("is-on")`), "書きかけは残る");
+  await page.click('dialog.log-dialog [data-act="save"]');
+  await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "保存して窓が閉じる");
+  await page.waitFor(`history.state?.fieldPlanDialog !== true`, "積んだ履歴が取り消される");
+  const saved = (await page.saved()).workLogs[0];
+
+  // 実績の削除の確かめ: 消えない
+  await page.openView("today");
+  await page.click('.wt-tab[data-wtab="log"]');
+  await page.click(`#logList li[data-log="${saved.id}"]`);
+  await page.waitFor(`Boolean(document.querySelector('dialog.log-dialog[open] [data-act="delete"]'))`, "保存した実績を開く");
+  await page.click('dialog.log-dialog [data-act="delete"]');
+  await page.waitFor(confirmOpen, "削除の確かめ");
+  await backClosesConfirm("実績の削除");
+  assert.deepEqual((await page.saved()).workLogs.map((log) => log.id), [saved.id], "実績は消えない");
+
+  // 見込みの削除の確かめ: 消えない
+  await page.click('dialog.log-dialog .log-head [data-act="close"]');
+  await page.waitFor(`!document.querySelector("dialog.log-dialog[open]") && history.state?.fieldPlanDialog !== true`, "窓を閉じる");
+  await page.click("#logAddBtn");
+  await page.click('dialog.log-dialog [data-act="kind"][data-kind="forecast"]');
+  await page.waitFor(`Boolean(document.querySelector('dialog.log-dialog [data-fc-act="add"]'))`, "収量と単価のタブ");
+  await page.run(`(() => { const el = document.querySelector('dialog.log-dialog [data-fc-scope="form"][data-fc-field="price_yen_per_kg"]'); el.value = "300"; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await page.click('dialog.log-dialog [data-fc-act="add"]');
+  await page.waitSaved((data) => (data.planting_forecasts || []).length === 1);
+  await page.click('dialog.log-dialog [data-fc-act="delete"]');
+  await page.waitFor(confirmOpen, "見込みの削除の確かめ");
+  await backClosesConfirm("見込みの削除");
+  assert.equal((await page.saved()).planting_forecasts.length, 1, "見込みは消えない");
+  assert.deepEqual(page.errors, []);
+});
+
 test("株の手入れ・その他の中身は、作業の種類のすぐ下（対象の上）に出る", options, async () => {
   await page.loadApp(seed());
   await page.click("#logAddBtn");

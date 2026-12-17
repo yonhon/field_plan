@@ -30,6 +30,8 @@ import {
   scheduleBefore,
   scheduleForward,
   sequenceProblems,
+  dateError,
+  settleDates,
   workDays,
   worksRange,
 } from "../app/schedule.js";
@@ -180,14 +182,16 @@ test("区画に入れた収穫を、どの作付の収穫として見るか: そ
   ]);
   // p2 が始まる日（4/10）に始まる収穫は、p1 ではなく p2 のもの
   assert.deepEqual(run([...own, w("h3", B, "harvest", "2027-04-10", "2027-04-12", 9)]), ["p2: 前の作付の収穫完了予定日が決まっていません。"]);
-  // 区画に入れた収穫のほかの畝の作業（残渣処理）は、作付の作業として見ない。日付のない収穫も見ない
+  // 区画に入れた収穫のほかの畝の作業（残渣処理）は、作付の作業として見ない。日付のない収穫と、終了日だけの収穫も見ない
   const early = [own[0], own[1], w("a3", P("p3"), "plant", "2027-05-01", "2027-05-01")];
   assert.deepEqual(
-    run([...early, h1, w("h2", B, "harvest", "2027-04-20", "2027-04-25", 9), w("r1", B, "residue", "2027-04-28", "2027-05-03", 10), w("hn", B, "harvest", null, null, 11), w("hs", B, "harvest", "2027-04-26", null, 12)]),
-    ["b1: 日付の入っていない作業が 2 件あります。"]
+    run([...early, h1, w("h2", B, "harvest", "2027-04-20", "2027-04-25", 9), w("r1", B, "residue", "2027-04-28", "2027-05-03", 10), w("hn", B, "harvest", null, null, 11), w("he", B, "harvest", null, "2027-04-26", 12)]),
+    ["b1: 開始日を入れてください。", "b1: 日付の入っていない作業が 1 件あります。"]
   );
-  // 作付の作業に終わりの日がなくても、前の作付の終わりを求められる
-  assert.deepEqual(run([...own, h1, w("h2", B, "harvest", "2027-04-20", "2027-05-09", 9), w("x1", P("p1"), "ridge", "2027-02-27", null, 0)]), ["p1: 日付の入っていない作業が 1 件あります。"]);
+  // 作付の作業に開始日がなくても、前の作付の終わりを求められる
+  assert.deepEqual(run([...own, h1, w("h2", B, "harvest", "2027-04-20", "2027-05-09", 9), w("x1", P("p1"), "ridge", null, "2027-02-27", 0)]), ["p1: 開始日を入れてください。"]);
+  // 開始日だけの作業は、保存すると 1 日の作業になるので、その日の作業として見る（#17）
+  assert.deepEqual(run([...own, h1, w("h2", B, "harvest", "2027-04-20", "2027-05-09", 9), w("x1", P("p1"), "ridge", "2027-02-27", null, 0)]), []);
   // 畝立ての前の区画の作業のうち、いちばん遅く終わるもの（並びの順ではなく日付）のあとをあける。日付のない作業と、種類の分からない作業も扱える
   assert.deepEqual(
     run([
@@ -198,12 +202,12 @@ test("区画に入れた収穫を、どの作付の収穫として見るか: そ
       w("k2", B, "subsoil", "2027-02-20", "2027-02-20", 2),
       w("k3", B, "rotary", null, null, 3),
       w("k4", B, "custom", "2027-02-01", "2027-02-01", 4),
-      w("k5", B, "rotary", "2027-02-10", null, 5),
+      w("k5", B, "rotary", "2027-02-10", null, 5), // 開始日だけなので、2/10 の 1 日の作業として見る
     ]),
     [
       "b1: 前の作業（すき込み（ロータリー））と重なっているか、順番が逆です。",
       "b1: 前の作業（心土破砕）と重なっているか、順番が逆です。",
-      "b1: 日付の入っていない作業が 2 件あります。",
+      "b1: 日付の入っていない作業が 1 件あります。",
       "p1: 区画のすき込み（ロータリー）のあとは 21 日あけるのが目安です（いま 3 日）。",
     ]
   );
@@ -218,10 +222,8 @@ test("区画に入れた収穫を、どの作付の収穫として見るか: そ
   // 前の作付の作業が終わる日に始めてよいかは、作付自身のいちばん遅い作業（4/5 の 1 日の残渣処理）で見る。区画の残渣処理（4/4〜4/5）は見ない
   const p1Own = [own[0], w("o1", P("p1"), "harvest", "2027-03-20", "2027-03-25", 2), w("o2", P("p1"), "residue", "2027-04-05", "2027-04-05", 3)];
   assert.deepEqual(run([...p1Own, w("r2", B, "residue", "2027-04-04", "2027-04-05", 10), w("a2", P("p2"), "ridge", "2027-04-05", "2027-04-06")]), []);
-  // 作付の収穫に終わりの日がなくても、区画の収穫と合わせて扱える
-  assert.deepEqual(run([own[0], w("o3", P("p1"), "harvest", "2027-03-22", null, 2), w("h5", B, "harvest", "2027-03-20", "2027-03-25", 9), own[1]]), [
-    "p1: 日付の入っていない作業が 1 件あります。",
-  ]);
+  // 作付の収穫に終わりの日がなくても（3/22 の 1 日の作業として見る）、区画の収穫と合わせて扱える
+  assert.deepEqual(run([own[0], w("o3", P("p1"), "harvest", "2027-03-22", null, 2), w("h5", B, "harvest", "2027-03-20", "2027-03-25", 9), own[1]]), []);
 });
 
 test("区画の作業と、畝の最初の作業のつながり", () => {
@@ -370,18 +372,34 @@ test("工程表の表示期間と、1 日の幅", () => {
 // 作業 1 つ。seq は並びの順（配列の順とは別）
 const job = (id, code, start, end, owner = {}, seq = 1) => ({ id, block_id: null, planting_id: null, ...owner, work_type: code, seq, plan_start: start, plan_end: end });
 
+test("作業の計画の日付の決まり: 開始日だけは 1 日の作業、終了日だけと前後が逆は保存しない（#17）", () => {
+  assert.deepEqual(settleDates("2027-06-01", ""), { plan_start: "2027-06-01", plan_end: "2027-06-01" });
+  assert.deepEqual(settleDates("2027-06-01", "2027-06-03"), { plan_start: "2027-06-01", plan_end: "2027-06-03" });
+  assert.deepEqual(settleDates("", "2027-06-03"), { plan_start: null, plan_end: "2027-06-03" }, "終了日だけは補わない（dateError で止める）");
+  assert.deepEqual(settleDates("", ""), { plan_start: null, plan_end: null });
+  assert.equal(dateError(null, "2027-06-03"), "開始日を入れてください。");
+  assert.equal(dateError("2027-06-03", "2027-06-02"), "終了日は、開始日より後の日にしてください。");
+  assert.equal(dateError("2027-06-03", "2027-06-03"), null, "同じ日はよい");
+  assert.equal(dateError("2027-06-03", "2027-06-04"), null);
+  assert.equal(dateError("2027-06-03", null), null, "開始日だけは、保存するときに 1 日の作業にする");
+  assert.equal(dateError(null, null), null, "両方空は、日付のない作業");
+});
+
 test("並びの指摘: 終了日が開始日より前、期間に意味がある作業の短すぎ、片方の日付だけ、名前のない種類", () => {
-  assert.deepEqual(sequenceProblems([job("a", "ridge", "2027-06-03", "2027-06-01")], types), [{ index: 0, message: "終了日が開始日より前です。" }]);
+  assert.deepEqual(sequenceProblems([job("a", "ridge", "2027-06-03", "2027-06-01")], types), [{ index: 0, message: "終了日は、開始日より後の日にしてください。" }]);
   // 太陽熱消毒（目安 28 日）は、短いと言う。28 日ちょうどは言わない
   assert.deepEqual(sequenceProblems([job("a", "solar", "2027-06-01", "2027-06-20")], types), [{ index: 0, message: "太陽熱消毒は 28 日が目安です（いま 20 日）。" }]);
   assert.deepEqual(sequenceProblems([job("a", "solar", "2027-06-01", "2027-06-28")], types), []);
+  // 目安がちょうど 7 日の作業から、期間に意味がある作業として見る
+  const week = [{ code: "week", label: "七日の作業", default_days: 7, min_gap_days: 0 }];
+  assert.deepEqual(sequenceProblems([job("a", "week", "2027-06-01", "2027-06-03")], week), [{ index: 0, message: "七日の作業は 7 日が目安です（いま 3 日）。" }]);
   // 収穫と、目安の短い作業（畝立て 2 日）は、短くても言わない
   assert.deepEqual(sequenceProblems([job("a", "harvest", "2027-06-01", "2027-06-05")], types), []);
   assert.deepEqual(sequenceProblems([job("a", "ridge", "2027-06-01", "2027-06-01")], types), []);
-  // 開始日だけ、終了日だけ
+  // 開始日だけは 1 日の作業として見る（保存するとそうなる。#17）。終了日だけは、開始日を入れるよう言う。両方空は、日付がない
   assert.deepEqual(
-    sequenceProblems([job("a", "ridge", "2027-06-01", null), job("b", "ridge", null, "2027-06-01")], types).map((problem) => problem.message),
-    ["日付が入っていません。", "日付が入っていません。"]
+    sequenceProblems([job("a", "ridge", "2027-06-01", null), job("b", "ridge", null, "2027-06-03"), job("c", "ridge", null, null)], types),
+    [{ index: 1, message: "開始日を入れてください。" }, { index: 2, message: "日付が入っていません。" }]
   );
   // 種類の表にない作業は、コードで書く
   const custom = sequenceProblems([job("a", "custom", "2027-06-01", "2027-06-02"), job("b", "ridge", "2027-06-02", "2027-06-03")], types);
