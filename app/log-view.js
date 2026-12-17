@@ -1337,7 +1337,7 @@ function linkSection(items) {
   const linked = linkedWorks(items);
   const candidates = candidateWorks(items);
   if (!linked.length && !candidates.length) {
-    return "";
+    return bedPlanHint(items);
   }
   const groups = new Map();
   for (const work of [...linked, ...candidates]) {
@@ -1362,6 +1362,36 @@ function linkSection(items) {
     `<div class="log-section log-link"><h3>計画とのつながり</h3>${note}${rows}` +
     (linked.length ? `<label class="check"><input type="checkbox" data-f="finishes"${draft.finishes ? " checked" : ""} />この日で終わり（計画の作業を完了にする）</label>` : "") +
     "</div>"
+  );
+}
+
+// 区画で選んでいて、区画そのものには選んだ種類のまだ終わっていない計画がなく、その日に区画にある畝の作付にはあるときの作付。
+// 区画の記録は作付の計画の実績にならない（ownsWork）ので、畝で選べばつなげられることを書き添える（detour-test の g3。2026-12-18）
+function bedPlanPlantings(items) {
+  if (draft.mode !== "blocks" || !draft.work_type || draft.kind !== "actual" || !draft.date) {
+    return [];
+  }
+  const actuals = otherActuals();
+  const plantingsOn = blockPlantings({ ...data, logs: otherLogs() });
+  return items
+    .flatMap((item) => plantingsOn(item.block_id, draft.date).map((share) => share.planting))
+    .filter((planting) =>
+      data.works.some((work) => work.planting_id === planting.id && work.work_type === draft.work_type && !work.cancelled_on && !actuals.get(work.id)?.end)
+    );
+}
+
+// 書き添えは区画で保存することを止めない。ボタンは「品目で選ぶ」に切り替える
+function bedPlanHint(items) {
+  const plantings = bedPlanPlantings(items);
+  if (!plantings.length) {
+    return "";
+  }
+  const names = [...new Set(plantings.map((planting) => planting.crop_name || "品目なし"))];
+  const shown = names.length > 3 ? `${names.slice(0, 3).join("、")}ほか ${names.length - 3} 品目` : names.join("、");
+  return (
+    `<div class="log-section log-link"><h3>計画とのつながり</h3>` +
+    `<p class="muted">区画の記録は、畝の作付の計画の実績にはなりません。畝で選ぶと、${escapeHtml(shown)}の${escapeHtml(typeLabel(draft.work_type))}の計画の実績にできます。</p>` +
+    `<button type="button" class="chip-btn" data-act="bedPlans">畝で選ぶ</button></div>`
   );
 }
 
@@ -1502,6 +1532,17 @@ function onClick(event) {
     renderDialog();
   } else if (act === "deletePlan") {
     deletePlan();
+  } else if (act === "bedPlans") {
+    // 品目で選ぶに切り替える。計画のある作付が 1 つなら、その畝を選んでおく。2 つ以上なら選ばない
+    // （どの畝で行ったかは本人が選ぶ。全部を選ぶと、行っていない畝にも記録が付く）
+    const plantings = new Set(bedPlanPlantings(pickedItems()).map((planting) => planting.id));
+    if (plantings.size === 1) {
+      draft.plantings.add([...plantings][0]);
+    }
+    draft.mode = "crops";
+    renderDialog();
+    updateTotals();
+    refreshUses();
   } else if (act === "mode") {
     draft.mode = button.dataset.mode;
     renderDialog();

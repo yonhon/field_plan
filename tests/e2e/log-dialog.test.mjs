@@ -513,6 +513,59 @@ test("入力の窓の開き方: どこから開いても、開いた対象が選
   assert.deepEqual(page.errors, []);
 });
 
+// 区画を対象にした実績は、畝の作付の計画の実績にならない。区画そのものに計画がなく、区画にある畝の作付にあるときは、
+// 畝で選べばつなげられることを書き添え、ボタンで品目で選ぶに切り替える（detour-test の g3。2026-12-18）
+test("区画で選んだ実績: 畝の作付にだけ計画があれば、畝で選ぶよう書き添え、ボタンで品目で選ぶに切り替える", options, async () => {
+  const today = new Date();
+  const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const harvest = (id, plantingId) => ({ id, plan_id: ID.p1, block_id: null, planting_id: plantingId, work_type: "harvest", seq: 1, plan_start: day, plan_end: day, note: "", batch_id: null, cancelled_on: null, detail: { spec: {}, inputs: [] } });
+  const DIALOG = "dialog.log-dialog[open]";
+  // 区画の頭から実績を開き、収穫を選んで、書き添えのボタンで切り替える
+  const openHarvest = async (works) => {
+    await page.loadApp({ ...seed(), works });
+    await page.openView("schedule");
+    await page.click('#ganttModes [data-gantt-mode="act"]');
+    await page.click('#blockHead [data-act="record"]');
+    await page.waitFor(`document.querySelector('${DIALOG} [data-act="kind"].is-on')?.dataset.kind === "actual"`, "実績のタブで開く");
+    await page.setValue(`${DIALOG} select[data-f="typeOther"]`, "harvest");
+    await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-act="bedPlans"]'))`, "畝で選ぶよう書き添える");
+    assert.match(await page.run(`document.querySelector("${DIALOG} .log-link").textContent`), /畝で選ぶと、試験菜の収穫の計画の実績にできます。/);
+    assert.equal(await page.run(`document.querySelectorAll('${DIALOG} [data-act="link"]').length`), 0);
+    await page.click(`${DIALOG} [data-act="bedPlans"]`);
+    await page.waitFor(`document.querySelector('${DIALOG} [data-act="mode"].is-on')?.dataset.mode === "crops"`, "品目で選ぶに切り替わる");
+    assert.equal(await page.run(`document.querySelectorAll('${DIALOG} [data-act="bedPlans"]').length`), 0);
+  };
+  // 書きかけなので、捨ててよいかを確かめてから閉じる
+  const discard = async () => {
+    await page.click(`${DIALOG} .log-head [data-act="close"]`);
+    await page.click('dialog.notice [data-action="delete"]');
+    await page.waitFor(`!document.querySelector("${DIALOG}")`, "窓が閉じる");
+  };
+  const pickedBeds = () => page.run(`[...document.querySelectorAll('${DIALOG} [data-act="bed"].is-on')].map((el) => el.dataset.id)`);
+
+  // 計画のある作付が 2 つなら、どの畝も選ばずに切り替える（行っていない畝に記録を付けない）。畝を選ぶと、その計画につなげられる
+  await openHarvest([harvest(ID.w1, ID.pl1), harvest(ID.w2, ID.pl2)]);
+  assert.deepEqual(await pickedBeds(), []);
+  await page.click(`${DIALOG} [data-act="bed"][data-id="${ID.pl1}"]`);
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-act="link"]'))`, "畝1 の計画が候補に出る");
+  assert.match(await page.run(`document.querySelector("${DIALOG} .log-link").textContent`), /収穫の計画（1 か所）の実績にする/);
+
+  // 区画で選び直しても、ほかの種類（計画のない灌水）なら書き添えない
+  await page.click(`${DIALOG} [data-act="mode"][data-mode="blocks"]`);
+  await page.click(`${DIALOG} [data-act="type"][data-code="water"]`);
+  await page.waitFor(`document.querySelector('${DIALOG} [data-act="type"][data-code="water"]')?.classList.contains("is-on")`, "灌水を選ぶ");
+  assert.equal(await page.run(`document.querySelectorAll('${DIALOG} .log-link').length`), 0);
+  await discard();
+
+  // 計画のある作付が 1 つなら、その畝を選んで切り替え、計画が候補に出る
+  await openHarvest([harvest(ID.w1, ID.pl1)]);
+  assert.deepEqual(await pickedBeds(), [ID.pl1]);
+  assert.match(await page.run(`document.querySelector("${DIALOG} .log-link").textContent`), /収穫の計画（1 か所）の実績にする/);
+  await discard();
+  await page.click('#ganttModes [data-gantt-mode="plan"]');
+  assert.deepEqual(page.errors, []);
+});
+
 test("実績の保存・削除のあとは、記録を全件読み直さず、その 1 件だけを差し替える", options, async () => {
   await page.loadApp(seed());
   // ほかの画面で入れた記録のつもりで、保存先にだけ 1 件足す。読み直すと、一覧に出てしまう
