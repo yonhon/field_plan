@@ -80,6 +80,9 @@ test("今日: 「始める」で測り始め、次の作業を始めると前の
   assert.equal(first.kind, "work");
   assert.match(first.label, /収穫/);
   assert.match(await page.run(`document.querySelector("#timerBar .timer-name").textContent`), /収穫/);
+  // PC でも、今日のタブでは帯の代わりに、ボタンの上の枠に出す（2026-12-18）
+  assert.equal(await page.run(`getComputedStyle(document.getElementById("timerBar")).display`), "none");
+  assert.match(await page.run(`document.querySelector("#todayNow .today-now-name").textContent`), /収穫/);
 
   // 共通の時間のボタンは、観察、準備・片付け、移動の順
   assert.deepEqual(
@@ -98,8 +101,8 @@ test("今日: 「始める」で測り始め、次の作業を始めると前の
   assert.equal(await page.run(`document.querySelectorAll("#todaySessions .session-row").length`), 2);
   assert.equal(await page.run(`Boolean(document.querySelector("#weekList .week-running"))`), false);
 
-  await page.click('#timerBar [data-timer="stop"]');
-  await page.waitFor(`document.getElementById("timerBar").hidden`, "止めると帯が消える");
+  await page.click('#todayNow [data-today="stop"]');
+  await page.waitFor(`document.getElementById("timerBar").hidden && document.querySelector("#todayNow")?.textContent.includes("計測していません")`, "止めると帯が消え、枠は測っていないときの文");
   assert.deepEqual(await running(), []);
   // ほかのタブでも、計測中は帯を出す
   await page.click('#todayStart [data-today="move"]');
@@ -117,10 +120,13 @@ test("今日: 「休憩」で止め、「再開」で同じ作業を始め直す
   await page.openView("today");
   await page.click('.wt-tab[data-wtab="week"]');
   await page.click('#weekList [data-week="start"]');
-  await page.waitFor(`!document.getElementById("timerBar").hidden`, "帯");
-  await page.click('#timerBar [data-timer="pause"]');
-  await page.waitFor(`Boolean(document.querySelector('#timerBar [data-timer="resume"]'))`, "休憩中の帯");
+  await page.waitFor(`Boolean(document.querySelector('#todayNow [data-today="pause"]'))`, "枠");
+  await page.click('#todayNow [data-today="pause"]');
+  await page.waitFor(`Boolean(document.querySelector('#todayNow [data-today="resume"]'))`, "休憩中の枠");
   assert.deepEqual(await running(), []);
+  // ほかのタブでは帯に「再開」を出す
+  await page.openView("schedule");
+  await page.waitFor(`Boolean(document.querySelector('#timerBar [data-timer="resume"]'))`, "休憩中の帯");
   await page.click('#timerBar [data-timer="resume"]');
   await page.waitFor(`Boolean(document.querySelector('#timerBar [data-timer="stop"]'))`, "再開した帯");
   const all = await sessions();

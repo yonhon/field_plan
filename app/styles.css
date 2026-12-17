@@ -5380,9 +5380,60 @@ dialog.has-undo-pad {
   font-variant-numeric: tabular-nums;
 }
 
-/* 計測の枠は、スマホの幅だけ出す（PC はヘッダーの下の帯） */
+/* 計測の枠（作業を始めるボタンの上）。測っていないとき、休憩中も同じ高さで出し、下の欄を動かさない。
+   今日のタブを見ているあいだは、帯の代わりにこの枠を使う（ほかのタブでは帯を出す。PC もスマホも。2026-12-18） */
 .today-now {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 43px; /* ボタン（34px）+ 下の余白 8px + 線 1px。ボタンのない状態も同じ高さにする */
+  margin: 0 0 10px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+body:has(#todayView:not([hidden])) .timer-bar {
   display: none;
+}
+
+/* 名前と添え書きは 1 行ずつにして、はみ出す分は … で切る（枠の高さを、どの状態でも同じにする） */
+.today-now-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.today-now-name small {
+  overflow: hidden;
+  margin-left: 10px;
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+.today-now-name.is-off {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.today-now-time {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 枠のボタンは、絵と名前を 1 行に並べる（折り返すと枠が高くなり、下の欄が動く） */
+.today-now .chip-btn,
+.today-now .primary-btn,
+.today-now .text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .timer-dot.is-off {
@@ -5527,64 +5578,33 @@ dialog.has-undo-pad {
 }
 
 @media (max-width: 800px) {
-  /* 計測の枠。測っていないとき、休憩中も同じ高さで出し、下の欄を動かさない */
+  /* 計測の枠は、44px のボタン + 下の余白 10px + 線 1px の高さ。名前と添え書きは 2 行にする */
   .today-now {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 55px; /* 44px のボタン + 下の余白 10px + 線 1px。ボタンのない状態も同じ高さにする */
+    min-height: 55px;
     margin: -2px 0 10px;
     padding: 0 0 10px;
-    border-bottom: 1px solid var(--line);
   }
 
-  /* 名前と添え書きは 1 行ずつにして、はみ出す分は … で切る（枠の高さを、どの状態でも同じにする） */
   .today-now-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    font-weight: 700;
     font-size: 15px;
-    line-height: 1.35;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
 
   .today-now-name small {
     display: block;
-    overflow: hidden;
-    font-weight: 400;
-    color: var(--muted);
-    font-size: 13px;
-    text-overflow: ellipsis;
-  }
-
-  .today-now-name.is-off {
-    font-weight: 400;
-    color: var(--muted);
+    margin-left: 0;
   }
 
   .today-now-time {
     font-size: 22px;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
   }
 
   /* 計測に使うボタンは、指で押せる高さ（44px 以上）にする */
   .today-now .chip-btn,
   .today-now .primary-btn,
   .today-now .text-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
     min-height: 44px;
     padding: 0 12px;
     font-size: 14px;
-  }
-
-  /* 今日のタブを見ているあいだは、帯の代わりに計測の枠を使う（ほかのタブでは帯を出す） */
-  body:has(#todayView:not([hidden])) .timer-bar {
-    display: none;
   }
 
   /* 作業を始めるボタンは、4 つを 1 行に並べたタイル（絵の下に名前） */
