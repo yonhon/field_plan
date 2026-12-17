@@ -3519,6 +3519,7 @@ const EDIT_GUARDED = [
   "#logAddBtn",
   "#weekList [data-week]",
   "#lateList [data-week]",
+  "#weekPick [data-week]",
   "#logList [data-log]",
   "#gantt .gantt-bar",
   "#gantt .gantt-actual-bar",

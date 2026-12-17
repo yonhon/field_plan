@@ -2338,6 +2338,46 @@ body.schedule-saving #gantt :is(.gantt-bar, .gantt-actual-bar) {
   opacity: 0.6;
 }
 
+/* まとめて押すために選ぶ印（日付の前）。選んだ行は薄く塗る */
+.week-pick-box {
+  width: 16px;
+  height: 16px;
+  margin: 0 8px 0 0;
+  vertical-align: -3px;
+}
+
+.week-list li.is-picked {
+  background: #eef6f5;
+}
+
+/* 選んだ作業をまとめて押す帯（欄の下） */
+.week-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+}
+
+.week-pick[hidden],
+.work-tabs:has(.wt-tab.is-on:is([data-wtab="log"], [data-wtab="news"])) .week-pick {
+  display: none;
+}
+
+.week-pick-count {
+  font-weight: 700;
+}
+
+.week-pick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
 .late-box {
   margin-bottom: 12px;
   padding: 8px 10px;
@@ -5641,6 +5681,30 @@ dialog.has-undo-pad {
     display: inline;
     color: var(--danger);
     font-weight: 700;
+  }
+
+  /* 選ぶ印は指で押せる大きさに。帯の始める・完了は、計測のボタンなので高さ 44px にする */
+  .week-pick-box {
+    width: 22px;
+    height: 22px;
+    vertical-align: -6px;
+  }
+
+  #weekList > li.is-picked,
+  #lateList > li.is-picked {
+    margin: 0 -8px;
+    padding: 10px 8px;
+    border-radius: 10px;
+  }
+
+  .week-pick-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .week-pick-actions .chip-btn,
+  .week-pick-actions .primary-btn {
+    min-height: 44px;
   }
 
   .week-running,

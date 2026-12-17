@@ -17,7 +17,7 @@ const today = localDay(new Date());
 const now = new Date();
 const earlyOptions = now.getHours() * 60 + now.getMinutes() < 90 ? { skip: "今日の 1 時 30 分より後に流す（今日の 0 時台の時刻を入れるため）" } : {};
 
-// 区画 A に畝を 2 本。どちらにも試験菜を植え、今日の収穫を 1 つずつ（今週やることでは 1 行にまとまる）
+// 区画 A に畝を 2 本。どちらにも試験菜を植え、今日の収穫を 1 つずつ（今週やることでは、作付ごとに 1 行ずつ）
 const seed = (extra = {}) => ({
   fields: [{ id: "f1", name: "試験の圃場", outline: AREA, note: "", active_plan_id: "p1", created_at: AT }],
   plans: [{ id: "p1", field_id: "f1", name: "プラン1" }],
@@ -76,7 +76,7 @@ test("今日: 「始める」で測り始め、次の作業を始めると前の
   await page.click('#weekList [data-week="start"]');
   await page.waitFor(`!document.getElementById("timerBar").hidden && Boolean(document.querySelector("#weekList .week-running"))`, "帯と、行の「計測中」");
   const [first] = await running();
-  assert.deepEqual(first.work_ids, ["w1", "w2"]);
+  assert.deepEqual(first.work_ids, ["w1"], "1 行は 1 つの作付");
   assert.equal(first.kind, "work");
   assert.match(first.label, /収穫/);
   assert.match(await page.run(`document.querySelector("#timerBar .timer-name").textContent`), /収穫/);
@@ -125,7 +125,7 @@ test("今日: 「休憩」で止め、「再開」で同じ作業を始め直す
   await page.waitFor(`Boolean(document.querySelector('#timerBar [data-timer="stop"]'))`, "再開した帯");
   const all = await sessions();
   assert.equal(all.length, 2);
-  assert.deepEqual(all.map((session) => session.work_ids), [["w1", "w2"], ["w1", "w2"]]);
+  assert.deepEqual(all.map((session) => session.work_ids), [["w1"], ["w1"]]);
   assert.equal((await running()).length, 1);
   assert.deepEqual(page.errors, []);
 });
@@ -223,6 +223,63 @@ test("今日: 同じ日の作業の一部が済んでいたら、済んだ行と
   const logs = await page.run(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs`);
   const added = logs.find((item) => item.id !== "l1");
   assert.deepEqual(added.targets.map((target) => target.work_id), ["w2"], "済んだ畝には実績を入れない");
+  assert.deepEqual(page.errors, []);
+});
+
+// 日付と種類が同じでも、作付が違えば行う日も測る時間も別なので、1 行にまとめなかった（2026-12-17）
+test("今日: 同じ日の同じ作業も作付ごとに 1 行。選んでまとめて始め、まとめて完了にした行は 1 行に戻る", options, async () => {
+  await page.loadApp(seed());
+  await page.openView("today");
+  await page.click('.wt-tab[data-wtab="week"]');
+  await page.waitFor(`document.querySelectorAll("#weekList li").length === 2`, "作付ごとの行");
+  assert.deepEqual(await page.run(`[...document.querySelectorAll('#weekList [data-week="start"]')].map((button) => button.dataset.ids)`), ["w1", "w2"]);
+  // 1 行の「始める」は、その作付だけを測る
+  await page.click('#weekList [data-week="start"][data-ids="w2"]');
+  await page.waitFor(`Boolean(document.querySelector("#weekList li.is-running"))`, "計測中");
+  assert.deepEqual((await running()).map((session) => session.work_ids), [["w2"]]);
+
+  // 2 行を選ぶと帯が出て、まとめて始めると 1 つの計測になる
+  assert.equal(await page.run(`document.getElementById("weekPick").hidden`), true);
+  await page.click('#weekList [data-week="pick"][data-ids="w1"]');
+  await page.click('#weekList [data-week="pick"][data-ids="w2"]');
+  await page.waitFor(`document.querySelector("#weekPick .week-pick-count")?.textContent === "収穫を 2 件選んでいます"`, "選んだ件数の帯");
+  assert.equal(await page.run(`document.querySelectorAll("#weekList li.is-picked").length`), 2);
+  await page.click('#weekPick [data-week="pick-start"]');
+  await page.waitFor(`document.getElementById("weekPick").hidden`, "押すと選ぶのをやめる");
+  assert.deepEqual((await running()).map((session) => session.work_ids), [["w1", "w2"]], "前の計測は止めて、2 本をまとめて測る");
+  assert.equal((await running())[0].label, "収穫 A 畝1（試験菜）、A 畝2（試験菜）");
+
+  // まとめて完了にすると、実績 1 件に 2 本が入り、済んだ行も 1 行
+  await page.click('#weekList [data-week="pick"][data-ids="w1"]');
+  await page.click('#weekList [data-week="pick"][data-ids="w2"]');
+  await page.click('#weekPick [data-week="pick-done"]');
+  await page.waitFor(`(JSON.parse(localStorage.getItem("field_plan_local")).workLogs || []).length === 1`, "実績が入る");
+  const [log] = await page.run(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs`);
+  assert.deepEqual(log.targets.map((target) => target.work_id).sort(), ["w1", "w2"]);
+  await page.waitFor(`document.querySelectorAll("#weekList li").length === 1 && Boolean(document.querySelector("#weekList li.is-done"))`, "済んだ行は 1 行");
+  assert.deepEqual(await running(), [], "完了にした作業の計測は止まる");
+  assert.deepEqual(page.errors, []);
+});
+
+test("今日: 予定日の違う作業をまとめて完了にすると、実績の窓で日付を入れる。ほかの種類の作業は選べない", options, async () => {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const data = seed();
+  // 畝 2 の収穫は昨日の予定（遅れている作業）。畝 1 には今日の灌水も入れる
+  data.works[1] = { ...data.works[1], plan_start: localDay(yesterday), plan_end: localDay(yesterday) };
+  data.works.push({ id: "w3", plan_id: "p1", planting_id: "pl1", block_id: null, seq: 2, work_type: "water", plan_start: today, plan_end: today });
+  await page.loadApp(data);
+  await page.openView("today");
+  await page.click('.wt-tab[data-wtab="week"]');
+  await page.click('#weekList [data-week="pick"][data-ids="w1"]');
+  await page.waitFor(`document.querySelector('#weekList [data-week="pick"][data-ids="w3"]')?.disabled === true`, "種類の違う行は選べない");
+  // 遅れている作業のタブで選んだものと合わせる
+  await page.click('.wt-tab[data-wtab="late"]');
+  await page.click('#lateList [data-week="pick"][data-ids="w2"]');
+  await page.waitFor(`document.querySelector("#weekPick .week-pick-count")?.textContent === "収穫を 2 件選んでいます"`, "2 つのタブの合計");
+  await page.click('#weekPick [data-week="pick-done"]');
+  await page.waitFor(`Boolean(document.querySelector("dialog.log-dialog[open]"))`, "実績の窓が開く");
+  assert.deepEqual(await page.run(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs || []`), [], "窓で保存するまで、実績は入れない");
   assert.deepEqual(page.errors, []);
 });
 

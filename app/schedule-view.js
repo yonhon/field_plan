@@ -421,22 +421,43 @@ function renderOverview() {
 // 確認が必要な点の件数。圃場図の警告と合わせて、「圃場図」のタブに出す
 export const problemTotal = () => problems.length;
 
-// 同じ日の同じ作業は、場所をまとめて 1 行にする。
-// 実際に使うプランでは、済んだ作業と残りの作業を別の行にする。1 行にすると、あとから同じ日の計画を足したときに、
-// 「完了」が済んだ畝にも実績をもう 1 件入れてしまう（2026-12-07 の畝立て 15 畝）
+// 今週やること・遅れている作業の行。まだ済んでいない作業は、工程作業（定植など）なら作業 1 件で 1 行にする。
+// 作付ごとに行う日がずれ、作業時間も作付ごとに測るので、日付と種類が同じでも、ほかの作付とまとめない（2026-12-17）。
+// 管理作業は、入力の窓で一緒に入力したまとまり（batch_id）ごとに 1 行。まとめて行うつもりで入れたもの。
+// 済んだ作業は、同じ実績で完了にしたものを 1 行にする（「計画に戻す」がその実績ごと尋ねるため）。
+// 済んだ作業と残りの作業は、同じ行にしない。1 行にすると、「完了」が済んだ畝にも実績をもう 1 件入れてしまう（2026-12-07 の畝立て 15 畝）。
+// 何か所かを 1 行にするときは、場所を区画・畝の番号の順に並べる。行は、入ってきた作業の日付と種類の順のまま、同じ日付と種類の中は場所の順
 function weekLines(works, actuals, today) {
   const lines = new Map();
+  const groups = new Map();
   for (const work of works) {
     const done = isActivePlan() && workStatus(work, actuals, today) === "done";
-    const key = `${work.plan_start}|${work.plan_end}|${work.work_type}|${done}`;
+    const group = `${work.plan_start}|${work.plan_end}|${work.work_type}`;
+    if (!groups.has(group)) {
+      groups.set(group, groups.size);
+    }
+    const unit = done ? `log:${logForWork(work.id)?.id || work.id}` : isManagement(work.work_type) && work.batch_id ? `batch:${work.batch_id}` : `work:${work.id}`;
+    const key = `${group}|${done}|${unit}`;
     if (!lines.has(key)) {
-      lines.set(key, { work, works: [], places: [] });
+      lines.set(key, { work, works: [], places: [], group: groups.get(group) });
     }
     lines.get(key).works.push(work);
     lines.get(key).places.push(placeOf(work));
   }
-  return [...lines.values()];
+  const byPlace = (a, b) => a.localeCompare(b, "ja", { numeric: true });
+  return [...lines.values()]
+    .map((line) => ({ ...line, places: [...line.places].sort(byPlace) }))
+    .sort((a, b) => a.group - b.group || byPlace(a.places[0], b.places[0]));
 }
+
+// 場所の並びを、行や計測の名前にする（5 か所からは、最初の場所と残りの数）
+const placesText = (places) => (places.length > 4 ? `${places[0]} ほか ${places.length - 1} か所` : places.join("、"));
+
+// 計測の名前（作業の名前と場所）
+const sessionName = (works) => `${workName(typeLabel(works[0].work_type), works[0].detail?.spec)} ${placesText([...works.map(placeOf)].sort((a, b) => a.localeCompare(b, "ja", { numeric: true })))}`;
+
+// まとめて始める・完了にするために選んだ作業の ID。選べるのは、同じ種類の、まだ済んでいない作業だけ
+const weekPicked = new Set();
 
 // 今週やることと遅れている作業の 1 行。実際に使うプランなら「始める」「修正」「完了」のボタンを付ける。
 // 「始める」は作業時間の計測（today-view.js）。計測中の行は、「始める」の代わりに「計測中」と出す。
@@ -445,9 +466,10 @@ function weekLines(works, actuals, today) {
 // （同じ働きのボタンを 2 つ描き、幅で出し分ける。スマホの側は data-week を inline- で始める。docs/design-rules.md）
 const roundIcon = (icon) => `<span class="week-round-icon" aria-hidden="true">${icon}</span>`;
 
-function weekItem({ work, works, places }, actuals, late, running) {
+// 済んでいない行には、まとめて押すための選ぶ印を付ける。ほかの種類の作業を選んでいるあいだは、選べなくする
+function weekItem({ work, works, places }, actuals, late, running, pickedType) {
   const today = localToday();
-  const where = places.length > 4 ? `${places[0]} ほか ${places.length - 1} か所` : places.join("、");
+  const where = placesText(places);
   const ids = works.map((item) => item.id).join(",");
   const done = isActivePlan() && works.every((item) => workStatus(item, actuals, today) === "done");
   const started = works.map((item) => actuals.get(item.id)?.start).filter(Boolean).sort()[0];
@@ -470,13 +492,18 @@ function weekItem({ work, works, places }, actuals, late, running) {
       : (measuring
           ? '<span class="week-running">計測中</span>' +
             `<button class="chip-btn week-round week-stop" data-week="stop" data-ids="${ids}" title="作業時間の計測を止めます">${roundIcon(STOP_ICON)}止める</button>`
-          : `<button class="chip-btn week-round" data-week="start" data-ids="${ids}" data-label="${escapeHtml(`${workName(typeLabel(work.work_type), work.detail?.spec)} ${where}`)}" title="作業時間を測り始めます。測っている作業があれば、止めます">${roundIcon(PLAY_ICON)}始める</button>`) +
+          : `<button class="chip-btn week-round" data-week="start" data-ids="${ids}" title="作業時間を測り始めます。測っている作業があれば、止めます">${roundIcon(PLAY_ICON)}始める</button>`) +
         `<button class="chip-btn week-edit" data-week="edit" data-ids="${ids}" title="日付や内容を入れて、実績を入力します（初めは計画の日）">修正</button>` +
         `<button class="primary-btn week-round" data-week="done" data-ids="${ids}" title="計画どおりの日に行ったものとして、実績を入力します">${roundIcon(CHECK_ICON)}完了</button>`;
   // スマホの幅で、場所の後ろに出す「修正」
   const inlineEdit = isActivePlan() ? `<button class="text-btn week-edit-inline" data-week="inline-${done ? "edit-log" : "edit"}" data-ids="${ids}">修正</button>` : "";
+  const checked = works.every((item) => weekPicked.has(item.id));
+  const pick =
+    isActivePlan() && !done
+      ? `<input type="checkbox" class="week-pick-box" data-week="pick" data-ids="${ids}" aria-label="まとめて押すために選ぶ"${checked ? " checked" : ""}${pickedType && pickedType !== work.work_type ? ' disabled title="まとめて選べるのは、同じ作業だけです"' : ""} />`
+      : "";
   return (
-    `<li class="${done ? "is-done" : measuring ? "is-running" : ""}"><span class="week-date">${done ? "✓ " : ""}${formatRange(work)}${measuring ? '<span class="week-live">・計測中</span>' : ""}</span>` +
+    `<li class="${done ? "is-done" : measuring ? "is-running" : ""}${checked && pick ? " is-picked" : ""}"><span class="week-date">${pick}${done ? "✓ " : ""}${formatRange(work)}${measuring ? '<span class="week-live">・計測中</span>' : ""}</span>` +
     `<span class="week-work"><span class="swatch" style="background:${TYPE_COLORS[work.work_type] || "#888"}"></span>${escapeHtml(workName(typeLabel(work.work_type), work.detail?.spec))}</span>` +
     `<span class="muted">${escapeHtml(where)}${places.length === 1 && work.note ? ` / ${escapeHtml(work.note)}` : ""}${status ? `・${escapeHtml(status)}` : ""}${inlineEdit}</span>` +
     `${buttons ? `<span class="week-actions">${buttons}</span>` : ""}</li>`
@@ -489,21 +516,57 @@ function renderWeek() {
   const live = state().works.filter((work) => !work.cancelled_on);
   const { due, upcoming } = dueWorks(live, today);
   const late = isActivePlan() ? lateWorks(live, actuals, today) : [];
+  const lateLines = weekLines(late, actuals, today);
+  const weekRows = weekLines(due.length ? due : upcoming, actuals, today);
+  // 選んだ作業のうち、もう一覧にないもの（済んだ、取りやめた、プランを替えた）は外す
+  const open = new Set(
+    isActivePlan()
+      ? [...late, ...due, ...upcoming].filter((work) => !actuals.get(work.id)?.end).map((work) => work.id)
+      : []
+  );
+  for (const id of weekPicked) {
+    if (!open.has(id)) {
+      weekPicked.delete(id);
+    }
+  }
+  const pickedType = weekPickedWorks()[0]?.work_type || null;
   // 遅れている作業のタブ: あるときは、タブの名前に ⚠ と件数を付ける（見落とさないように）
-  const lateCount = weekLines(late, actuals, today).length;
+  const lateCount = lateLines.length;
   const running = runningIds();
   $("lateBadge").hidden = !lateCount;
   $("lateBadge").textContent = `⚠${lateCount}`;
   $("lateEmpty").hidden = Boolean(lateCount);
-  draw(
-    $("lateList"),
-    weekLines(late, actuals, today)
-      .map((line) => weekItem(line, actuals, true, running))
-      .join("")
-  );
-  const items = weekLines(due.length ? due : upcoming, actuals, today).map((line) => weekItem(line, actuals, false, running));
+  draw($("lateList"), lateLines.map((line) => weekItem(line, actuals, true, running, pickedType)).join(""));
+  const items = weekRows.map((line) => weekItem(line, actuals, false, running, pickedType));
   $("weekNote").hidden = Boolean(due.length || !upcoming.length);
   draw($("weekList"), items.length ? items.join("") : '<li class="muted">予定はありません</li>');
+  renderPicked();
+}
+
+// 選んだ作業（一覧の順）
+function weekPickedWorks() {
+  return state().works.filter((work) => weekPicked.has(work.id));
+}
+
+// 選んだ作業をまとめて押す帯。遅れている作業と今週やることのどちらで選んでも、タブの下に 1 つだけ出す
+function renderPicked() {
+  const works = weekPickedWorks();
+  $("weekPick").hidden = !works.length;
+  if (!works.length) {
+    $("weekPick").replaceChildren();
+    return;
+  }
+  const sameDays = works.every((work) => work.plan_start === works[0].plan_start && work.plan_end === works[0].plan_end);
+  draw(
+    $("weekPick"),
+    `<span class="week-pick-count">${escapeHtml(typeLabel(works[0].work_type))}を ${works.length} 件選んでいます</span>` +
+      '<span class="week-pick-actions">' +
+      `<button class="chip-btn" data-week="pick-start" title="選んだ作業を、まとめて 1 つの計測で測り始めます">まとめて始める</button>` +
+      `<button class="chip-btn" data-week="pick-edit" title="選んだ作業の実績を、日付や内容を入れて入力します">修正</button>` +
+      `<button class="primary-btn" data-week="pick-done" title="${sameDays ? "計画どおりの日に行ったものとして、実績を入力します" : "予定日の違う作業があるので、実績の窓を開いて日付を入れます"}">まとめて完了</button>` +
+      '<button class="text-btn" data-week="pick-clear">選ぶのをやめる</button>' +
+      "</span>"
+  );
 }
 
 // 今週やることの「完了」「修正」「計画に戻す」
@@ -513,12 +576,36 @@ async function onWeekClick(event) {
     return;
   }
   // スマホの幅の、場所の後ろの「修正」（inline-edit など）は、同じ働きのボタンと同じに扱う
-  const action = button.dataset.week.replace(/^inline-/, "");
+  let action = button.dataset.week.replace(/^inline-/, "");
   if (action === "stop") {
     await stopRunning();
     return;
   }
-  const ids = button.dataset.ids.split(",");
+  if (action === "pick-clear") {
+    weekPicked.clear();
+    renderWeek();
+    return;
+  }
+  // 選ぶ印は、押すたびに選んだ作業（データ）を変えて描き直す
+  if (action === "pick") {
+    for (const id of button.dataset.ids.split(",")) {
+      if (button.checked) {
+        weekPicked.add(id);
+      } else {
+        weekPicked.delete(id);
+      }
+    }
+    renderWeek();
+    return;
+  }
+  // 帯のボタンは、選んだ作業に当てる。押したら選ぶのをやめる
+  const fromPick = action.startsWith("pick-");
+  const ids = fromPick ? [...weekPicked] : button.dataset.ids.split(",");
+  if (fromPick) {
+    action = action.slice("pick-".length);
+    weekPicked.clear();
+    renderWeek();
+  }
   const works = ids.map((id) => state().works.find((work) => work.id === id)).filter(Boolean);
   if (!works.length) {
     return;
@@ -526,14 +613,17 @@ async function onWeekClick(event) {
   // 「始める」「完了」「修正」は、まだ済んでいない作業だけに当てる（済んだ作業に計測や実績をもう 1 件付けない）
   const open = works.filter((work) => !currentActuals().get(work.id)?.end);
   if (action === "start") {
-    await startWorks(open.length ? open : works, button.dataset.label);
+    const target = open.length ? open : works;
+    await startWorks(target, sessionName(target));
     return;
   }
   if (action === "done") {
     // 完了にした作業を測っていれば、止める
     await stopIfRunning(ids);
-    // 防除と追肥は、農薬や肥料の量を入れないと実績にならないので、計画の中身を入れた実績の窓を開く
-    if (["spray", "topdress"].includes(works[0].work_type)) {
+    // 防除と追肥は、農薬や肥料の量を入れないと実績にならないので、計画の中身を入れた実績の窓を開く。
+    // 予定日の違う作業をまとめたときも、計画の日を 1 つに決められないので、窓を開いて日付を入れてもらう
+    const sameDays = open.every((work) => work.plan_start === open[0]?.plan_start && work.plan_end === open[0]?.plan_end);
+    if (["spray", "topdress"].includes(works[0].work_type) || !sameDays) {
       openLogEditor(null, { works: open });
       return;
     }
@@ -1577,6 +1667,7 @@ export function initSchedule(context) {
     document.querySelectorAll("[data-wpanel]").forEach((panel) => (panel.hidden = panel.dataset.wpanel !== tab.dataset.wtab));
   });
   $("lateList").addEventListener("click", onWeekClick);
+  $("weekPick").addEventListener("click", onWeekClick);
   $("ganttModes").addEventListener("click", (event) => {
     const button = event.target.closest("[data-gantt-mode]");
     if (button) {
