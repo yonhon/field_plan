@@ -1,0 +1,27 @@
+# 月に 1 度、Jev の確かめ（detour-test の scenario と chaos。目的を足して全目的を流す）の Issue を開く（docs/development.md の「月に 1 度の Jev の確かめ」）。
+# 毎月 1 日、9:00（日本時間）。手で動かすこともできる
+name: Jev check reminder
+
+on:
+  schedule:
+    - cron: "0 0 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  open-issue:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Open the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create \
+            --title "Jev の確かめ: 目的を足して、全目的を流す（$(TZ=Asia/Tokyo date +%Y-%m)）" \
+            --body-file .github/jev-check.md

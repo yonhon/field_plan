@@ -1,4 +1,4 @@
-半年に 1 度の、画面の速さ、計算のテストの効き目、DB の指摘（Advisors）、本物の DB での通しテスト、画面の迷い（Jev）、CodeQL の指摘と、使われていないコードの確かめです。
+半年に 1 度の、画面の速さ、計算のテストの効き目、DB の指摘（Advisors）、本物の DB での通しテスト、壊れ（fuzz）、CodeQL の指摘と、使われていないコードの確かめです。
 
 画面の速さの確かめです（`docs/performance.md`）。
 
@@ -25,15 +25,11 @@ DB の指摘の確かめです（docs/development.md の「Supabase の Advisors
 
 - [ ] `bun x supabase start`（SQL が前回から変わっていれば `bun x supabase db reset` も）のあと、`FIELD_PLAN_E2E_DB=local-supabase` で流せるファイルを流し、結果を `docs/e2e-runs.md` に足す。終えたら `bun x supabase stop`
 
-画面の迷いの確かめです（Jev。`docs/ui-brushup.md`）。キーは流すときだけ渡します。
-
-- [ ] `TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" npx --prefix tests/detour detour scenario --app tests/detour/app.mjs --runs 3` を、見回しあり（既定）と `--no-look-around` で 1 回ずつ流す（費用は合わせて 0.3 ドルほど）
-- [ ] 目的ごとの届いた回数を `docs/jev-runs.md` に足し、「基準」の同じコマンドの行と比べる。0/3 と 3/3 が入れ替わった目的や、全体で 5 回以上の差があれば、`docs/ui-brushup.md` の「2. 迷った所を数える」から進める
-
 壊れの確かめです（docs/development.md の「detour-test で流す」の「変更に合わせて流すもの」）。
 
 - [ ] `npx --prefix tests/detour detour fuzz --app tests/detour/app.mjs --minutes 10` を種 3 本で流す（Jev は呼ばない）
-- [ ] `chaos --runs 3` を流す（キーが要る）。壊れの指摘は、アプリの不具合か道具の誤りかを確かめ、不具合なら Issue を探すか、縮めて Issue にする
+- [ ] 壊れの指摘は、アプリの不具合か道具の誤りかを確かめ、不具合なら Issue を探すか、`--shrink 20` で縮めて Issue にする
+- Jev（`scenario`・`chaos`）は、ここでは流さない。月に 1 度の Jev の確かめで流す（docs/development.md の「月に 1 度の Jev の確かめ」）
 
 日記の写真の確かめです（docs/development.md の「使われていない写真を探す」）。
 
