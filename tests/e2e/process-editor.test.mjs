@@ -313,6 +313,10 @@ test("工程の計画: 実績のある作付を消すと、記録から外すこ
   await page.click('dialog.notice [data-action="delete"]');
   await page.waitFor(`document.querySelectorAll("${DIALOG} .pe-planting").length === 0`, "窓から作付が消える");
   assert.equal((await page.saved()).workLogs.length, 3, "保存するまでは記録を変えない");
+  // 保存を待っている削除を知らせ、「作付がまだありません」とは出さない
+  const body = await page.run(`document.querySelector("${DIALOG}").textContent`);
+  assert.ok(body.includes("作付 1（試験菜）を削除します。「保存する」を押すまでは、まだ消えていません。"), body);
+  assert.ok(!body.includes("作付がまだありません"), body);
   await page.click(`${DIALOG} [data-act="save"]`);
   await page.waitFor(`!document.querySelector("${DIALOG}") && history.state?.fieldPlanDialog !== true`, "保存して閉じる");
   const shape = (saved) => saved.workLogs.map((log) => [log.id, log.targets.map((item) => item.planting_id)]).sort((a, b) => (a[0] < b[0] ? -1 : 1));

@@ -104,6 +104,27 @@ test("圃場図の品目名を押すと、その作付の詳細が開く", optio
   assert.match(await page.run(`document.querySelector("#plantingBody .detail-title h2").textContent`), /^A 畝1 試験菜/);
   // 日程のタブが選ばれた形になる
   assert.equal(await page.run(`document.querySelector(".tab-btn.is-active").dataset.view`), "schedule");
+  // 作業の表の文に、作付そのものを直す場所も書く（区画の作業の欄には書かない）
+  const editNote = "作付を足す・消す、品目を替えるときは、「作付を直す」で工程の計画を開きます。";
+  assert.equal(await page.run(`document.querySelector("#plantingBody .panel-heading .muted").textContent`), `計画の作業です。日付を押すと、計画を直す窓を開きます。${editNote}`);
+  // 「作付を直す」は、この作付の畝を相手に、入力の窓を工程の計画のタブで開く（「＋ 作業を入力」は実績のタブのまま）
+  await page.click('#plantingBody [data-act="edit-planting"]');
+  await page.waitFor(`Boolean(document.querySelector('dialog.log-dialog[open] [data-pe="target"]'))`, "工程の計画のタブで開く");
+  assert.equal(await page.run(`document.querySelector('dialog.log-dialog [data-act="kind"][data-kind="process"]').getAttribute("aria-pressed")`), "true");
+  assert.equal(await page.run(`document.querySelector('dialog.log-dialog [data-pe="target"]').value`), `bed:${ID.bed1}`);
+  await page.click('dialog.log-dialog .log-foot [data-act="close"]');
+  await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "窓を閉じる");
+  await page.click('#plantingBody [data-act="record"]');
+  await page.waitFor(`Boolean(document.querySelector("dialog.log-dialog[open]"))`, "入力の窓");
+  assert.equal(await page.run(`document.querySelector('dialog.log-dialog [data-act="kind"][data-kind="actual"]').getAttribute("aria-pressed")`), "true");
+  await page.click('dialog.log-dialog .log-foot [data-act="close"]');
+  await page.waitFor(`!document.querySelector("dialog.log-dialog[open]")`, "窓を閉じる");
+  await page.click('.tab-btn[data-view="map"]');
+  await page.clickMap([30, 10]);
+  await page.waitFor(`document.getElementById("selectionTitle").textContent === "選択中: A"`, "区画を選ぶ");
+  await page.click("#openScheduleBtn");
+  await page.waitFor(`!document.getElementById("scheduleView").hidden && Boolean(document.querySelector("#blockRecord .muted"))`, "区画の作業の欄");
+  assert.equal(await page.run(`document.getElementById("blockRecord").textContent.includes(${JSON.stringify(editNote)})`), false);
 });
 
 test("畝の番号の所を押すと、作付の詳細には移らず、畝を選ぶ", options, async () => {

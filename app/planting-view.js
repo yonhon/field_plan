@@ -214,7 +214,7 @@ export function renderPlantingDetail() {
     `<div class="detail-layout"><div class="detail-main">` +
     `<section class="panel">${timelineHtml(c, mode, actuals)}</section>` +
     (mode === "both" ? diffHtml(c, actuals) : "") +
-    `<section class="panel"><div class="panel-heading"><h2>作業</h2>${tableNote(mode) ? `<span class="muted">${tableNote(mode)}</span>` : ""}</div>${tableHtml(c, mode, actuals, logs)}</section>` +
+    `<section class="panel"><div class="panel-heading"><h2>作業</h2>${plantingNote(mode) ? `<span class="muted">${plantingNote(mode)}</span>` : ""}</div>${tableHtml(c, mode, actuals, logs)}</section>` +
     `</div><aside class="detail-aside">${asideHtml(c, active)}</aside></div>`
   );
   fitHead();
@@ -725,7 +725,9 @@ function headHtml(c, active, rootId = "plantingBody") {
       : "";
   // 実際に使うプランでなくても出す（工程の計画は、どのプランでも直せる）
   const recordButton = '<button type="button" class="primary-btn" data-act="record">＋ 作業を入力</button>';
-  const actions = diaryButtonHtml(c, active) + recordButton;
+  // 作付からは「＋ 作業を入力」が実績のタブで開くので、作付そのもの（足す・消す・品目・並べ直し）を直す入口を別に置く
+  const editButton = c.planting ? '<button type="button" class="chip-btn" data-act="edit-planting">作付を直す</button>' : "";
+  const actions = diaryButtonHtml(c, active) + editButton + recordButton;
   // 名前を真ん中に、前後のボタンを両側に置く。入力と日記のボタンは、名前の右隣に置いて 1 行に収まればそこに、
   // 収まらなければ名前の下の行に置く（fitHead が測って is-stacked を付ける）
   return (
@@ -743,6 +745,11 @@ const tableNote = (mode) =>
     plan: "計画の作業です。日付を押すと、計画を直す窓を開きます。",
     act: "実績だけです。日付を押すと、実績を直す窓を開きます。",
   })[mode];
+
+// 作付の詳細では、作付そのもの（足す・消す・品目）を直す場所も書く。日付から開く窓は作業 1 つしか直せず、
+// detour-test で、作付を消す・品目を替えるよう頼まれた Jev が日付の窓を開け閉めして止まった（2026-12-18 の g6・g8・g9）
+const PLANTING_EDIT_NOTE = "作付を足す・消す、品目を替えるときは、「作付を直す」で工程の計画を開きます。";
+const plantingNote = (mode) => [tableNote(mode), PLANTING_EDIT_NOTE].filter(Boolean).join("");
 
 // 工程の小さな図。作業の種類ごとの行に、計画の帯と実績の帯を重ねる。作業のない期間は詰める
 function timelineHtml(c, mode, actuals) {
@@ -1154,6 +1161,10 @@ function onClick(event) {
     // 「実績」「計画と実績」を見ているときは実績のタブ（区画を対象に入れる）。実績の表示で押しても工程の計画で開き、
     // 区画の作業（畝立ての前）を直す所に迷い込んでいた（detour-test の g3。2026-12-18）
     openLogEditor(null, t.kind !== "block" ? { plantingId: t.id } : ganttMode() === "plan" ? { blockId: t.id, tab: "process" } : { blockId: t.id });
+  } else if (act === "edit-planting") {
+    // 作付を直すは、この作付の畝を相手に、工程の計画のタブで開く。作付の詳細の「＋ 作業を入力」は記録の入口のまま
+    // （docs/decisions.md の 2026-12-20）
+    openLogEditor(null, { plantingId: t.id, tab: "process" });
   } else if (act === "reschedule") {
     reschedule(t);
   }

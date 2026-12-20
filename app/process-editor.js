@@ -394,8 +394,19 @@ function bedHtml(problems) {
       );
     })
     .join("");
+  // 「この作付を削除」は写しから外すだけで、保存するまで DB の作付は残る。外したあとに「作付がまだありません」と出すと、
+  // 削除が済んだと読める（detour-test の g6・g9 で、Jev が削除のあと保存せずに閉じ、削除を捨てた。2026-12-20）
+  const deleted = [...pd.origPlantings.keys()]
+    .filter((id) => !pd.plantings.some((item) => item.id === id))
+    .map((id) => state().plantings.find((item) => item.id === id))
+    .filter(Boolean)
+    .map((item) => `作付 ${item.seq}（${item.crop_name || "品目なし"}）`);
+  const pending = deleted.length
+    ? `<ul class="pe-notes"><li>${escapeHtml(deleted.join("、"))}を削除します。「保存する」を押すまでは、まだ消えていません。</li></ul>`
+    : "";
   return (
-    (sections || '<p class="muted">この畝には作付がまだありません。下で品目と日を決めて「作付を追加」を押すと、畝立てから残渣処理までの作業が入った作付ができます。</p>') +
+    pending +
+    (sections || (deleted.length ? "" : '<p class="muted">この畝には作付がまだありません。下で品目と日を決めて「作付を追加」を押すと、畝立てから残渣処理までの作業が入った作付ができます。</p>')) +
     addPlantingHtml()
   );
 }
