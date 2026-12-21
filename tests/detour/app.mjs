@@ -7,6 +7,7 @@
 // 画面の外への通信は、どれも止める（本番の Supabase、天気、フォントなど）。手元の Supabase のときは、その API だけ通す。
 // 流し方は docs/development.md の「detour-test で流す」
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
@@ -146,9 +147,18 @@ export async function fresh(browser, { init, data, fault } = {}) {
   return { context, page, watcher };
 }
 
+// アプリの版。最後のコミットに、app/ のコミットしていない変更（差分と、まだ git にないファイル）のハッシュを足す。detour-test は
+// 回ごとにこれを読み直し、流している間に app/ を直すと知らせる（detour-test の README.ja.md の「アプリの部品」）
 export function version() {
-  const rev = execFileSync("git", ["-C", FIELD_PLAN, "log", "-1", "--format=%h %cs"], { encoding: "utf8" }).trim();
-  return DB ? `${rev}（手元の Supabase）` : rev;
+  const git = (...args) => execFileSync("git", ["-C", FIELD_PLAN, ...args], { encoding: "utf8" });
+  const rev = git("log", "-1", "--format=%h %cs").trim();
+  const hash = createHash("sha256").update(git("diff", "HEAD", "--", "app"));
+  const untracked = git("ls-files", "--others", "--exclude-standard", "-z", "--", "app").split("\0").filter(Boolean);
+  for (const file of untracked) {
+    hash.update(file).update(readFileSync(join(FIELD_PLAN, file)));
+  }
+  const dirty = git("status", "--porcelain", "--", "app") ? ` +${hash.digest("hex").slice(0, 8)}` : "";
+  return `${rev}${dirty}${DB ? "（手元の Supabase）" : ""}`;
 }
 
 export default {
