@@ -3514,7 +3514,8 @@ async function closeMapEditing() {
 
 // 図の編集中に押されたら止める、DB を変える操作の入口。図の編集の書きかけと食い違わないように、押した時点で止めて知らせる。
 // 見るだけの操作（画面の切り替え、表示期間、作付の詳細を開くなど）と、日記・ニュースの確認は止めない。
-// ここにない入口から書き込んでも、書き込みは図の編集の書きかけに入る（黙って保存されることはない）
+// 入力の窓は、ここになくても開く所（log-view.js の openLogEditor）で止める。
+// それ以外で、ここにない入口から書き込んでも、書き込みは図の編集の書きかけに入る（黙って保存されることはない）
 const EDIT_GUARDED = [
   "#logAddBtn",
   "#weekList [data-week]",
@@ -3533,7 +3534,8 @@ const EDIT_GUARDED = [
   "#cropTable :is(input, select, textarea, button)",
   "#fertilizerTable :is(input, select, textarea, button)",
   ...["#plantingBody", "#blockRecord", "#blockHead"].map(
-    (box) => `${box} :is([data-log], [data-plan-edit], [data-uncancel], [data-revert], [data-plan], [data-act="record"], [data-act="reschedule"])`
+    (box) =>
+      `${box} :is([data-log], [data-plan-edit], [data-uncancel], [data-revert], [data-plan], [data-act="record"], [data-act="edit-planting"], [data-act="reschedule"])`
   ),
 ].join(", ");
 const EDIT_GUARD_FREE = "#strip [data-open], #strip [data-planting], #cropTable [data-sort], #fertilizerTable [data-sort]"; // 畝の図の中でも、作付の詳細を開くのは止めない。台帳の表の並べ替えも止めない（保存しない）
@@ -4799,7 +4801,14 @@ async function startApp(user = "local") {
     $("viewDate").dispatchEvent(new Event("change"));
     refreshRecords();
   });
-  initLogs({ state, activePlanData, setStatus, onLogsChanged: () => (refreshRecords(), renderToday()), selectedTarget: mapSelectionPreset });
+  initLogs({
+    state,
+    activePlanData,
+    setStatus,
+    onLogsChanged: () => (refreshRecords(), renderToday()),
+    selectedTarget: mapSelectionPreset,
+    editGuard: () => (state.mapEditing ? EDIT_GUARD_TEXT : null),
+  });
   initToday({
     state,
     setStatus,

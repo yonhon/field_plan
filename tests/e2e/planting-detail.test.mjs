@@ -127,6 +127,38 @@ test("圃場図の品目名を押すと、その作付の詳細が開く", optio
   assert.equal(await page.run(`document.getElementById("blockRecord").textContent.includes(${JSON.stringify(editNote)})`), false);
 });
 
+// 図の編集を開いたまま日程へ移って入力の窓で保存すると、図の編集の書きかけに入り、図を保存するまで DB に届かなかった（#21）
+test("図の編集中は、作付の詳細の「作付を直す」も全体の頭の「＋ 作業を入力」も、入力の窓を開かずに知らせる", options, async () => {
+  await page.loadApp(seed());
+  await page.click('.tab-btn[data-view="map"]');
+  await page.click("#mapEditBtn");
+  await page.waitFor(`!document.getElementById("mapBand").hidden`, "図の編集");
+  const stopped = async (selector, what) => {
+    await page.click(selector);
+    await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("図の編集中です")`, `${what}の知らせ`);
+    assert.equal(await page.run(`Boolean(document.querySelector("dialog.log-dialog[open]"))`), false, `${what}で入力の窓は開かない`);
+    await page.run(`document.querySelector("dialog.notice[open] button").click()`);
+    await page.waitFor(`!document.querySelector("dialog.notice[open]")`, "知らせを閉じる");
+  };
+  // 作付の詳細の「作付を直す」（押した時点で止める入口）
+  await page.run(`location.hash = "#detail/planting/${ID.pl1}"`);
+  await page.waitFor(`Boolean(document.querySelector('#plantingBody [data-act="edit-planting"]')) && !document.getElementById("plantingView").hidden`, "作付の詳細");
+  await stopped('#plantingBody [data-act="edit-planting"]', "作付を直す");
+  // 全体の頭の「＋ 作業を入力」（押した時点では止めず、窓を開く所で止める）
+  await page.run(`location.hash = "#schedule/all"`);
+  await page.waitFor(`Boolean(document.querySelector('#blockHead [data-whole="record"]')) && !document.getElementById("scheduleView").hidden`, "日程の全体");
+  await stopped('#blockHead [data-whole="record"]', "全体の入力");
+  // 編集を閉じれば、止めない
+  await page.click('.tab-btn[data-view="map"]');
+  await page.click("#mapEditDone");
+  await page.waitFor(`document.getElementById("mapBand").hidden`, "図の編集を閉じる");
+  await page.run(`location.hash = "#detail/planting/${ID.pl1}"`);
+  await page.waitFor(`Boolean(document.querySelector('#plantingBody [data-act="edit-planting"]')) && !document.getElementById("plantingView").hidden`, "作付の詳細");
+  await page.click('#plantingBody [data-act="edit-planting"]');
+  await page.waitFor(`Boolean(document.querySelector('dialog.log-dialog[open] [data-pe="target"]'))`, "工程の計画のタブで開く");
+  assert.deepEqual(page.errors, []);
+});
+
 test("畝の番号の所を押すと、作付の詳細には移らず、畝を選ぶ", options, async () => {
   await page.loadApp(seed());
   await page.click('.tab-btn[data-view="map"]');
