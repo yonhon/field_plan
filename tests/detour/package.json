@@ -4,6 +4,6 @@
   "description": "UI tests with detour-test (Jev scenarios, chaos, fuzz) on made-up data. Installed here so the repository root has no package.json. See docs/development.md, section \"detour-test で流す\".",
   "type": "module",
   "devDependencies": {
-    "detour-test": "^0.3.0"
+    "detour-test": "^0.4.0"
   }
 }

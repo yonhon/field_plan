@@ -4,13 +4,13 @@
 
 - [ ] 前の回の Issue のあとの `app/updates.json` の行を見て、新しい機能や直した画面のうち、まだ目的が通らないものを選ぶ
 - [ ] 目的を 1〜3 個、`tests/detour/goals.mjs` に足す。目的の文は利用者が頼む言い方で書き、ボタンの名前や場所は書かない（`docs/ui-brushup.md` の「0. 前提をそろえる」）
-- [ ] `npx --prefix tests/detour detour verify goals --app tests/detour/app.mjs` が通る
+- [ ] `npx --prefix tests/detour detour verify goals --app tests/detour/app.mjs --jobs 4` が通る
 
-全目的を流します（合わせて 1 時間前後、0.4 ドル前後）。
+全目的を流します（合わせて 10 分前後、0.4 ドル前後）。
 
-- [ ] `TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" npx --prefix tests/detour detour scenario --app tests/detour/app.mjs --runs 3`
+- [ ] `TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" npx --prefix tests/detour detour scenario --app tests/detour/app.mjs --runs 3 --jobs 4`
 - [ ] 同じコマンドに `--no-look-around` を付けて流す
-- [ ] `TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" npx --prefix tests/detour detour chaos --app tests/detour/app.mjs --runs 3`
+- [ ] `TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" npx --prefix tests/detour detour chaos --app tests/detour/app.mjs --runs 3 --jobs 4`
 
 届かなかった回を分けます（`docs/ui-brushup.md` の「3. 原因を切り分ける」）。
 

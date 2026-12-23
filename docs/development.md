@@ -312,16 +312,17 @@ bun x supabase stop
 コマンドは、リポジトリの一番上で打ちます。
 
 ```sh
-npx --prefix tests/detour detour verify goals  --app tests/detour/app.mjs [--goals g5,g6]
+npx --prefix tests/detour detour verify goals  --app tests/detour/app.mjs --jobs 4 [--goals g5,g6]
 npx --prefix tests/detour detour verify faults --app tests/detour/app.mjs
-TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" npx --prefix tests/detour detour scenario --app tests/detour/app.mjs --runs 3 [--no-look-around]
-TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" npx --prefix tests/detour detour chaos --app tests/detour/app.mjs --runs 3
+TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" npx --prefix tests/detour detour scenario --app tests/detour/app.mjs --runs 3 --jobs 4 [--no-look-around]
+TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" npx --prefix tests/detour detour chaos --app tests/detour/app.mjs --runs 3 --jobs 4
 npx --prefix tests/detour detour fuzz --app tests/detour/app.mjs --minutes 10 [--seed 1]
 ```
 
 - `verify goals`: 目的ごとに、最初の画面と、惜しい手順（日が違う、保存しないなど）で判定が false、届く手順で true になるかを確かめます。Jev は呼びません。目的か判定を直したら流します。
 - `verify faults`: `faults.mjs` の壊れ（例外、読み直すとデータが違う、元に戻すが違う、キャンセルでデータが変わる、保存の失敗の知らせ）を 1 つずつ入れ、道具の確かめが見つけるかを見ます。
 - `scenario`・`chaos`: Jev を呼ぶので、キーが要ります。キーは jev-lint と同じものを、そのときだけ環境変数で渡します（`docs/decisions.md` の「テスト」）。送るのは、作り物のデータの画面のアクセシビリティツリーと文字だけです。結果は [Jev の比べの記録](jev-runs.md)に足します。
+- `--jobs 4`: 4 回ずつ同時に流します（0.4.0 から）。手元の Supabase につなぐとき（`DETOUR_FIELD_PLAN_DB=local-supabase`）は、回どうしが DB を書き換え合うので付けません。
 - `fuzz`: Jev は呼びません。目的を持たずに、でたらめに押し続けて壊れを探します。
 
 目的は 14 個です。g1〜g3 は作業の記録（除草、防除、収穫の終わり）、g4 は畝を足す、g5〜g8 は工程の計画（作付を足す、消す、並べ直す、品目を選び直して作業を作り直す）、g9〜g10 は工程の計画と記録をまたぐもの（記録のある作付を消す、作付を足してその作付に記録を入れる）です。g1s〜g4s は g1〜g4 と同じ目的を、目的の操作がある画面から始める版です（場所を探す迷いと、窓の中の迷いを分けて読む）。2026-12 までの、操作を乱数で選ぶテスト（`tests/random/`。2026-12-16 に detour-test に置き換えて消した）の場面を写しました。
@@ -356,7 +357,7 @@ fuzz と chaos の壊れの指摘は、アプリの不具合か道具の誤り�
 毎月 1 日に、Actions が Issue を開きます（`.github/workflows/jev-check.yml`、本文は `.github/jev-check.md`）。変更ごとには流さない Jev を、ここで腰を据えて流します。
 
 1. 前の回からの `app/updates.json` を見て、新しい機能や直した画面を通る目的を 1〜3 個、`tests/detour/goals.mjs` に足し、`verify goals` で確かめます。目的の文は、利用者が頼む言い方で書きます（`docs/ui-brushup.md` の「0. 前提をそろえる」）。
-2. 全目的を、`scenario`（見回しあり・なし）と `chaos` で 3 回ずつ流します。合わせて 1 時間前後、0.4 ドル前後です（通常の値段）。
+2. 全目的を、`scenario`（見回しあり・なし）と `chaos` で 3 回ずつ流します。`--jobs 4` で合わせて 10 分前後、0.4 ドル前後です（通常の値段）。
 3. 届かなかった回を 1 つずつ、道具の誤り、アプリの決まりどおり、Jev の読み取りの限り、画面の作りの問題、アプリのバグに分けます（`docs/ui-brushup.md` の「3. 原因を切り分ける」）。バグなら Issue を探すか、作ります。
 4. 結果を [Jev の比べの記録](jev-runs.md)に足し、前の基準と比べます。目的を足したので、この回の 3 つを新しい基準にします。
 

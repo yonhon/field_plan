@@ -15,7 +15,7 @@ Jev は変更ごとには流さず、月に 1 度の確かめで流します（d
 ## 1. 流す
 
 ```
-TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" npx --prefix tests/detour detour scenario --app tests/detour/app.mjs --goals g5,g6 --runs 3 > "$TMP/run.txt"
+TYPESAFE_API_KEY="$(cat ~/.config/typesafe/api-key)" npx --prefix tests/detour detour scenario --app tests/detour/app.mjs --goals g5,g6 --runs 3 --jobs 4 > "$TMP/run.txt"
 ```
 
 - 目的ごとに 3 回流して、届いた回数で読みます。Jev の答えは毎回少しぶれます。
