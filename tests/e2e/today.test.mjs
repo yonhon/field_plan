@@ -350,6 +350,77 @@ test("今日: 「直す」で時刻を直し、「＋ 時間を入れる」で�
   assert.deepEqual(page.errors, []);
 });
 
+// 作業中の実績があるのに「完了」が計画どおりの日付の実績をもう 1 件作り、同じ作業の実績が 2 件になった（2026-12-23）
+test("今日: 作業中の実績がある作業の「完了」は、実績を増やさず、その実績を「この日で終わり」に印を付けて開く", options, async () => {
+  const going = (id, works) => ({
+    id, field_id: "f1", date: today, end_date: null, work_type: "harvest", finishes: false, spec: {}, note: "続きのメモ", created_at: AT,
+    targets: works.map((n) => ({ id: `${id}t${n}`, log_id: id, planting_id: `pl${n}`, bed_id: `bed${n}`, block_id: "b1", work_id: `w${n}`, label: `A 畝${n} 試験菜`, crop_name: "試験菜", area_m2: 30, spray_l: null })),
+    inputs: [],
+  });
+  const logs = () => page.run(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs || []`);
+  await page.loadApp(seed({ workLogs: [going("l1", [1])] }));
+  await page.openView("today");
+  await page.click('.wt-tab[data-wtab="week"]');
+
+  // 一部にだけ作業中の実績がある選び方では、まとめて完了にしない。選んだままにする
+  await page.click('#weekList [data-week="pick"][data-ids="w1"]');
+  await page.click('#weekList [data-week="pick"][data-ids="w2"]');
+  await page.click('#weekPick [data-week="pick-done"]');
+  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("一部の畝にだけ、作業中の実績があります")`, "知らせの窓");
+  await page.run(`document.querySelector("dialog.notice[open] button").click()`);
+  await page.waitFor(`!document.querySelector("dialog.notice[open]")`, "知らせが閉じる");
+  assert.equal(await page.run(`document.querySelectorAll("#weekList li.is-picked").length`), 2);
+  assert.equal((await logs()).length, 1);
+
+  await page.click('#weekList [data-week="done"][data-ids="w1"]');
+  await page.waitFor(`document.querySelector('dialog.log-dialog[open] [data-f="finishes"]')?.checked === true`, "作業中の実績の窓");
+  assert.match(await page.run(`document.querySelector("dialog.log-dialog .log-date-note").textContent`), /終えた日を確かめて保存/);
+  assert.equal((await logs())[0].finishes, false, "保存するまでは変えない");
+  await page.click('dialog.log-dialog[open] [data-act="save"]');
+  await page.waitFor(`JSON.parse(localStorage.getItem("field_plan_local")).workLogs[0].finishes === true`, "完了になる");
+  const saved = await logs();
+  assert.deepEqual(saved.map((log) => [log.id, log.note]), [["l1", "続きのメモ"]], "実績は 1 件のまま");
+  assert.deepEqual(page.errors, []);
+});
+
+// 作業中の実績が 12/10 までしか進んでおらず、12/23 の計測をつなげなかった（2026-12-24）
+test("今日: 計画にない作業の計測を、まだ終えていない計画につなげる。つなぎ直しと、あとから入れる時間でも選べる", { ...options, ...(options.skip ? {} : earlyOptions) }, async () => {
+  const start = new Date();
+  start.setHours(0, 5, 0, 0);
+  const stop = new Date(start.getTime() + 30 * 60000);
+  await page.loadApp(seed({
+    workSessions: [{ id: "s1", field_id: "f1", kind: "work", work_type: "care", work_ids: [], log_id: null, label: "株の手入れ", started_at: start.toISOString(), stopped_at: stop.toISOString(), source: "measured", created_at: start.toISOString() }],
+  }));
+  await page.openView("today");
+  const link = async (value) => {
+    await page.click('#todaySessions [data-today="edit"][data-id="s1"]');
+    await page.setValue('dialog.session-dialog[open] [data-field="link"]', value);
+    await page.click('dialog.session-dialog[open] [data-act="save"]');
+    await page.waitFor(`!document.querySelector("dialog.session-dialog[open]")`, "窓が閉じる");
+  };
+  const linked = async () => (await sessions()).filter((item) => item.id === "s1").map(({ work_type, work_ids, log_id, label, source }) => ({ work_type, work_ids, log_id, label, source }))[0];
+  await link("plan:w1");
+  await page.waitFor(`document.querySelector('#todaySessions [data-session="s1"] .session-name')?.textContent === "収穫 A 畝1（試験菜）"`, "計画の名前になる");
+  assert.deepEqual(await linked(), { work_type: "harvest", work_ids: ["w1"], log_id: null, label: "収穫 A 畝1（試験菜）", source: "measured" });
+  // 「始める」と同じ形になっても、つなぎ直せる
+  await page.click('#todaySessions [data-today="edit"][data-id="s1"]');
+  assert.equal(await page.run(`document.querySelector('dialog.session-dialog[open] [data-field="link"]').value`), "plan:w1");
+  await page.click('dialog.session-dialog[open] [data-act="cancel"]');
+  await link("");
+  await page.waitFor(`document.querySelector('#todaySessions [data-session="s1"] .session-name')?.textContent === "収穫"`, "種類の名前に戻る");
+  assert.deepEqual((await linked()).work_ids, []);
+
+  await page.click('#todaySessions [data-today="add"]');
+  await page.setValue('dialog.session-dialog[open] [data-field="what"]', "plan:w2");
+  await page.setValue('dialog.session-dialog[open] [data-field="start"]', "00:40");
+  await page.setValue('dialog.session-dialog[open] [data-field="stop"]', "00:50");
+  await page.click('dialog.session-dialog[open] [data-act="save"]');
+  await page.waitFor(`document.querySelectorAll("#todaySessions .session-row").length === 2`, "入れた時間が並ぶ");
+  const added = (await sessions()).find((item) => item.id !== "s1");
+  assert.deepEqual([added.work_type, added.work_ids, added.label], ["harvest", ["w2"], "収穫 A 畝2（試験菜）"]);
+  assert.deepEqual(page.errors, []);
+});
+
 test("今日: 「始める」は元に戻せる（前の作業も、止める前に戻る）", options, async () => {
   await page.loadApp(seed());
   await page.openView("today");
@@ -483,7 +554,7 @@ test("今日: 計画にない作業を実績につなぐと、実績の名前で
   await page.openView("today");
   await page.waitFor(`document.querySelector('#todaySessions [data-session="s1"] .session-name')?.textContent === "株の手入れ"`, "始めたときの名前");
   await page.click('#todaySessions [data-today="edit"][data-id="s1"]');
-  await page.setValue('dialog.session-dialog[open] [data-field="log"]', "l1");
+  await page.setValue('dialog.session-dialog[open] [data-field="link"]', "log:l1");
   await page.click('dialog.session-dialog[open] [data-act="save"]');
   await page.waitFor(`document.querySelector('#todaySessions [data-session="s1"] .session-name')?.textContent === "株の手入れ（摘葉・誘引） A 畝1 試験菜"`, "実績の名前になる");
   let [saved] = await sessions();

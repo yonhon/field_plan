@@ -362,6 +362,27 @@ export function workActuals(logs) {
   return actuals;
 }
 
+// 「完了」を押した計画の作業（workIds）の、作業中の実績。あれば、新しい実績を作らずに、それを終わらせる（同じ作業の実績が重ならないように）。
+// 返り値は { log, partial }。log は、つながる計画のうちまだ終わっていないものが、押した作業とちょうど同じ実績（いくつもあれば最初のもの）。
+// partial は、押した作業の一部だけの作業中の実績があるか（まとめては終わらせられない）。actuals は、同じ logs の workActuals の結果。
+// 押していない作業にもつながる実績は数えない（終わらせると、押していない作業まで完了になる）
+export function goingLog(logs, workIds, actuals) {
+  const picked = new Set(workIds);
+  let partial = false;
+  for (const log of logs) {
+    // 終えた記録の計画は、もう終わっているので残らない
+    const open = new Set((log.targets || []).map((target) => target.work_id).filter((id) => id && !actuals.get(id).end));
+    if (!open.size || [...open].some((id) => !picked.has(id))) {
+      continue;
+    }
+    if (open.size === picked.size) {
+      return { log, partial: false };
+    }
+    partial = true;
+  }
+  return { log: null, partial };
+}
+
 // 記録につなぐ計画の作業。その作付（または区画）の作業のうち、同じ種類で、取りやめておらず、
 // まだ終わっていない最初の作業。actuals は workActuals の結果（直している記録そのものは除いて求める）
 export function matchWork(works, owner, workType, actuals) {

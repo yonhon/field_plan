@@ -362,7 +362,8 @@ export function logForWork(workId) {
 
 // 窓を開く。log を渡すとその記録を直す。
 // preset.works を渡すと、その計画の作業（同じ種類、畝ごと）の記録として、種類と対象とつながりを入れて開く。
-// preset.plantingId を渡すと、その作付の畝を対象に入れて開く
+// preset.plantingId を渡すと、その作付の畝を対象に入れて開く。
+// log と preset.finish を渡すと、作業中の記録を、「この日で終わり」に印を付けて開く（計画の「完了」から）
 // 「作業を入力する」の窓を開く。preset.tab で初めのタブを選ぶ（"process" 工程の計画、"plan" 管理作業の計画、"forecast" 収量と単価、なければ実績）。
 // 実際に使うプランがない（読めない）ときは、計画の作業や記録から開いたのでなければ、「工程の計画」のタブだけで開く
 // 図の編集中は開かずに知らせる（窓で保存したものは図の編集の書きかけに入り、図を保存するまで DB に届かない。#21）。
@@ -495,7 +496,7 @@ function makeDraft(log, preset) {
     // 何日かかかった作業の、終えた日（作業中なら、進んだ日）。1 日の作業は空
     end_date: log ? log.end_date || "" : source?.plan_end && source.plan_end > (source.plan_start || "") ? source.plan_end : "",
     work_type: type,
-    finishes: log ? log.finishes : true,
+    finishes: log ? log.finishes || Boolean(preset.finish) : true,
     spec: { ...(log?.spec || source?.detail?.spec || {}) },
     note: log?.note ?? (open.planWork ? open.planWork.note || "" : ""),
     mode: modeFor(targets),
@@ -892,7 +893,7 @@ function renderDialog() {
     planScopeSection() +
     `<label>${draft.kind === "plan" ? "予定の日" : "作業をした日"}<span class="log-date"><input type="date" data-f="date" value="${draft.date}" required />` +
     `<button type="button" class="chip-btn" data-act="today">本日</button></span></label>` +
-    `<label>${draft.kind === "plan" ? "終える予定の日（何日かかるときだけ）" : "終えた日（何日かかったときだけ）"}<span class="log-date"><input type="date" data-f="end_date" value="${draft.end_date}" min="${draft.date}" />` +
+    `<label>${draft.kind === "plan" ? "終える予定の日（何日かかるときだけ）" : "終えた日（何日かかったときだけ。作業中なら、進んだ日）"}<span class="log-date"><input type="date" data-f="end_date" value="${draft.end_date}" min="${draft.date}" />` +
     (draft.end_date
       ? '<button type="button" class="chip-btn" data-act="oneDay">1 日の作業</button>'
       : localToday() > draft.date
@@ -938,6 +939,9 @@ function dateNote() {
   const span = draft.end_date ? `${formatDay(draft.date)}〜${formatDay(draft.end_date)}（${diffDays(draft.date, draft.end_date) + 1} 日）` : "";
   if (draft.kind === "plan") {
     return span ? `${span}の計画です。` : "1 日の計画です。何日かかるときは、終える予定の日を入れます。";
+  }
+  if (draft.preset.finish && draft.finishes) {
+    return `${span ? `${span}の` : "1 日の"}作業中の実績です。終えた日を確かめて保存すると、計画の作業を完了にします。`;
   }
   return span
     ? `${span}の作業として、1 件の実績にします。作業の途中なら、ここまで進んだ日を入れておき、終わったら直します。`

@@ -62,7 +62,7 @@ import { initNews } from "./news-view.js";
 import { beginWeatherDraft, cancelWeatherDraft, commitWeatherDraft, initWeather, renderWeatherSettings, syncWeather } from "./weather-view.js";
 import { PAGE_PX, printPage, pxToMm } from "./print.js";
 import { bedRange, existsOn, harvestEnd, isPlannable, localToday, worksRange } from "./schedule.js";
-import { anyTypeLabel, currentBlockId, ganttTakesKey, initSchedule, openInSchedule, openProcessPlan, placePicker, problemTotal, renderPicker, renderSchedule, renderTypes, scheduleHash } from "./schedule-view.js";
+import { anyTypeLabel, currentBlockId, ganttTakesKey, initSchedule, openInSchedule, openProcessPlan, placePicker, problemTotal, renderPicker, renderSchedule, renderTypes, scheduleHash, startableLines } from "./schedule-view.js";
 import { bindOperation, createLocalStore, createSupabaseStore, currentOperation, duringOperation, fetchWithOperation, forgetImageUrls, inOrder, startOperation, APP_VERSION } from "./store.js";
 import { cancel, later } from "./clock.js";
 import { draw } from "./draw.js";
@@ -4863,6 +4863,7 @@ async function startApp(user = "local") {
     refresh: refreshRecords,
     typeLabel: anyTypeLabel,
     fieldName: (id) => state.fields.find((field) => field.id === id)?.name || "ほかの圃場",
+    startableLines,
     // 計測の保存に失敗したとき。DB から読み直して画面を DB にそろえ、元に戻すの履歴を空にする（履歴には保存できなかった計測が入っている）
     restoreFromDb: async () => {
       await reloadFromDb();

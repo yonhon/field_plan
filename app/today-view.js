@@ -42,7 +42,7 @@ const START_BUTTONS = [
   { kind: "other", icon: SHOVEL_ICON, label: "計画に<wbr>ない作業…" },
 ];
 
-let ctx = null; // { state, setStatus, refresh, typeLabel, fieldName }
+let ctx = null; // { state, setStatus, refresh, typeLabel, fieldName, startableLines, restoreFromDb }
 let day = null; // 作業時間の一覧で見ている日。null は今日
 let saving = false; // 計測の保存の返事を待っているあいだ true（そのあいだは計測の操作を止める）
 const SAVE_GUARD_TEXT = "作業時間を保存しています。保存が終わってから操作してください。";
@@ -430,25 +430,42 @@ function logName(log) {
   return `${workName(ctx.typeLabel(log.work_type), log.spec)}${where ? ` ${where}` : ""}`;
 }
 
+// 計測をつなぐ先の選択肢（その日の実績と、まだ終えていない計画）の HTML。値は "log:ID" か "plan:作業の ID をコンマでつないだもの"。
+// 計画は「始める」の付く行と同じ。実績は日付で決まるので、作業中の実績がその日まで進んでいなくても、計画のほうでつなげる
+function linkOptions(logs, plans, selected = "") {
+  const option = (value, label) => `<option value="${escapeHtml(value)}"${value === selected ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  return (
+    (logs.length ? `<optgroup label="この日の実績">${logs.map((log) => option(`log:${log.id}`, logName(log))).join("")}</optgroup>` : "") +
+    (plans.length ? `<optgroup label="まだ終えていない計画">${plans.map((plan) => option(planValue(plan.works.map((work) => work.id)), plan.label)).join("")}</optgroup>` : "")
+  );
+}
+
+const planValue = (workIds) => `plan:${[...workIds].sort().join(",")}`;
+
 // 計測の時刻を直す窓（session が null なら、あとで時間を入れる）。message は、窓の上に出す文
 function editSession(session, message = "") {
   const date = session ? localDateOf(session.started_at) : shownDay();
   const running = session && !session.stopped_at;
   const logs = dayLogs(date);
+  const plans = ctx.startableLines();
+  // いまのつなぎ先。一覧にない（計画を終えた、日を直した）ときも、選んだままにできるように、その名前で出す
+  const linkedTo = !session ? "" : (session.work_ids || []).length ? planValue(session.work_ids) : session.log_id ? `log:${session.log_id}` : "";
+  const listed = [...logs.map((log) => `log:${log.id}`), ...plans.map((plan) => planValue(plan.works.map((work) => work.id)))].includes(linkedTo);
   const kindChoices = session
     ? ""
     : '<label>中身<select data-field="what">' +
-      (logs.length ? `<optgroup label="この日の実績">${logs.map((log) => `<option value="log:${escapeHtml(log.id)}">${escapeHtml(logName(log))}</option>`).join("")}</optgroup>` : "") +
+      linkOptions(logs, plans) +
       `<optgroup label="共通の時間">${COMMON_KINDS.map((kind) => `<option value="kind:${kind}">${SESSION_KINDS[kind]}</option>`).join("")}</optgroup>` +
       `<optgroup label="計画にない作業">${[...(state().allWorkTypes || state().workTypes)]
         .sort((a, b) => a.sort - b.sort)
         .map((type) => `<option value="type:${escapeHtml(type.code)}">${escapeHtml(type.label)}</option>`)
         .join("")}</optgroup></select></label>`;
-  // 計画にない作業の計測は、その日の実績につなげる（実績の作業時間になる）
+  // 作業の計測は、その日の実績か、まだ終えていない計画につなげる（その作付の作業時間になる）
   const linkChoice =
-    session && session.kind === "work" && !(session.work_ids || []).length
-      ? '<label>つなぐ実績<select data-field="log"><option value="">つながない</option>' +
-        logs.map((log) => `<option value="${escapeHtml(log.id)}"${log.id === session.log_id ? " selected" : ""}>${escapeHtml(logName(log))}</option>`).join("") +
+    session && session.kind === "work"
+      ? '<label>つなぐ先<select data-field="link"><option value="">つながない</option>' +
+        (linkedTo && !listed ? `<option value="${escapeHtml(linkedTo)}" selected>${escapeHtml(sessionLabel(session))}</option>` : "") +
+        linkOptions(logs, plans, linkedTo) +
         "</select></label>"
       : "";
   const box = document.createElement("dialog");
@@ -469,6 +486,7 @@ function editSession(session, message = "") {
       (session ? '<button type="button" class="text-btn danger" data-act="delete">消す</button>' : "") +
       '<button type="button" class="text-btn" data-act="cancel">キャンセル</button></div></form>'
   );
+  const findPlan = (value) => plans.find((plan) => planValue(plan.works.map((work) => work.id)) === value) || null;
   const field = (name) => box.querySelector(`[data-field="${name}"]`);
   box.addEventListener("click", async (event) => {
     const act = event.target.closest("[data-act]")?.dataset.act;
@@ -503,24 +521,29 @@ function editSession(session, message = "") {
       // 時刻を直したときだけ「直した」の印を付ける（実績につなぐだけなら、測ったままの印）
       const retimed = started !== session.started_at || stopped !== session.stopped_at;
       row = { ...session, started_at: started, stopped_at: stopped, source: retimed ? "edited" : session.source };
-      if (field("log")) {
-        // つないだ実績の名前と種類を写す。つながないにしたら、作業の種類の名前に戻す
-        const log = logs.find((item) => item.id === field("log").value) || null;
+      const link = field("link")?.value;
+      if (link !== undefined && link !== linkedTo) {
+        // つないだ実績か計画の、名前と種類を写す。つながないにしたら、作業の種類の名前に戻す
+        const log = logs.find((item) => link === `log:${item.id}`) || null;
+        const plan = findPlan(link);
         row.log_id = log?.id || null;
-        row.work_type = log ? log.work_type : row.work_type;
-        row.label = log ? logName(log) : ctx.typeLabel(row.work_type);
+        row.work_ids = plan ? plan.works.map((work) => work.id) : [];
+        row.work_type = log ? log.work_type : plan ? plan.works[0].work_type : row.work_type;
+        row.label = log ? logName(log) : plan ? plan.label : ctx.typeLabel(row.work_type);
       }
     } else {
-      const [kind, value] = field("what").value.split(":");
+      const what = field("what").value;
+      const [kind, value] = what.split(":");
+      const plan = findPlan(what);
       const log = kind === "log" ? logs.find((item) => item.id === value) : null;
       row = {
         id: crypto.randomUUID(),
         field_id: state().field.id,
         kind: kind === "kind" ? value : "work",
-        work_type: log ? log.work_type : kind === "type" ? value : null,
-        work_ids: log ? [...new Set((log.targets || []).map((target) => target.work_id).filter(Boolean))] : [],
+        work_type: log ? log.work_type : plan ? plan.works[0].work_type : kind === "type" ? value : null,
+        work_ids: log ? [...new Set((log.targets || []).map((target) => target.work_id).filter(Boolean))] : plan ? plan.works.map((work) => work.id) : [],
         log_id: log && !(log.targets || []).some((target) => target.work_id) ? log.id : null,
-        label: log ? logName(log) : kind === "type" ? ctx.typeLabel(value) : "",
+        label: log ? logName(log) : plan ? plan.label : kind === "type" ? ctx.typeLabel(value) : "",
         started_at: started,
         stopped_at: stopped,
         source: "edited",

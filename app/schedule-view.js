@@ -30,7 +30,7 @@ import { formatKg, formatYen, revenueByCrop } from "./revenue-view.js";
 import { chooseAction, confirmDelete, notify } from "./dialog.js";
 import { record } from "./journal.js";
 import { completeWorks, copyPlanWorks, logForWork, moveLogs, openLogEditor, openPlanEditor, revertWorks } from "./log-view.js";
-import { isBlockTarget, lateWorks, layoutBars, logEnd, orderByDate, plantingOnDate, withActualDates, workActuals, workStatus } from "./logs.js";
+import { goingLog, isBlockTarget, lateWorks, layoutBars, logEnd, orderByDate, plantingOnDate, withActualDates, workActuals, workStatus } from "./logs.js";
 import { loadPref, savePref } from "./prefs.js";
 import { PAGE_PX, printPage } from "./print.js";
 import { initStrip, renderStrip } from "./strip-view.js";
@@ -510,14 +510,35 @@ function weekItem({ work, works, places }, actuals, late, running, pickedType) {
   );
 }
 
-function renderWeek() {
-  const today = localToday();
-  const actuals = currentActuals();
+// 遅れている作業と、今週やることの行。due と upcoming は、今週やることに出す作業の元
+function overviewLines(actuals, today) {
   const live = state().works.filter((work) => !work.cancelled_on);
   const { due, upcoming } = dueWorks(live, today);
   const late = isActivePlan() ? lateWorks(live, actuals, today) : [];
-  const lateLines = weekLines(late, actuals, today);
-  const weekRows = weekLines(due.length ? due : upcoming, actuals, today);
+  return { late, due, upcoming, lateLines: weekLines(late, actuals, today), weekRows: weekLines(due.length ? due : upcoming, actuals, today) };
+}
+
+// 「始める」の付く行（遅れている作業と今週やることの、まだ済んでいない行）の作業と、計測の名前。[{ works, label }]。
+// 測ったあとで計画につなぐときの候補（today-view.js）。遅れている作業は今週やることにも入ることがあるので、同じ行は 1 つにする
+export function startableLines() {
+  if (!isActivePlan()) {
+    return [];
+  }
+  const actuals = currentActuals();
+  const { lateLines, weekRows } = overviewLines(actuals, localToday());
+  const lines = new Map();
+  for (const { works } of [...lateLines, ...weekRows]) {
+    if (works.some((work) => !actuals.get(work.id)?.end)) {
+      lines.set(works.map((work) => work.id).join(","), { works, label: sessionName(works) });
+    }
+  }
+  return [...lines.values()];
+}
+
+function renderWeek() {
+  const today = localToday();
+  const actuals = currentActuals();
+  const { late, due, upcoming, lateLines, weekRows } = overviewLines(actuals, today);
   // 選んだ作業のうち、もう一覧にないもの（済んだ、取りやめた、プランを替えた）は外す
   const open = new Set(
     isActivePlan()
@@ -618,8 +639,22 @@ async function onWeekClick(event) {
     return;
   }
   if (action === "done") {
+    // 作業中の実績があれば、新しい実績を作らずにそれを開き、終えた日を確かめてもらう（同じ作業の実績が重ならないように）
+    const going = goingLog(state().logs || [], open.map((work) => work.id), currentActuals());
+    if (going.partial) {
+      if (fromPick) {
+        ids.forEach((id) => weekPicked.add(id));
+        renderWeek();
+      }
+      notify("一部の畝にだけ、作業中の実績があります。先に、その行の「修正」で作業中の実績を終わらせてください。");
+      return;
+    }
     // 完了にした作業を測っていれば、止める
     await stopIfRunning(ids);
+    if (going.log) {
+      openLogEditor(going.log, { finish: true });
+      return;
+    }
     // 防除と追肥は、農薬や肥料の量を入れないと実績にならないので、計画の中身を入れた実績の窓を開く。
     // 予定日の違う作業をまとめたときも、計画の日を 1 つに決められないので、窓を開いて日付を入れてもらう
     const sameDays = open.every((work) => work.plan_start === open[0]?.plan_start && work.plan_end === open[0]?.plan_end);

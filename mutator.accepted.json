@@ -231,6 +231,10 @@
     "reason": "等価: 年の中の何日目かは、2 つの日の差を 365 で割った余りでしか使わない。2001/1/1 を引かずに足すと、どの日にも同じ数が足されるだけで、差と余りは変わらない",
     "where": "app/revenue.js:145:22 Date.UTC(2001, month - 1, day) - Date.UTC(2001, 0, 1) -> Date.UTC(2001, month - 1, day) + Date.UTC(2001, 0, 1)"
   },
+  "khdbfbmdf2": {
+    "reason": "対象のない記録の代わりの空の配列。文字が入っても work_id が undefined になり、次の filter で除かれる",
+    "where": "app/logs.js:374:42 [] -> [\"Stryker was here!\"]"
+  },
   "l9rb4j6o9x": {
     "reason": "等価: 2 つの日付が同じときだけ違うが、どちらを残しても同じ日付になる",
     "where": "app/logs.js:488:23 day > first -> day >= first"

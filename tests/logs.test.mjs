@@ -17,6 +17,7 @@ import {
   dayGap,
   defaultDilution,
   firstHarvestDay,
+  goingLog,
   formatAmount,
   inputText,
   parseUsage,
@@ -1690,4 +1691,24 @@ test("畝を出た作付に残る管理作業の文: 実績と計画の件数。
   assert.equal(laterText({ logs: [], works: [{}] }), "管理作業（計画 1 件）");
   assert.equal(laterText({ logs: [{}, {}], works: [] }), "管理作業（実績 2 件）");
   assert.equal(laterText({ logs: [], works: [] }), "");
+});
+
+test("「完了」を押した作業の作業中の実績: 押した作業とちょうど同じ計画につながるものだけを終わらせる", () => {
+  const record = (id, workIds, finishes = false) => ({ id, date: "2026-12-09", end_date: "2026-12-10", finishes, targets: workIds.map((work_id) => ({ work_id })) });
+  const find = (logs, workIds) => {
+    const { log, partial } = goingLog(logs, workIds, workActuals(logs));
+    return [log?.id || null, partial];
+  };
+  assert.deepEqual(find([record("a", ["w1", "w2"])], ["w2", "w1"]), ["a", false]);
+  // いくつもあれば最初のもの
+  assert.deepEqual(find([record("a", ["w1"]), record("b", ["w1"])], ["w1"]), ["a", false]);
+  // 終えた記録、計画につながらない記録、対象のない記録、ほかの作業の記録は当たらない
+  assert.deepEqual(find([record("a", ["w1"], true)], ["w1"]), [null, false]);
+  assert.deepEqual(find([record("a", [null]), { id: "b", date: "2026-12-09", finishes: false }, record("c", ["w9"])], ["w1"]), [null, false]);
+  // 押した作業の一部だけなら、まとめては終わらせられない。ちょうど同じ記録があとにあれば、そちら
+  assert.deepEqual(find([record("a", ["w1"])], ["w1", "w2"]), [null, true]);
+  assert.deepEqual(find([record("a", ["w1"]), record("b", ["w1", "w2"])], ["w1", "w2"]), ["b", false]);
+  // 押していない作業にもつながる記録は、終わらせない。その作業がもう終わっていれば数えない
+  assert.deepEqual(find([record("a", ["w1", "w2"])], ["w1"]), [null, false]);
+  assert.deepEqual(find([record("a", ["w1", "w2"]), record("b", ["w2"], true)], ["w1"]), ["a", false]);
 });
