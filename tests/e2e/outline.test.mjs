@@ -146,9 +146,9 @@ test("図の編集中は、実績の入力など DB を変える操作を止め�
   await page.click("#logAddBtn");
   await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("図の編集中です")`, "知らせ");
   assert.equal(await page.run(`Boolean(document.querySelector("dialog.log-dialog[open]"))`), false, "実績の窓は開かない");
-  await page.run(`document.querySelector("dialog.notice[open] button").click()`);
-  // 編集を閉じれば、止めない
-  await page.click("#mapEditDone");
+  // 変更がなければ、知らせの窓で編集を閉じられる。閉じれば、止めない
+  await page.click('dialog.notice[open] [data-action="close"]');
+  await page.waitFor(`document.getElementById("mapBand").hidden && !document.querySelector("dialog.notice[open]")`, "図の編集を閉じる");
   await page.click("#logAddBtn");
   await page.waitFor(`Boolean(document.querySelector("dialog.log-dialog[open]"))`, "実績の窓");
   assert.deepEqual(page.errors, []);

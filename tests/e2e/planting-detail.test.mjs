@@ -137,8 +137,9 @@ test("図の編集中は、作付の詳細の「作付を直す」も全体の�
     await page.click(selector);
     await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("図の編集中です")`, `${what}の知らせ`);
     assert.equal(await page.run(`Boolean(document.querySelector("dialog.log-dialog[open]"))`), false, `${what}で入力の窓は開かない`);
-    await page.run(`document.querySelector("dialog.notice[open] button").click()`);
+    await page.click('dialog.notice[open] [data-action="cancel"]');
     await page.waitFor(`!document.querySelector("dialog.notice[open]")`, "知らせを閉じる");
+    assert.equal(await page.run(`document.getElementById("mapBand").hidden`), false, `${what}の知らせをキャンセルしても、編集は続く`);
   };
   // 作付の詳細の「作付を直す」（押した時点で止める入口）
   await page.run(`location.hash = "#detail/planting/${ID.pl1}"`);
@@ -148,12 +149,14 @@ test("図の編集中は、作付の詳細の「作付を直す」も全体の�
   await page.run(`location.hash = "#schedule/all"`);
   await page.waitFor(`Boolean(document.querySelector('#blockHead [data-whole="record"]')) && !document.getElementById("scheduleView").hidden`, "日程の全体");
   await stopped('#blockHead [data-whole="record"]', "全体の入力");
-  // 編集を閉じれば、止めない
-  await page.click('.tab-btn[data-view="map"]');
-  await page.click("#mapEditDone");
-  await page.waitFor(`document.getElementById("mapBand").hidden`, "図の編集を閉じる");
+  // 図に変更がなければ、知らせの窓で編集を閉じられる。画面は移らず、もう一度押すと開く
   await page.run(`location.hash = "#detail/planting/${ID.pl1}"`);
   await page.waitFor(`Boolean(document.querySelector('#plantingBody [data-act="edit-planting"]')) && !document.getElementById("plantingView").hidden`, "作付の詳細");
+  await page.click('#plantingBody [data-act="edit-planting"]');
+  await page.waitFor(`document.querySelector("dialog.notice[open]")?.textContent.includes("保存していない図の変更はありません")`, "変更がないときの知らせ");
+  await page.click('dialog.notice[open] [data-action="close"]');
+  await page.waitFor(`document.getElementById("mapBand").hidden && !document.querySelector("dialog.notice[open]")`, "図の編集を閉じる");
+  assert.equal(await page.run(`document.getElementById("plantingView").hidden`), false, "作付の詳細のまま");
   await page.click('#plantingBody [data-act="edit-planting"]');
   await page.waitFor(`Boolean(document.querySelector('dialog.log-dialog[open] [data-pe="target"]'))`, "工程の計画のタブで開く");
   assert.deepEqual(page.errors, []);

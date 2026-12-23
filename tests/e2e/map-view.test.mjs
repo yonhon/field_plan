@@ -103,6 +103,30 @@ test("「図を編集」を押すと、選んだ区画をなぞると、区画�
   assert.equal(await page.run(`document.getElementById("mapEditBtn").hidden`), false);
 });
 
+test("図の編集中に、図を変えたまま日程で入力しようとすると、知らせの窓から圃場図へ戻れる。書きかけは残る", options, async () => {
+  await openMap();
+  await page.click("#mapEditBtn");
+  await selectAndDrag();
+  await page.waitFor(`document.getElementById("mapEditSave").disabled === false`, "書きかけ");
+  const notice = `document.querySelector("dialog.notice[open]")`;
+  // 圃場図を開いているときは、移る先がないので、戻るボタンは出さない
+  await page.click("#logAddBtn");
+  await page.waitFor(`${notice}?.textContent.includes("保存していない図の変更があります")`, "圃場図での知らせ");
+  assert.equal(await page.run(`Boolean(${notice}.querySelector('[data-action="map"]'))`), false);
+  await page.click('dialog.notice[open] [data-action="close"]');
+  await page.run(`location.hash = "#schedule/all"`);
+  await page.waitFor(`Boolean(document.querySelector('#blockHead [data-whole="record"]')) && !document.getElementById("scheduleView").hidden`, "日程の全体");
+  await page.click('#blockHead [data-whole="record"]');
+  await page.waitFor(`Boolean(${notice}?.querySelector('[data-action="map"]'))`, "日程での知らせ");
+  assert.equal(await page.run(`Boolean(${notice}.querySelector('[data-action="close"]'))`), false, "変更があるときは、ここでは閉じさせない");
+  await page.click('dialog.notice[open] [data-action="map"]');
+  await page.waitFor(`!document.getElementById("appView").hidden && !${notice}`, "圃場図に戻る");
+  assert.equal(await page.run(`document.getElementById("mapBand").hidden`), false, "編集は続く");
+  assert.equal(await page.run(`document.getElementById("mapEditSave").disabled`), false, "書きかけは残る");
+  assert.deepEqual(await savedX(), { block: BLOCK[0][0], bed: BED[0][0] }, "DB は変わらない");
+  assert.deepEqual(page.errors, []);
+});
+
 test("図の編集: 保存しないで閉じると、捨ててよいかを確かめ、編集を始める前に戻す。DB は変わらない", options, async () => {
   await openMap();
   await page.click("#mapEditBtn");

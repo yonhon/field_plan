@@ -3486,13 +3486,16 @@ async function saveMapEditing() {
   renderEditFoot();
 }
 
+// 溜めた書き込みがあり、始めと違っているか（元に戻して始めと同じになったら、変更はないとみる）
+const mapDraftChanged = () => mapDraft.ops.length > 0 && JSON.stringify(editSnapshot()) !== JSON.stringify(mapDraft.start);
+
 // 「閉じる」。保存していない変更があれば、捨ててよいかを確かめ、捨てると編集を始める前に戻す。閉じたら true
 async function closeMapEditing() {
   if (!state.mapEditing) {
     return true;
   }
   await sendPendingSaves();
-  const changed = mapDraft.ops.length > 0 && JSON.stringify(editSnapshot()) !== JSON.stringify(mapDraft.start);
+  const changed = mapDraftChanged();
   if (changed && !(await confirmAction({ message: "まだ保存していない図の変更があります。この変更は消えます。", action: "捨てて閉じる", cancel: "編集を続ける" }))) {
     return false;
   }
@@ -3539,7 +3542,7 @@ const EDIT_GUARDED = [
   ),
 ].join(", ");
 const EDIT_GUARD_FREE = "#strip [data-open], #strip [data-planting], #cropTable [data-sort], #fertilizerTable [data-sort]"; // 畝の図の中でも、作付の詳細を開くのは止めない。台帳の表の並べ替えも止めない（保存しない）
-const EDIT_GUARD_TEXT = "図の編集中です。圃場図の上の帯の「保存する」か「閉じる」で、編集を終えてから操作してください。";
+const EDIT_GUARD_TEXT = "図の編集中です。"; // 続きの文とボタンは、保存していない変更があるかで変わる（stopForMapEdit）
 
 // 日程の操作の保存の返事を待つあいだに止める、書き換えの操作。前の変更が保存できなかったのに、その上で次の変更をしないように。
 // 見る操作（スクロール、作付の詳細を開く）と、保存しない操作（帯のコピー・切り取り）は止めない
@@ -3581,12 +3584,57 @@ function guardText(target, trusted = true) {
   return null;
 }
 
+// 図の編集中に止めたことを窓で知らせ、その場で次へ進むボタンを出す。編集を終えるボタンは圃場図の帯にしかなく、
+// 文で知らせるだけでは、日程などの画面から進めなかった。変更がなければここで編集を閉じ、あれば圃場図へ移る
+// （保存するか捨てるかは、図を見て帯で決める）。止めた操作は続けて行わない
+let editStopOpen = false;
+async function stopForMapEdit() {
+  if (editStopOpen) {
+    return;
+  }
+  editStopOpen = true;
+  try {
+    await sendPendingSaves(); // 送り残しを書きかけに入れてから、変更があるかを見る
+    if (!mapDraftChanged()) {
+      const answer = await chooseAction({
+        message: `${EDIT_GUARD_TEXT}保存していない図の変更はありません。図の編集を閉じてから、もう一度操作してください。`,
+        choices: [
+          { action: "close", label: "図の編集を閉じる" },
+          { action: "cancel", label: "キャンセル" },
+        ],
+      });
+      if (answer === "close") {
+        await closeMapEditing();
+      }
+      return;
+    }
+    const how = `${EDIT_GUARD_TEXT}保存していない図の変更があります。圃場図の上の帯の「保存する」か「閉じる」で編集を終えてから、もう一度操作してください。`;
+    if (!$("appView").hidden) {
+      notify(how); // 圃場図を開いているので、移る先はない
+      return;
+    }
+    const answer = await chooseAction({
+      message: how,
+      choices: [
+        { action: "map", label: "圃場図に戻る" },
+        { action: "cancel", label: "キャンセル" },
+      ],
+    });
+    if (answer === "map") {
+      showView("map");
+      $("mapBand").scrollIntoView({ block: "center" });
+    }
+  } finally {
+    editStopOpen = false;
+  }
+}
+
 // 知らせ方。図の編集中は窓で知らせる（自分で閉じるまで続く）。保存の待ちはすぐに終わるので、下の行の文で知らせる
 function tellGuard(text) {
   if (text === SAVE_GUARD_TEXT || text === UNDO_GUARD_TEXT) {
     setStatus(text);
   } else {
-    notify(text);
+    stopForMapEdit();
   }
 }
 
@@ -4807,7 +4855,7 @@ async function startApp(user = "local") {
     setStatus,
     onLogsChanged: () => (refreshRecords(), renderToday()),
     selectedTarget: mapSelectionPreset,
-    editGuard: () => (state.mapEditing ? EDIT_GUARD_TEXT : null),
+    stopForMapEdit: () => (state.mapEditing ? stopForMapEdit() : null),
   });
   initToday({
     state,

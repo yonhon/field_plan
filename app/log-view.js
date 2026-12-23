@@ -19,7 +19,7 @@ const QUICK_TYPES = ["spray", "topdress", "weed", "water", "care", "plant"]; // 
 const METHODS = ["散布", "土壌混和", "種子・種球の浸漬", "株元散布", "灌注", "その他"];
 const FERTILIZER_TYPES = new Set(["amend", "topdress"]);
 
-let ctx = null; // { state, setStatus, activePlanData, onLogsChanged, selectedTarget, editGuard }
+let ctx = null; // { state, setStatus, activePlanData, onLogsChanged, selectedTarget, stopForMapEdit }
 let showAll = false;
 let dialog = null;
 let draft = null; // 窓で入れている記録
@@ -368,9 +368,9 @@ export function logForWork(workId) {
 // 図の編集中は開かずに知らせる（窓で保存したものは図の編集の書きかけに入り、図を保存するまで DB に届かない。#21）。
 // どの入口から開いてもここを通るので、入口ごとに止めなくても漏れない（app.js の EDIT_GUARDED は、押した時点で止める入口）
 export async function openLogEditor(log = null, preset = {}) {
-  const guard = ctx.editGuard?.();
-  if (guard) {
-    notify(guard);
+  const stopped = ctx.stopForMapEdit?.();
+  if (stopped) {
+    await stopped;
     return;
   }
   const free = !log && !preset.works?.length && !preset.planWork;
