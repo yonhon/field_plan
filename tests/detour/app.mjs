@@ -30,11 +30,12 @@ const TYPES = {
   ".png": "image/png",
 };
 
-// app/ を配る。Service Worker（sw.js）は返さない（入ると、回ごとに前の回の中身を配ることがある）
-let server = null;
-async function origin() {
-  if (!server) {
-    server = createServer((request, response) => {
+// app/ を配る。Service Worker（sw.js）は返さない（入ると、回ごとに前の回の中身を配ることがある）。
+// 同時に開く回（detour-test の --jobs）が、立ち上がる前のサーバーを読まないように、立ち上がるのを待つ約束を使い回す
+let serving = null;
+function origin() {
+  serving ??= new Promise((resolve, reject) => {
+    const server = createServer((request, response) => {
       const path = normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname)).replace(/^[\\/]+/, "") || "index.html";
       try {
         if (path === "sw.js" || path.startsWith("..")) {
@@ -48,11 +49,12 @@ async function origin() {
         response.end();
       }
     });
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${server.address().port}`));
     // 回し終えたら、node が終われるように
     server.unref();
-  }
-  return `http://127.0.0.1:${server.address().port}`;
+  });
+  return serving;
 }
 
 // 手元の Supabase のときに配る config.js。手元の Supabase を指し、Google フォトのボタンは出さない（field_plan の通しテストと同じ）
