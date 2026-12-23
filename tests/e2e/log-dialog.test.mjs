@@ -814,3 +814,16 @@ test("実績の一覧: 作付 1 つの記録は畝まで出し、作付が 2 つ
   assert.deepEqual(page.errors, []);
 });
 
+// 一覧に出るのは作付のある品目だけなので、ない品目の入れ方を書く（detour-test の g10。2026-12-23）
+test("対象の一覧: 新しく入れるときは、ない品目は先に作付を足すよう書き添える。区画で選ぶときは書かない", options, async () => {
+  const DIALOG = "dialog.log-dialog[open]";
+  const noted = () => page.run(`document.querySelector("${DIALOG}").textContent.includes("ここにない品目は、先に「工程の計画」のタブで作付を足すと選べます。")`);
+  await page.loadApp(seed());
+  await page.click("#logAddBtn");
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-act="mode"][data-mode="crops"].is-on'))`, "品目で選ぶで開く");
+  assert.equal(await noted(), true);
+  await page.click(`${DIALOG} [data-act="mode"][data-mode="blocks"]`);
+  await page.waitFor(`Boolean(document.querySelector('${DIALOG} [data-act="mode"][data-mode="blocks"].is-on'))`, "区画で選ぶ");
+  assert.equal(await noted(), false);
+  assert.deepEqual(page.errors, []);
+});

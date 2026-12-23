@@ -3326,6 +3326,10 @@ body.schedule-saving #gantt :is(.gantt-bar, .gantt-actual-bar) {
   font-weight: 500;
 }
 
+.map-menu p {
+  margin: 8px 0 0;
+}
+
 .map-menu-kinds label {
   flex-direction: row;
   align-items: center;

@@ -994,7 +994,9 @@ function targetSection(choices, area) {
     const now = choices.crops.filter((group) => group.when === "now");
     list =
       (now.length ? cropGroupsHtml(now) : '<p class="muted">この日に作付のある畝はありません。区画の作業なら「区画で選ぶ」に切り替えてください。</p>') +
-      outsideHtml(choices.crops.filter((group) => group.when !== "now"));
+      outsideHtml(choices.crops.filter((group) => group.when !== "now")) +
+      // 一覧に出るのは作付のある品目だけ。タブを替えられるとき（新しく入れるとき）だけ、作付を足す場所を書く
+      (draft.switchable ? '<p class="muted">ここにない品目は、先に「工程の計画」のタブで作付を足すと選べます。</p>' : "");
   }
   const orphans = draft.orphans.length
     ? `<p class="muted">この日の一覧にない対象（そのまま残します）: ${draft.orphans

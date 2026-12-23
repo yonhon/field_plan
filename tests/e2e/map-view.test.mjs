@@ -127,6 +127,15 @@ test("図の編集中に、図を変えたまま日程で入力しようとす�
   assert.deepEqual(page.errors, []);
 });
 
+test("図の編集の「耕起対象区画」のメニューに、畝を足す場所を書き添える", options, async () => {
+  await openMap();
+  await page.click("#mapEditBtn");
+  await page.click('[data-map-menu="block"]');
+  await page.waitFor(`!document.getElementById("blockMenu").hidden`, "メニュー");
+  assert.match(await page.run(`document.getElementById("blockMenu").innerText`), /畝は、日程の「区画と畝」で足します。/);
+  assert.deepEqual(page.errors, []);
+});
+
 test("図の編集: 保存しないで閉じると、捨ててよいかを確かめ、編集を始める前に戻す。DB は変わらない", options, async () => {
   await openMap();
   await page.click("#mapEditBtn");
