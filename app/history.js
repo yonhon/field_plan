@@ -52,6 +52,19 @@ export const UNDO_APPLY = {
 export const UNDO_NOT_APPLIED = {};
 const TABLE_NAMES = { plans: "プラン", zones: "区域", blocks: "区画", beds: "畝", plantings: "作付", works: "作業", planting_forecasts: "収量と単価の見込み", crops: "品目", fertilizers: "肥料", logs: "実績" };
 
+// 戻せなかった理由を調べるための、コンソールの 1 行。食い違った行の表と ID と、違う列の名前を並べる（値は出さない）。
+// rows は undoOp の conflict の行。columns はブラウザーの保存だけが返す（null は行の有無が違う、空は列の並び順だけが違う）。
+// detour-test はコンソールのエラーの 1 行目を 300 字まで記録するので、行を分けない
+export function conflictText(rows) {
+  const items = rows.map(({ table, row_id: id, columns }) => {
+    if (columns === undefined) {
+      return `${table} ${id}`;
+    }
+    return `${table} ${id}（${columns === null ? "行の有無" : columns.join("、") || "列の並び順だけ"}）`;
+  });
+  return `元に戻す・やり直すで食い違った行 ${rows.length} 件: ${items.join("、")}`;
+}
+
 // ctx = { state, busy, lock, flush, apply, reload, setStatus, draft, showDialog, where, goTo }
 let ctx = null;
 // 1 回ぶんは { op, scope, dialog, where }。op は操作の ID（やり直しの 1 回ぶんは、戻す処理の ID）。
@@ -212,6 +225,7 @@ async function step(from, to, label) {
     result = null;
   }
   if (result?.status === "conflict") {
+    console.error(conflictText(result.rows));
     ctx.setStatus(`${label}せませんでした: ほかの画面や端末で、あとから変わっているので、戻せません`);
   } else if (result?.status === "schema") {
     // 操作のあとに DB の表の列が変わった（アプリの更新）。それより前の操作も戻せないので、履歴を空にする（docs/decisions.md の「元に戻す」）

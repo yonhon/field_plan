@@ -183,8 +183,19 @@ test("畝の幅を変えたあと、ほかの端末で同じ畝が変わった�
     })()`);
   }
   const before = JSON.stringify((await page.saved()).beds);
+  await page.run(`(() => {
+    window.consoleErrors = [];
+    const original = console.error;
+    console.error = (...args) => {
+      window.consoleErrors.push(args.join(" "));
+      original(...args);
+    };
+  })()`);
   await page.click("#undoBtn");
   await page.waitFor(`/元に戻せませんでした: ほかの画面や端末で/.test(document.getElementById("saveStatus").textContent)`, "戻せないと知らせる");
+  // 食い違った行は、調べるときのためにコンソールに出す。違う列の名前は、ブラウザーの保存だけが返す（#22）
+  const conflict = `元に戻す・やり直すで食い違った行 1 件: beds ${ID.bed1}${DB_MODE ? "" : "（seq）"}`;
+  assert.deepEqual(await page.run(`window.consoleErrors`), [conflict]);
   assert.equal(JSON.stringify((await page.saved()).beds), before, "DB は変わらない");
   assert.equal(await page.run(`document.querySelector('[data-dim="width:0"]').textContent`), "150cm", "画面も変わらない");
   assert.deepEqual(page.errors, []);

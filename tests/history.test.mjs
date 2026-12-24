@@ -3,7 +3,7 @@
 // 実行: node --test "tests/*.test.mjs"
 import { beforeEach, test } from "./test-api.mjs";
 import assert from "node:assert/strict";
-import { CONFIRM_FROM } from "../app/history.js";
+import { CONFIRM_FROM, conflictText } from "../app/history.js";
 import { createLocalStore, currentOperation, inOrder, startOperation } from "../app/store.js";
 
 const KEY = "field_plan_local";
@@ -60,6 +60,33 @@ test("戻す処理の ID を戻すと、やり直しになる", async () => {
   const redone = await store.undoOp(undone.op_id);
   assert.equal(redone.status, "done");
   assert.deepEqual(tables(), moved);
+});
+
+test("ぶつかった行は、違う列の名前を添えて返す。行がなければ null、列の並び順だけの違いなら空", async () => {
+  const store = inOrder(createLocalStore());
+  const op = await operation(store, () => store.upsert("beds", [bed(2), bed(3), bed(4)]));
+  const data = saved();
+  const { id, ...rest } = bed(4);
+  data.beds = [bed(1), { ...bed(2), seq: 7, note: "x" }, { ...rest, id }];
+  localStorage.setItem(KEY, JSON.stringify(data));
+  startOperation();
+  const result = await store.undoOp(op);
+  assert.deepEqual(result, {
+    status: "conflict",
+    rows: [
+      { table: "beds", row_id: "bed2", columns: ["seq", "note"] },
+      { table: "beds", row_id: "bed3", columns: null },
+      { table: "beds", row_id: "bed4", columns: [] },
+    ],
+  });
+  assert.equal(
+    conflictText(result.rows),
+    "元に戻す・やり直すで食い違った行 3 件: beds bed2（seq、note）、beds bed3（行の有無）、beds bed4（列の並び順だけ）"
+  );
+});
+
+test("DB の関数が返す、列の名前のない行も、表と ID を並べる", () => {
+  assert.equal(conflictText([{ table: "works", row_id: "w1" }]), "元に戻す・やり直すで食い違った行 1 件: works w1");
 });
 
 test("同じ行を続けて変えた 2 つの操作は、新しい順に戻せば、どちらも戻る。あとの操作が残っていれば、前の操作はぶつかる", async () => {

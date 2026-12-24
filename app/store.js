@@ -149,6 +149,16 @@ export const CHECKS = {
   ],
 };
 
+// 操作のあとの行 after と今の行 current で、中身の違う列の名前。どちらかの行がなければ null。
+// 空の配列なら、列の並び順だけが違う（ブラウザーの保存の undoOp は並び順の違いもぶつかりとみなすので、見分けるために返す）
+function changedColumns(after, current) {
+  if (!after || !current) {
+    return null;
+  }
+  const names = new Set([...Object.keys(after), ...Object.keys(current)]);
+  return [...names].filter((name) => JSON.stringify(after[name]) !== JSON.stringify(current[name]));
+}
+
 // rows を table に書いたら、DB の check 制約（CHECKS）で断られるか。断られるなら、DB と同じ文と番号（23514）の Error を返す
 export function checkViolation(table, rows) {
   for (const row of rows) {
@@ -437,7 +447,7 @@ export function createSupabaseStore(client, options) {
     },
     // 1 回の操作（DB の変更の記録の op_id）で変わった行を、操作の前に戻す（DB の関数 field.undo_op）。
     // 返すのは { status: "done", op_id, changes: [{ table, id, row }], logs: [{ id, row }] }、{ status: "empty" }、
-    // { status: "confirm", removed }（limits 以上に消える表があった。戻していない）、{ status: "conflict", rows }、
+    // { status: "confirm", removed }（limits 以上に消える表があった。戻していない）、{ status: "conflict", rows: [{ table, row_id }] }、
     // { status: "schema", tables }（操作のあとに表の列が変わった。戻していない）。
     // logs の row は、loadLogs の 1 件と同じ形（消えた記録は null）
     async undoOp(opId, limits = null) {
@@ -1130,7 +1140,8 @@ function createLocalTables({ strict = false } = {}) {
         data.workSessions = (data.workSessions || []).filter((session) => session.id !== id);
       });
     },
-    // DB の field.undo_op と同じ戻し方と返し方を、このブラウザーの保存の、変更の記録（data.audit）で行う
+    // DB の field.undo_op と同じ戻し方と返し方を、このブラウザーの保存の、変更の記録（data.audit）で行う。
+    // conflict の行には、調べるときのために、違う列の名前（columns。changedColumns）も添える
     async undoOp(opId, limits = null) {
       const data = read();
       const log = data.audit || [];
@@ -1143,13 +1154,13 @@ function createLocalTables({ strict = false } = {}) {
         return { status: "empty" };
       }
       // 今の中身が、その操作のあとの中身と違う行があれば、戻さない（あとの操作を先に戻して、元どおりなら、ぶつからない）
-      const conflicts = [...rows.values()].filter((row) => {
-        const { key } = AUDITED[row.table];
-        const current = auditRows(data, row.table).find((item) => String(item[key]) === row.id) ?? null;
-        return JSON.stringify(current) !== JSON.stringify(row.after);
-      });
+      const currentRow = (row) => auditRows(data, row.table).find((item) => String(item[AUDITED[row.table].key]) === row.id) ?? null;
+      const conflicts = [...rows.values()].filter((row) => JSON.stringify(currentRow(row)) !== JSON.stringify(row.after));
       if (conflicts.length) {
-        return { status: "conflict", rows: conflicts.map((row) => ({ table: AUDIT_NAMES[row.table], row_id: row.id })) };
+        return {
+          status: "conflict",
+          rows: conflicts.map((row) => ({ table: AUDIT_NAMES[row.table], row_id: row.id, columns: changedColumns(row.after, currentRow(row)) })),
+        };
       }
       if (limits) {
         const removed = {};
